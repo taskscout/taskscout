@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Refresh an opt-in private Taskwarrior label inventory."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def refresh(path, context):
+    env = os.environ.copy()
+    for argument, variable in (("rc", "TASKRC"), ("data", "TASKDATA")):
+        if context.get(argument):
+            env[variable] = context[argument]
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        raw = subprocess.check_output(
+            ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "export"],
+            env=env, text=True, stderr=subprocess.PIPE, timeout=30,
+        )
+        rows = json.loads(raw)
+        observed = {
+            "projects": {r["project"] for r in rows if r.get("project")},
+            "tags": {tag for r in rows for tag in r.get("tags", [])},
+        }
+        previous = path.read_text()
+        data = json.loads(previous)
+        for group, names in observed.items():
+            labels = data.setdefault(group, {})
+            for name in names:
+                labels.setdefault(name, {})
+            for name, entry in labels.items():
+                entry["observed"] = name in names
+        content = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if content != previous:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:
+                staged.write(content)
+            try:
+                os.replace(staged.name, path)
+            finally:
+                Path(staged.name).unlink(missing_ok=True)
+
+
+def main():
+    arguments = sys.argv[1:]
+    context = dict(arg.split(":", 1) for arg in arguments if ":" in arg)
+    manual = arguments == ["--refresh"]
+    events = {"sync", "synchronize"}
+    if os.environ.get("TASKWARRIOR_SKILL_SYNC") == "off":
+        events |= {"add", "modify", "edit", "delete", "done", "import", "purge"}
+    if not manual and context.get("command") not in events:
+        return 0
+    if not manual:
+        sys.stdin.read()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
+    path = Path(os.environ.get("TASKWARRIOR_SKILL_LABELS") or config/"taskwarrior-skill/labels.json").expanduser()
+    if not path.is_file():
+        if manual:
+            print("Create the private label metadata file before refreshing.", file=sys.stderr)
+            return 1
+        return 0
+    try:
+        refresh(path, context)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        msg = f"Warning: Could not refresh the private task label inventory: {error}"
+        if manual:
+            print(msg, file=sys.stderr)
+        else:
+            print(msg)
+        return int(manual)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

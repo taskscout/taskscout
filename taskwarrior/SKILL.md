@@ -1,0 +1,106 @@
+---
+name: taskwarrior
+description: Manage personal tasks, reminders, goals, and WingTask with the Taskwarrior CLI.
+metadata:
+  short-description: Manage Taskwarrior tasks
+---
+
+# Taskwarrior
+
+Use the `task` CLI for personal tasks, reminders, and goals unless the user requests another service. Treat vague next-step or agenda questions as likely Taskwarrior requests unless the context points elsewhere. Choose the report or reports that answer the question. Execute `task` directly with an executable path and argument array. Use the host’s direct execution tool, or Node’s `execFile` where available. If direct execution is unavailable, report that limitation.
+
+Create the task with the information the user supplies. Leave omitted optional fields unset, including dates, times, deadlines, projects, tags, and priority. Ask only if missing or ambiguous information is necessary to perform the requested action. For “Remind me to call the dentist” with no timing, add the undated task “Call the dentist” and confirm it as a task.
+
+[Setup](references/setup.md) covers installation, WingTask, other sync backends, local-only use, and the bundled hooks.
+
+## Sync, select, verify
+
+Sync instructions apply when a backend is configured. If the user chose local-only operation or set `TASKWARRIOR_SKILL_SYNC=off`, skip sync and verify locally. A configured backend’s failure is an error.
+
+1. Run `task sync` before reading or updating existing live tasks. Stop if sync fails. For a straightforward single add, start with `task add`.
+2. Use `task <filter> export` to check the stored description, status, and UUID. If a title filter is empty, broaden it and compare the JSON descriptions locally, allowing for case, punctuation, and prefixes. Ask which task the user meant only if plausible matches remain ambiguous.
+3. Use the verified UUID alone to update an existing task. Confirm it is open when acting on open tasks. Use `modify` to rename or update and `add` only to create. Check for existing entries before adding a batch. Preserve task details the user did not ask to change.
+4. Sync immediately after every attempted write, even on failure. Check the exported record by UUID before retrying, starting another write, or reporting success. Zero modifications can mean the record already matches. For a batch, verify the count and every requested dependency. If a batch stops partway through, report the confirmed changes.
+
+## Command syntax
+
+Use `task [<filter>] <operation> [<modifiers>]`. On `add`, put fields before `--` and the title after it. Use modifiers such as `project:home`, `due:`, and `+coding`. Treat titles and annotations as literal data when building the argument array. Consult `task help` if unsure of the syntax.
+
+## CLI recipes
+
+Translate each example into a separate direct invocation. Treat the displayed quotes as argument delimiters and omit them from the argument values. Continue past a pre-sync only if it succeeds. After any attempted write, run the next `task sync` even if the write reports an error. Verify after a successful sync. Use the UUID returned by your own add or lookup.
+
+**Add an undated task.** For “Remind me to call the dentist,” run `task rc.verbose=new-uuid,footnote add -- "Call the dentist"`. Run `task sync` immediately after attempting the add. Export the returned UUID to verify the task before confirming it.
+
+See [CLI recipes](references/cli-recipes.md) when creating and starting a task, renaming, setting up recurrence, or extending a dependency chain.
+
+If an add may have run, sync and look for its record before retrying. If a match already exists, inspect its fields before deciding what is missing. Report only the state confirmed by export.
+
+Use `stop` to clear a task's start time and `done` to record completion. A clear report of completed work is enough to mark the matching open task done. Check the UUID's dependents and report any tasks newly unblocked after syncing.
+
+## Filters and reports
+
+Use a bulleted list for task lists. By default, each bullet contains only the task description. Include other fields only when the user asks for them.
+
+Use `field:value` for a field match, `field.modifier:value` for a comparison, `+tag` to include a tag, and `-tag` to exclude one. Separate filters are ANDed. Put alternatives in a parenthesized group and pass the whole group as one array element. Use relative date words such as `today`, `tomorrow`, and `friday`. For topic lookups, check descriptions, project names, and tags. Prefer virtual tags where they express the intended filter. Use `+PENDING` by default for open tasks. Include waiting tasks only when the request calls for them, using `( +PENDING or +WAITING )` when both are needed.
+
+```text
+# Open tasks in Education
+task sync
+task +PENDING project:study export
+
+# Open tasks tagged Coding or Training, excluding paused tasks
+task sync
+task +PENDING '( +coding or +training )' -paused export
+
+# Pending Education tasks due before Friday, excluding Friday
+task sync
+task +PENDING project:study due.before:friday export
+
+# Find a task by a distinctive word in its title
+task sync
+task description.contains:Christmas export
+
+# Started tasks, including waiting tasks
+task sync
+task '( +PENDING or +WAITING )' +ACTIVE export
+```
+
+Choose agenda reports by context. Use `next` for what to tackle next, `active` for work in progress, the scheduled-today filter for work planned for today, and the due-today filter for deadlines today. For a broad daily agenda, combine the relevant reports under clear headings and list each task once. Sync once before running the selected reports. Use `task export active` for the active report in JSON.
+
+For today's agenda, use the user's local time zone. These filters match the entire local calendar day. Apply requested filters and leave these reports unlimited by default.
+
+- Scheduled today: `task +PENDING scheduled:today export`.
+- Due today: `task +PENDING +TODAY export`.
+
+Use `scheduled:` for when work is planned, `due:` for its deadline, and `wait:` for when a waiting task becomes visible. The `+SCHEDULED` tag matches any scheduled date.
+
+For routine next-task and agenda questions, use the compact report recipe below. It syncs once and returns descriptions in report order. The agenda deduplicates by UUID before printing. Use the existing direct argument-list execution tool.
+
+```text
+Executable: python3
+Arguments for next tasks: ["scripts/task-reports.py", "next"]
+Arguments for today's agenda: ["scripts/task-reports.py", "agenda"]
+```
+
+Resolve the script path relative to this skill and pass its absolute path as the first argument. For local-only operation, append `--no-sync`. For an unfiltered request, use only the script path and mode. For a narrower agenda, append arguments such as `["--reports", "scheduled", "due"]`. Append `["--project", "study"]`, `["--tag", "coding"]`, or `["--limit", "2"]` when requested. The limit applies to the next report and defaults to five. Resolve English project and tag names using the user’s adopted vocabulary. On success, list the returned descriptions directly. On failure, report the error.
+
+For other filters, reports, or fields, sync and use direct `task` commands as usual. For example, use `task project:study limit:5 export next` for a filtered raw report. Use full records or the fields needed for write verification.
+
+Put the full list of next tasks first. After the list, make exactly one concrete offer to help with one listed task. Name the task and say what you could do to move it forward. If the list is empty, omit the offer.
+
+## Titles and labels
+
+Use concise imperative titles and preserve exact titles supplied by the user. Follow the user's [private style and label metadata](references/setup.md#private-label-metadata) when configured. Reuse an existing project when the match is clear. Ask before introducing a label and include assigned labels when confirming a new task.
+
+When advising on a taxonomy, suggest projects for areas or outcomes, dotted subprojects for work the user wants to review together, and tags for topics or activities across projects. Favor short, readable, consistent names. Use the user's preferred language, abbreviations, and number style. Check proposed names against existing projects and tags, including historical records.
+
+Before a recategorization, show the old-to-new mapping and which tasks it affects. Keep task details, dependencies, and recurrence intact. Leave historical tasks as they are unless the user asks to migrate them. Keep personal vocabulary and style preferences in private metadata. Inventory refreshes can record observed labels and preserve existing meanings. Leave unknown meanings unset.
+
+## Reminders and related workflows
+
+Use `wait:` when the user supplies reminder timing and `due:` when the user supplies a deadline. Set both when requested. Use the user's local time zone, `00:00:00` for a date-only reminder, and `23:59:59` for an end-of-day deadline. Verify exported timestamps in the user's time zone. Preserve existing goal, project, and dependency relationships.
+
+- [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
+- [Automatic completion](references/auto-completion.md) covers `autodone` and how to report hook notices or errors.
+- Use [WingTask diagnostics](references/wingtask-diagnostics.md) for read-only API troubleshooting.

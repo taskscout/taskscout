@@ -1,0 +1,3 @@
+interface:
+  display_name: "Taskwarrior"
+  short_description: "Manage Taskwarrior tasks and reminders"

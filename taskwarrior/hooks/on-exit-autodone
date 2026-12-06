@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Complete opted-in Taskwarrior parents after done or synchronize."""
+
+import json
+import os
+import subprocess
+import sys
+from uuid import UUID
+
+TASK = "task"
+GUARD = "TASK_AUTODONE_RUNNING"
+ELIGIBLE = ["status:pending", "autodone:yes", "-BLOCKED"]
+
+
+def run_task(env, *args):
+    result = subprocess.run(
+        [TASK, "rc.context=none", "rc.color=off", "rc.json.array=on", *args],
+        env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    )
+    return result
+
+
+def check(result, action):
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(f"{action} failed (exit {result.returncode}). {detail}")
+
+
+def complete_ready_tasks(env, completed):
+    while True:
+        result = run_task(env, *ELIGIBLE, "export")
+        check(result, "Reading eligible tasks")
+        candidates = json.loads(result.stdout)
+        if not candidates:
+            return
+
+        for task in candidates:
+            uuid = str(UUID(task["uuid"]))
+            result = run_task(env, *ELIGIBLE, uuid, "done")
+            verification = run_task(env, uuid, "export")
+            check(verification, "Verifying task status")
+            records = json.loads(verification.stdout)
+            if records and records[0]["status"] == "completed" and result.returncode == 0:
+                description = " ".join(task["description"].splitlines())
+                print(f"Auto-completed task {uuid[:8]} '{description}' (unblocked).")
+                completed.add(uuid)
+                continue
+            if records and (
+                records[0]["status"] == "completed" or
+                records[0].get("autodone") != "yes"
+            ):
+                continue
+            # Another writer may have blocked or removed this task since export.
+            remaining = run_task(env, *ELIGIBLE, uuid, "export")
+            check(remaining, "Rechecking task eligibility")
+            if json.loads(remaining.stdout):
+                check(result, "Auto-completing task")
+                raise RuntimeError(f"Task {uuid} is still eligible after attempting completion.")
+
+
+def main():
+    args = dict(arg.split(":", 1) for arg in sys.argv[1:] if ":" in arg)
+    command = args.get("command")
+    if os.getenv(GUARD) or command not in {"done", "sync", "synchronize"}:
+        return 0
+
+    sys.stdin.read()
+    env = {**os.environ, GUARD: "1", "TASKRC": args["rc"], "TASKDATA": args["data"]}
+    completed = set()
+    exit_status = 0
+    try:
+        complete_ready_tasks(env, completed)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Auto-completion error: {error}")
+        exit_status = 1
+
+    if completed and command in {"sync", "synchronize"}:
+        try:
+            result = run_task(env, "sync")
+            check(result, "Syncing auto-completions")
+            count = len(completed)
+            noun = "task" if count == 1 else "tasks"
+            print(f"Synced {count} auto-completed {noun}.")
+        except (OSError, RuntimeError) as error:
+            print(f"Auto-completion sync error: {error}")
+            exit_status = 1
+    return exit_status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

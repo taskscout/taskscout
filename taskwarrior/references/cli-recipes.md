@@ -1,0 +1,51 @@
+# Taskwarrior CLI recipes
+
+Pass each displayed line as a separate argument-list invocation. Continue after a pre-sync only if it succeeded. Skip sync in local-only mode. Verify after writes. Use the UUIDs from your own exported records.
+
+**Create and start.** Look up the title before adding. After `add`, read the new UUID from the output or find it with a filtered export. Verify the title and project before starting that UUID. Verify the `start` timestamp afterward.
+
+```text
+task sync
+task project:home description.contains:lights export
+task rc.verbose=new-uuid,footnote add project:home -- "Put up outdoor lights"
+task sync
+task 2dbf1469-14ef-4717-acc0-7a88f8ca5c50 export
+task 2dbf1469-14ef-4717-acc0-7a88f8ca5c50 start
+task sync
+task 2dbf1469-14ef-4717-acc0-7a88f8ca5c50 export
+```
+
+**Rename.** Find the existing record, confirm its status and exact title, then modify the UUID. The UUID and task count stay the same. If an update reports zero changes, inspect the exported record.
+
+```text
+task sync
+task project:home description.contains:lights export
+task 0d5a9074-b812-4b1e-8260-6aea15d9aeb7 modify "Put up garden lights"
+task sync
+task 0d5a9074-b812-4b1e-8260-6aea15d9aeb7 export
+```
+
+**Daily recurrence.** Check for an existing matching task or series first. Read [Recurring tasks](recurrence.md). This example uses midnight for the wait time and 23:59 for the first deadline, both in the user's time zone.
+
+```text
+task sync
+task project:recreation description.contains:Chess export
+task rc.verbose=new-uuid,footnote add project:recreation wait:2026-12-03T00:00:00 due:2026-12-03T23:59:00 recur:1d -- "Play a game of Chess"
+task sync
+task project:recreation description.contains:Chess export
+```
+
+Verify the recurring template and its first occurrence, including their dates and recurrence. The occurrence's `parent` field identifies the template UUID.
+
+**Extend a dependency chain.** Export the project first and resolve each existing record. Create one missing task at a time. Verify its `depends` field before using its UUID for the next task.
+
+```text
+task sync
+task project:study description.contains:chapter export
+task rc.verbose=new-uuid,footnote add project:study depends:456fc4a0-63b5-4f02-a244-c8acade21b71 -- "Study sample chapter 2"
+task sync
+task 5439b793-0335-4261-b8af-7427ff67bdd3 export
+task rc.verbose=new-uuid,footnote add project:study depends:5439b793-0335-4261-b8af-7427ff67bdd3 -- "Study sample chapter 3"
+task sync
+task 3cd958ce-6490-4b70-8085-95689b6592c2 export
+```

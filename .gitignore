@@ -1,0 +1,12 @@
+/.system/
+__pycache__/
+.DS_Store
+
+# Local configuration, credentials, and task data
+.taskrc
+.task/
+.env
+.env.*
+*.sqlite3*
+*.pem
+*.key

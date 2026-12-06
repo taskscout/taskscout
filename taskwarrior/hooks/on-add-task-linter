@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Validate Taskwarrior's on-add and on-modify JSON records."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+
+DEFINITE_ARTICLE = re.compile(r"\bthe\b", re.IGNORECASE)
+
+
+def project_names(project):
+    normalized = project.casefold()
+    return {normalized} | {part for part in normalized.split(".") if part}
+
+
+def lint(previous, current, inventory=()):
+    errors = []
+    warnings = []
+    description = current.get("description", "")
+    if description != previous.get("description") or not previous:
+        title = description.lstrip()
+        if not title or not title[0].isupper():
+            errors.append("The description must begin with an uppercase letter.")
+        if DEFINITE_ARTICLE.search(description):
+            warnings.append("Consider omitting 'the' if the task is still clear.")
+
+    added_tags = set(current.get("tags", ())) - set(previous.get("tags", ()))
+    for tag in sorted(added_tags):
+        if tag != tag.lower():
+            errors.append(f"Tag {tag!r} must be lowercase. Use {tag.lower()!r}.")
+
+    for name, value in sorted(current.items()):
+        if name != name.lower() and (name not in previous or previous[name] != value):
+            errors.append(f"Attribute name {name!r} must be lowercase. Use {name.lower()!r}.")
+
+    projects = {row["project"].casefold() for row in inventory if row.get("project")}
+    tags = {tag.casefold() for row in inventory for tag in row.get("tags", ())}
+    project = current.get("project")
+    proposed_projects = projects | {project.casefold()} if project else projects
+    reserved = set().union(*(project_names(name) for name in proposed_projects))
+    for tag in sorted(added_tags):
+        key = tag.casefold()
+        if key not in tags and key in reserved:
+            errors.append(f"Cannot create tag {tag!r} because it matches a project name or component.")
+    if project and project != previous.get("project") and project.casefold() not in projects:
+        matches = project_names(project) & tags
+        for tag in sorted(matches):
+            errors.append(f"Cannot create project {project!r} because its name or a component matches tag {tag!r}.")
+    return errors, warnings
+
+
+def main():
+    try:
+        records = [json.loads(line) for line in sys.stdin if line.strip()]
+        if len(records) not in (1, 2) or not all(isinstance(record, dict) for record in records):
+            raise ValueError("Expected one task for add or two tasks for modify.")
+        current = records[-1]
+        previous = records[0] if len(records) == 2 else {}
+        inventory = []
+        if (current.get("project") != previous.get("project")
+                or set(current.get("tags", ())) - set(previous.get("tags", ()))):
+            # Read local data without re-entering this hook or running autodone.
+            context = dict(arg.split(":", 1) for arg in sys.argv[1:] if ":" in arg)
+            env = os.environ.copy()
+            for argument, variable in (("rc", "TASKRC"), ("data", "TASKDATA")):
+                if context.get(argument):
+                    env[variable] = context[argument]
+            result = subprocess.run(
+                ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "export"],
+                capture_output=True, text=True, check=True, timeout=10, env=env,
+            )
+            inventory = json.loads(result.stdout)
+        errors, warnings = lint(previous, current, inventory)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Could not check existing project and tag names: {error}")
+        return 1
+    except (ValueError, TypeError, AttributeError) as error:
+        print(f"Invalid task linter hook input: {error}")
+        return 1
+
+    if errors:
+        for error in errors:
+            print(error)
+        return 1
+
+    print(json.dumps(current, ensure_ascii=True))
+    for warning in warnings:
+        print(f"Warning: {warning}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
