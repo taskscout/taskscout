@@ -18,6 +18,7 @@ def main():
         for name in ("index.md", "install.md"):
             shutil.copyfile(ROOT / "docs" / name, staging / name)
         shutil.copytree(ROOT / "docs/assets", staging / "assets")
+        shutil.copyfile(ROOT / "install.sh", staging / "install.sh")
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         _, marker, recommendations = readme.partition("## Apps by role\n")

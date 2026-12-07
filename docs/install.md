@@ -1,7 +1,21 @@
 # Install TaskScout
 
-1. Copy the entire `taskscout/` directory from the [TaskScout repository](https://github.com/jeremyreeder/taskscout) into your agent’s skills directory. Enable the skill if your agent requires it.
-2. Start a chat and say **“Use TaskScout to set up Taskwarrior.”**
+Run this command to install or update TaskScout on macOS or Linux.
+
+```sh
+curl -fsSL https://taskscout.gridscout.net/install.sh | bash
+```
+
+TaskScout installs in `~/.agents/skills`, a shared location that Codex, OpenCode, and other agents support. [Codex skill locations](https://developers.openai.com/api/reference/cli) · [OpenCode skill locations](https://opencode.ai/docs/skills/)
+
+If your agent uses a different skills directory, link to the installed copy so the same update reaches both. For example, [Claude Code loads symlinked skills](https://code.claude.com/docs/en/skills#where-skills-live):
+
+```sh
+mkdir -p ~/.claude/skills
+ln -s ~/.agents/skills/taskscout ~/.claude/skills/
+```
+
+On first install, start a chat and say **“Use TaskScout to set up Taskwarrior.”**
 
 Choose local-only use, WingTask sync, or another supported sync service during setup.
 
@@ -15,8 +29,4 @@ Choose local-only use, WingTask sync, or another supported sync service during s
 
 ## Update TaskScout
 
-1. [Download the latest TaskScout ZIP](https://github.com/jeremyreeder/taskscout/archive/refs/heads/main.zip) and unzip it.
-2. Replace the installed `taskscout/` directory with the one from the ZIP, using the same location so any linked hooks keep working. Back up any local edits before replacing it.
-3. Start a new chat to load the updated skill.
-
-Your Taskwarrior data, sync settings, and private metadata are stored separately.
+Run the same command again, then start a new chat. It backs up your previous skill copy and keeps the install path stable for linked hooks. Your Taskwarrior data, sync settings, and private metadata stay in place.
