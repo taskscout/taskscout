@@ -1,5 +1,16 @@
 {% extends "base.html" %}
 
+{% block site_meta %}
+{{ super() | replace('img/favicon.ico' | url, 'assets/taskscout-icon.svg' | url) }}
+{% endblock %}
+
+{% block site_name %}
+<a class="navbar-brand" href="{{ nav.homepage.url | url }}">
+  <img src="{{ 'assets/taskscout-icon.svg' | url }}" alt="" width="26" height="26">
+  {{ config.site_name }}
+</a>
+{% endblock %}
+
 {% block footer %}
 <p>© 2026 <a href="https://gridscout.net">GridScout</a>. Open source. AGPL-3.0 license.</p>
 {% endblock %}

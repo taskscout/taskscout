@@ -34,6 +34,8 @@ Translate each example into a separate direct invocation. Treat the displayed qu
 
 See [CLI recipes](references/cli-recipes.md) when creating and starting a task, renaming, setting up recurrence, or extending a dependency chain.
 
+For hands-on use or installation of `tasksh`, see [Manual use](references/cli-recipes.md#manual-use).
+
 If an add may have run, sync and look for its record before retrying. If a match already exists, inspect its fields before deciding what is missing. Report only the state confirmed by export.
 
 Use `stop` to clear a task's start time and `done` to record completion. A clear report of completed work is enough to mark the matching open task done. Check the UUID's dependents and report any tasks newly unblocked after syncing.

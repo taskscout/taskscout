@@ -2,6 +2,14 @@
 
 Pass each displayed line as a separate argument-list invocation. Continue after a pre-sync only if it succeeded. Skip sync in local-only mode. Verify after writes. Use the UUIDs from your own exported records.
 
+## Manual use
+
+Suggest `tasksh` when the user wants an interactive prompt for their Taskwarrior list. Enter `next` or `active` without the `task` prefix, use `review 5` to review up to five tasks, and enter `quit` to leave. For agent-driven work, call `task` directly. [Tasksh guide](https://taskwarrior.org/docs/review/)
+
+If the user asks to install `tasksh`, use their system package manager and verify that the command is available. On macOS with Homebrew, run `brew install tasksh`. [Homebrew formula](https://formulae.brew.sh/formula/tasksh)
+
+## Task operations
+
 **Create and start.** Look up the title before adding. After `add`, read the new UUID from the output or find it with a filtered export. Verify the title and project before starting that UUID. Verify the `start` timestamp afterward.
 
 ```text

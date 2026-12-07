@@ -10,6 +10,8 @@ The **Documentation** workflow builds pull requests and deploys `main` to GitHub
 
 To preview, install `docs/requirements.txt` in a virtual environment, run `python docs/build.py`, and serve `.pages-site`.
 
+The example conversation’s portrait adapts [Mudflap girl](https://commons.wikimedia.org/wiki/File:Mudflap_girl.svg) by Szczepan1990. The portrait is mirrored, cropped, and recolored under [CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/).
+
 ## Apps by role
 
 - **Tasks.** Taskwarrior stores and reports on tasks.
