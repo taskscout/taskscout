@@ -40,7 +40,7 @@ def read_reports(executable, args):
         filters.append(f"project:{args.project}")
     filters.extend(f"+{tag}" for tag in args.tag)
 
-    if not args.no_sync and os.environ.get("TASKWARRIOR_SKILL_SYNC") != "off":
+    if not args.no_sync and os.environ.get("TASKSCOUT_SYNC", os.environ.get("TASKWARRIOR_SKILL_SYNC")) != "off":
         run_task(executable, "sync")
     agenda = {}
     seen = set()

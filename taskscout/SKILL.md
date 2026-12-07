@@ -1,21 +1,21 @@
 ---
-name: taskwarrior
+name: taskscout
 description: Manage personal tasks, reminders, goals, and WingTask with the Taskwarrior CLI.
 metadata:
   short-description: Manage Taskwarrior tasks
 ---
 
-# Taskwarrior
+# TaskScout
 
 Use the `task` CLI for personal tasks, reminders, and goals unless the user requests another service. Treat vague next-step or agenda questions as likely Taskwarrior requests unless the context points elsewhere. Choose the report or reports that answer the question. Execute `task` directly with an executable path and argument array. Use the host’s direct execution tool, or Node’s `execFile` where available. If direct execution is unavailable, report that limitation.
 
 Create the task with the information the user supplies. Leave omitted optional fields unset, including dates, times, deadlines, projects, tags, and priority. Ask only if missing or ambiguous information is necessary to perform the requested action. For “Remind me to call the dentist” with no timing, add the undated task “Call the dentist” and confirm it as a task.
 
-[Setup](references/setup.md) covers installation, WingTask, other sync backends, local-only use, and the bundled hooks.
+When asked to set up Taskwarrior or TaskScout, use the [setup reference](references/setup.md). Check what is installed and preserve working configuration. Apply optional settings only when the user requests them or has recorded a preference for them. Install missing prerequisites where authorized. Use the requested sync backend or ask which to use if none is configured, offering WingTask first and local-only as an option. Have the user enter credentials privately. Verify the setup with a read-only report and explain any steps the user needs to complete.
 
 ## Sync, select, verify
 
-Sync instructions apply when a backend is configured. If the user chose local-only operation or set `TASKWARRIOR_SKILL_SYNC=off`, skip sync and verify locally. A configured backend’s failure is an error.
+Sync instructions apply when a backend is configured. If the user chose local-only operation or set `TASKSCOUT_SYNC=off`, skip sync and verify locally. A configured backend’s failure is an error.
 
 1. Run `task sync` before reading or updating existing live tasks. Stop if sync fails. For a straightforward single add, start with `task add`.
 2. Use `task <filter> export` to check the stored description, status, and UUID. If a title filter is empty, broaden it and compare the JSON descriptions locally, allowing for case, punctuation, and prefixes. Ask which task the user meant only if plausible matches remain ambiguous.

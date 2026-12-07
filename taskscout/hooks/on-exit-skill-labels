@@ -49,14 +49,19 @@ def main():
     context = dict(arg.split(":", 1) for arg in arguments if ":" in arg)
     manual = arguments == ["--refresh"]
     events = {"sync", "synchronize"}
-    if os.environ.get("TASKWARRIOR_SKILL_SYNC") == "off":
+    if os.environ.get("TASKSCOUT_SYNC", os.environ.get("TASKWARRIOR_SKILL_SYNC")) == "off":
         events |= {"add", "modify", "edit", "delete", "done", "import", "purge"}
     if not manual and context.get("command") not in events:
         return 0
     if not manual:
         sys.stdin.read()
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
-    path = Path(os.environ.get("TASKWARRIOR_SKILL_LABELS") or config/"taskwarrior-skill/labels.json").expanduser()
+    configured_path = os.environ.get("TASKSCOUT_LABELS") or os.environ.get("TASKWARRIOR_SKILL_LABELS")
+    default_path = config / "taskscout" / "labels.json"
+    legacy_path = config / "taskwarrior-skill" / "labels.json"
+    if not default_path.exists() and legacy_path.is_file():
+        default_path = legacy_path
+    path = Path(configured_path or default_path).expanduser()
     if not path.is_file():
         if manual:
             print("Create the private label metadata file before refreshing.", file=sys.stderr)

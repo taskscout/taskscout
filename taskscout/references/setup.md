@@ -1,0 +1,39 @@
+# Taskwarrior setup reference
+
+Use this after installing TaskScout. Check for Taskwarrior 3.6+ and Python 3 with `task --version` and `python3 --version`. Install missing prerequisites with the system package manager. On macOS, Homebrew provides both with `brew install task python`. [Install Taskwarrior](https://taskwarrior.org/download/) · [Upgrade from Taskwarrior 2](https://taskwarrior.org/docs/upgrade-3/)
+
+Run `task diagnostics` to find the config, database, and hooks. Keep local config, data, and credentials outside Git. Preserve existing configuration and sync settings unless the user asks to change them.
+
+## Choose sync or local-only operation
+
+- **WingTask (recommended).** Open **Settings → Taskwarrior Sync**. In your private Taskwarrior config, set `sync.server.url`, `sync.server.client_id`, and `sync.encryption_secret` to the supplied values, then run `task sync`. Use the same settings on each replica. [WingTask sync](https://community.wingtask.com/t/connecting-wingtask-sync-server-to-local-taskwarrior-cli/19)
+- **Other backends.** Configure a supported TaskChampion, cloud, Git, or local backend, then run `task sync`. When switching servers, back up the database and confirm the intended dataset before syncing. [Taskwarrior sync and recurrence guidance](https://taskwarrior.org/docs/man/task-sync.5/)
+- **Local only.** Leave sync unset. Tell the agent to verify changes locally. Use `--no-sync` for compact reports or set `TASKSCOUT_SYNC=off` in the execution environment.
+
+From the skill directory, test with `python3 scripts/task-reports.py next`. Add `--no-sync` in local-only mode.
+
+## Optional search preference
+
+For case-insensitive description and annotation searches, run `task config search.case.sensitive no`. Use `preferences.search_case_sensitive` from private metadata if present. Keep the existing setting if the user has no preference.
+
+## Optional hooks
+
+From the skill directory, link the hooks you want. Substitute the directory reported by `task diagnostics` if it differs. Check for existing links before replacing them.
+
+```sh
+mkdir -p "$HOME/.task/hooks"
+ln -s "$PWD/hooks/on-add-task-linter" "$HOME/.task/hooks/on-add-task-linter"
+ln -s "$PWD/hooks/on-modify-task-linter" "$HOME/.task/hooks/on-modify-task-linter"
+ln -s "$PWD/hooks/on-exit-autodone" "$HOME/.task/hooks/on-exit-autodone"
+task config hooks on
+```
+
+The linter checks title capitalization, lowercase tags and attribute names, and project/tag collisions. It warns about standalone `the`. Hooks run where installed. [Taskwarrior hook API](https://taskwarrior.org/docs/hooks2/)
+
+For [automatic completion](auto-completion.md), also run `task config uda.autodone.type string` and `task config uda.autodone.label Auto-done`.
+
+## Private label metadata
+
+Create a private `labels.json` with `{"preferences": {}, "projects": {}, "tags": {}}`. Use `$XDG_CONFIG_HOME/taskscout/` or `~/.config/taskscout/`, or set `TASKSCOUT_LABELS` to the file path.
+
+Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `python3 hooks/on-exit-skill-labels --refresh`. The hook refreshes the inventory after sync, or after writes in local-only mode. Your meanings and preferences stay in the private file.
