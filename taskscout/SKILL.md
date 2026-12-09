@@ -30,11 +30,11 @@ Use `task [<filter>] <operation> [<modifiers>]`. On `add`, put fields before `--
 
 Translate each example into a separate direct invocation. Treat the displayed quotes as argument delimiters and omit them from the argument values. Continue past a pre-sync only if it succeeds. After any attempted write, run the next `task sync` even if the write reports an error. Verify after a successful sync. Use the UUID returned by your own add or lookup.
 
-**Add an undated task.** For “Remind me to call the dentist,” run `task rc.verbose=new-uuid,footnote add -- "Call the dentist"`. Run `task sync` immediately after attempting the add. Export the returned UUID to verify the task before confirming it.
+For routine synced writes and lookups, use the [verified Python helpers](references/cli-recipes.md#verified-python-helpers). After the helper returns, summarize the verified result or the failure. Keep command planning out of the reply.
 
-See [CLI recipes](references/cli-recipes.md) when creating and starting a task, renaming, setting up recurrence, or extending a dependency chain.
+**Direct CLI fallback for an undated task.** For “Remind me to call the dentist,” run `task rc.verbose=new-uuid,footnote add -- "Call the dentist"`. Sync immediately after attempting the add when a backend is configured. Export the returned UUID and confirm the verified task in one sentence, then end the reply. Leave all omitted fields unset. Skip questions and offers about optional details before and after the add.
 
-For hands-on use or installation of `tasksh`, see [Manual use](references/cli-recipes.md#manual-use).
+See [CLI recipes](references/cli-recipes.md) when creating and starting a task, renaming, setting up recurrence, or extending a dependency chain. For hands-on use or installation of `tasksh`, see [Manual use](references/cli-recipes.md#manual-use).
 
 If an add may have run, sync and look for its record before retrying. If a match already exists, inspect its fields before deciding what is missing. Report only the state confirmed by export.
 
@@ -77,7 +77,7 @@ For today's agenda, use the user's local time zone. These filters match the enti
 
 Use `scheduled:` for when work is planned, `due:` for its deadline, and `wait:` for when a waiting task becomes visible. The `+SCHEDULED` tag matches any scheduled date.
 
-For routine next-task and agenda questions, use the compact report recipe below. It syncs once and returns descriptions in report order. The agenda deduplicates by UUID before printing. Use the existing direct argument-list execution tool.
+For routine next-task and agenda questions, use the compact report recipe below. It syncs once and returns descriptions in report order. The agenda deduplicates by UUID before printing. Show only nonempty headings, with one plain bullet per exact task description. Use the existing direct argument-list execution tool.
 
 ```text
 Executable: python3
@@ -92,6 +92,8 @@ For other filters, reports, or fields, sync and use direct `task` commands as us
 Put the full list of next tasks first. After the list, make exactly one concrete offer to help with one listed task. Name the task and say what you could do to move it forward. If the list is empty, omit the offer.
 
 ## Titles and labels
+
+Keep subtask titles short and understandable on their own. Include enough parent context to identify the work, using a compact format such as “Portfolio: Math.” Preserve exact titles supplied by the user.
 
 Use concise imperative titles and preserve exact titles supplied by the user. Follow the user's [private style and label metadata](references/setup.md#private-label-metadata) when configured. Reuse an existing project when the match is clear. Ask before introducing a label and include assigned labels when confirming a new task.
 

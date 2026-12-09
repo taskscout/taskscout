@@ -57,3 +57,18 @@ task rc.verbose=new-uuid,footnote add project:study depends:5439b793-0335-4261-b
 task sync
 task 3cd958ce-6490-4b70-8085-95689b6592c2 export
 ```
+
+## Verified Python helpers
+
+These commands require Python 3, Taskwarrior on PATH, and a configured sync backend. Resolve the script paths relative to the installed skill. In local-only mode, use the direct Taskwarrior recipes above and skip sync.
+
+| Request | Script and arguments |
+| --- | --- |
+| Undated task | `write-task.py add "Call the dentist"` |
+| Dated reminder | `add-reminder.py "Call the dentist" tomorrow --timezone Europe/London --time 09:00` |
+| Find an open task by title | `find-open-tasks.py "Call the dentist"` |
+| Rename an open task | `write-task.py modify UUID --title "Reschedule the dentist appointment"` |
+
+Run a helper through Python and pass each argument separately when the client supports it. Use the user's time zone and omit the time option for a date-only reminder. The dated reminder uses a Taskwarrior wait date. Use the direct recipes for fields the helpers do not accept.
+
+The lookup syncs before it searches. Check the returned description and status before passing its UUID to the write helper. The write helpers sync after each attempted write and verify the stored record. Summarize the verified title and any requested timing or fields in the final reply. An undated add with `created: false` found an existing matching task. If sync fails, report the failure and stop. If a write may have run, check the synced record before retrying.
