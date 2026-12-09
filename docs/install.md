@@ -27,6 +27,10 @@ Choose local-only use, WingTask sync, or another supported sync service during s
 
 **OpenCode.** Run OpenCode on your computer and connect from your phone with the third-party app **Unofficial OpenCode Client**. [App Store](https://apps.apple.com/app/id6799246544) · [Google Play](https://play.google.com/store/apps/details?id=dev.opencode.mobile)
 
+## Check a local model’s replies
+
+If you use OpenCode with LM Studio, ask TaskScout to check the model during setup or when raw tags appear in a reply. It uses a fabricated agenda to test the model’s reply stream. If it detects a known empty marker, it can offer to filter that marker for the affected model. [Diagnostic and setup instructions](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)
+
 ## Update TaskScout
 
 Run the same command again, then start a new chat. It backs up your previous skill copy and keeps the install path stable for linked hooks. Your Taskwarrior data, sync settings, and private metadata stay in place.

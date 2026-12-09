@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Remove configured leading artifacts from LM Studio replies."""
+
+import argparse
+import json
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+KNOWN_PREFIXES = ("<|channel>thought\n<channel|>",)
+
+
+def loopback_origin(value):
+    url = urlsplit(value)
+    if (
+        url.scheme != "http" or url.hostname != "127.0.0.1" or url.port is None
+        or url.username or url.password or url.path not in ("", "/", "/v1", "/v1/")
+        or url.query or url.fragment
+    ):
+        raise argparse.ArgumentTypeError("use an HTTP loopback URL such as http://127.0.0.1:1234")
+    return f"http://127.0.0.1:{url.port}"
+
+
+def diagnose(content):
+    for marker in KNOWN_PREFIXES:
+        if content.startswith(marker):
+            return {"status": "known_marker", "prefix": marker}
+    if content.startswith(("<|", "<think>", "<channel|>")):
+        return {"status": "unrecognized_marker"}
+    return {"status": "clean"}
+
+
+def probe(upstream, model):
+    # The tool reply is fabricated. No tool is registered or executed locally.
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "sample_agenda", "description": "Read the sample agenda",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    messages = [
+        {"role": "user", "content": "Call sample_agenda, then report what it returned."},
+        {"role": "assistant", "tool_calls": [{
+            "id": "call_sample_agenda", "type": "function",
+            "function": {"name": "sample_agenda", "arguments": "{}"},
+        }]},
+        {"role": "tool", "tool_call_id": "call_sample_agenda",
+         "content": '{"Scheduled today":["File the sample receipts"]}'},
+    ]
+    data = json.dumps({
+        "model": model, "messages": messages, "tools": [tool], "stream": True,
+        "temperature": 0.2, "max_tokens": 512,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }).encode()
+    request = urllib.request.Request(
+        upstream + "/v1/chat/completions", data, {"Content-Type": "application/json"},
+    )
+    content = []
+    with urllib.request.urlopen(request, timeout=30) as response:
+        for line in response:
+            if line.startswith(b"data: {"):
+                event = json.loads(line[6:])
+                for choice in event.get("choices", ()):
+                    if choice.get("index") == 0:
+                        value = choice.get("delta", {}).get("content")
+                        if isinstance(value, str):
+                            content.append(value)
+    reply = "".join(content)
+    result = diagnose(reply)
+    if result["status"] == "clean" and "sample receipts" not in reply.casefold():
+        result = {"status": "inconclusive"}
+    return {"model": model, **result}
+
+
+
+def load_rules(path):
+    rules = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rules, dict) or any(
+        not model.strip() or not isinstance(prefix, str) or not prefix
+        for model, prefix in rules.items()
+    ):
+        raise ValueError("Reply filter rules must map model IDs to nonempty literal prefixes.")
+    return rules
+
+
+def reply_prefix(path, body, rules):
+    if path != "/v1/chat/completions" or not body:
+        return None
+    try:
+        model = json.loads(body).get("model")
+    except (AttributeError, ValueError):
+        return None
+    return rules.get(model) if isinstance(model, str) else None
+
+
+def filter_stream_event(event, prefixes, marker):
+    for choice in event.get("choices", ()):
+        index = choice["index"]
+        delta = choice.get("delta", {})
+        content = delta.get("content")
+        if index in prefixes and prefixes[index] is None:
+            continue
+        prefix = prefixes.get(index, "")
+        if isinstance(content, str) and content:
+            prefix += content
+            if prefix != marker and marker.startswith(prefix):
+                prefixes[index] = prefix
+                delta["content"] = ""
+            else:
+                delta["content"] = prefix.removeprefix(marker)
+                prefixes[index] = None
+        if choice.get("finish_reason") and prefixes.get(index):
+            delta["content"] = prefixes.pop(index)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def forward(self):
+        size = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(size) if size else None
+        marker = reply_prefix(self.path, body, self.rules)
+        headers = {
+            key: self.headers[key]
+            for key in ("Content-Type", "Authorization", "Accept")
+            if key in self.headers
+        }
+        request = urllib.request.Request(self.upstream + self.path, body, headers, method=self.command)
+        try:
+            response = urllib.request.urlopen(request, timeout=120)
+        except urllib.error.HTTPError as error:
+            response = error
+        except OSError:
+            self.send_error(502, "LM Studio connection unavailable")
+            return
+
+        try:
+            with response:
+                content_type = response.headers.get("Content-Type", "")
+                self.send_response(response.status)
+                self.send_header("Content-Type", content_type)
+                self.end_headers()
+                if "text/event-stream" in content_type:
+                    prefixes = {}
+                    for line in response:
+                        if marker and line.startswith(b"data: {"):
+                            event = json.loads(line[6:])
+                            filter_stream_event(event, prefixes, marker)
+                            line = b"data: " + json.dumps(event).encode() + b"\n"
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                else:
+                    payload = response.read()
+                    if marker and response.status == 200:
+                        event = json.loads(payload)
+                        for choice in event.get("choices", ()):
+                            message = choice.get("message", {})
+                            if isinstance(message.get("content"), str):
+                                message["content"] = message["content"].removeprefix(marker)
+                        payload = json.dumps(event).encode()
+                    self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    do_GET = forward
+    do_POST = forward
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("probe", help="inspect a synthetic post-tool reply")
+    check.add_argument("--upstream", required=True, type=loopback_origin)
+    check.add_argument("--model", required=True)
+    serve = commands.add_parser("serve", help="run the loopback reply filter")
+    serve.add_argument("--upstream", required=True, type=loopback_origin)
+    serve.add_argument("--rules", required=True, type=Path)
+    serve.add_argument("--port", type=int, default=1236)
+    args = parser.parse_args()
+    try:
+        if args.command == "probe":
+            print(json.dumps(probe(args.upstream, args.model)))
+        else:
+            upstream_port = urlsplit(args.upstream).port
+            if args.port == upstream_port:
+                parser.error("the filter and upstream must use different ports")
+            Handler.rules = load_rules(args.rules)
+            Handler.upstream = args.upstream
+            ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Reply filter: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

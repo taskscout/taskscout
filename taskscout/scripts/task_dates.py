@@ -1,0 +1,54 @@
+"""Resolve date-only Taskwarrior fields and format verified local times."""
+
+from datetime import date, datetime, time, timedelta, timezone
+
+TASK_TIMESTAMP = "%Y%m%dT%H%M%SZ"
+DAY_HELP = "today, tomorrow, eoy, or YYYY-MM-DD"
+
+
+def local_datetime(day, clock, zone, now=None):
+    today = (now or datetime.now(zone)).date()
+    relative = {
+        "today": today,
+        "tomorrow": today + timedelta(days=1),
+        "eoy": date(today.year, 12, 31),
+    }
+    day = day.casefold()
+    try:
+        target = relative[day] if day in relative else date.fromisoformat(day)
+    except ValueError as error:
+        raise ValueError(f"day must be {DAY_HELP}") from error
+    if clock.tzinfo or clock.microsecond:
+        raise ValueError("time must be local with whole seconds")
+    local = datetime.combine(target, clock, zone)
+    if local.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) != local.replace(tzinfo=None):
+        raise ValueError("time falls in a daylight-saving gap")
+    return local
+
+
+def task_timestamp(local):
+    return local.astimezone(timezone.utc).strftime(TASK_TIMESTAMP)
+
+
+def verified_timing(row, zone):
+    """Return the stored timestamps in the requested zone for a final reply."""
+    if zone is None:
+        return {}
+    return {
+        f"{field}_local": (
+            datetime.strptime(row[field], TASK_TIMESTAMP)
+            .replace(tzinfo=timezone.utc)
+            .astimezone(zone)
+            .isoformat()
+        )
+        for field in ("due", "wait") if row.get(field)
+    }
+
+
+def confirmation(action, title, timing):
+    result = f'{action} “{title}”.'
+    for field, label in (("due_local", "Deadline"), ("wait_local", "Reminder")):
+        if value := timing.get(field):
+            local = datetime.fromisoformat(value)
+            result += f" {label} {local:%Y-%m-%d at %H:%M:%S %z}."
+    return result

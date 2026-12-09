@@ -13,6 +13,8 @@ Create the task with the information the user supplies. Leave omitted optional f
 
 When asked to set up Taskwarrior or TaskScout, use the [setup reference](references/setup.md). Check what is installed and preserve working configuration. Apply optional settings only when the user requests them or has recorded a preference for them. Install missing prerequisites where authorized. Use the requested sync backend or ask which to use if none is configured, offering WingTask first and local-only as an option. Have the user enter credentials privately. Verify the setup with a read-only report and explain any steps the user needs to complete.
 
+During OpenCode and LM Studio model setup, or when the user reports raw control markers, run the [local reply check](references/local-model-replies.md). Probe the selected model with synthetic data. If a known empty marker appears, offer to configure a filter for that model. Apply it only after approval. Leave unknown markers available for diagnosis.
+
 ## Sync, select, verify
 
 Sync instructions apply when a backend is configured. If the user chose local-only operation or set `TASKSCOUT_SYNC=off`, skip sync and verify locally. A configured backend’s failure is an error.
@@ -30,7 +32,7 @@ Use `task [<filter>] <operation> [<modifiers>]`. On `add`, put fields before `--
 
 Translate each example into a separate direct invocation. Treat the displayed quotes as argument delimiters and omit them from the argument values. Continue past a pre-sync only if it succeeds. After any attempted write, run the next `task sync` even if the write reports an error. Verify after a successful sync. Use the UUID returned by your own add or lookup.
 
-For routine synced writes and lookups, use the [verified Python helpers](references/cli-recipes.md#verified-python-helpers). After the helper returns, summarize the verified result or the failure. Keep command planning out of the reply.
+For routine synced writes and lookups, use the [verified Python helpers](references/cli-recipes.md#verified-python-helpers). Use the helper’s confirmation for a verified write, including sync and the stored timing when present. For multiple writes, summarize the confirmed changes once. Keep command planning out of the reply.
 
 **Direct CLI fallback for an undated task.** For “Remind me to call the dentist,” run `task rc.verbose=new-uuid,footnote add -- "Call the dentist"`. Sync immediately after attempting the add when a backend is configured. Export the returned UUID and confirm the verified task in one sentence, then end the reply. Leave all omitted fields unset. Skip questions and offers about optional details before and after the add.
 
@@ -103,7 +105,9 @@ Before a recategorization, show the old-to-new mapping and which tasks it affect
 
 ## Reminders and related workflows
 
-Use `wait:` when the user supplies reminder timing and `due:` when the user supplies a deadline. Set both when requested. Use the user's local time zone, `00:00:00` for a date-only reminder, and `23:59:59` for an end-of-day deadline. Verify exported timestamps in the user's time zone. Preserve existing goal, project, and dependency relationships.
+Interpret the user’s wording. “It has to go out today” expresses a deadline (`due:`). “Give me a nudge today” expresses a reminder (`wait:`). Set both when requested. Use the user’s local time zone, `00:00:00` for a date-only reminder, and `23:59:59` for an end-of-day deadline. Interpret “eoy” as December 31 of the current year in that time zone. Preserve a supplied time of day. Verify exported timestamps in the user’s time zone and include the verified times in the final reply.
+
+When the user asks for tasks in a clear execution order, link each successor to its immediate prerequisite. Resolve existing records first, then create missing tasks one at a time. Use each verified UUID for the next task’s dependency. Verify the stored links and report the chain in prerequisite-first order. Preserve existing goal, project, and dependency relationships.
 
 - [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
 - [Automatic completion](references/auto-completion.md) covers `autodone` and how to report hook notices or errors.

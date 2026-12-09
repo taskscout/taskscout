@@ -2,11 +2,15 @@
 """Write an ordinary Taskwarrior task, sync, and verify its stored fields."""
 
 import argparse
+from datetime import datetime, time
 import json
 import re
 import subprocess
 import sys
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp, verified_timing
 
 TASK = "task"
 OPEN = {"pending", "waiting"}
@@ -45,7 +49,18 @@ def write(*args):
 
 
 def fields(row, expected):
-    return all(row.get(k) == value for k, value in expected.items())
+    return all(row.get(key) == value for key, value in expected.items() if key != "depends") and (
+        "depends" not in expected or set(row.get("depends", ())) == set(expected["depends"])
+    )
+
+
+def print_verified(row, action, zone=None):
+    timing = verified_timing(row, zone)
+    print(json.dumps({
+        **row,
+        **timing,
+        "confirmation": confirmation(action, row["description"], timing),
+    }, ensure_ascii=False))
 
 
 def main():
@@ -53,6 +68,12 @@ def main():
     commands = parser.add_subparsers(dest="operation", required=True)
     add = commands.add_parser("add")
     add.add_argument("title")
+    add.add_argument("--due", help=DAY_HELP)
+    add.add_argument("--due-time", type=time.fromisoformat)
+    add.add_argument("--wait", help=DAY_HELP)
+    add.add_argument("--wait-time", type=time.fromisoformat)
+    add.add_argument("--timezone", help="IANA time zone, required with --due or --wait")
+    add.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
     update = commands.add_parser("modify")
     update.add_argument("uuid", type=UUID)
     update.add_argument("--title")
@@ -77,7 +98,30 @@ def main():
         if args.operation == "modify" and not expected and not args.start:
             parser.error("specify a field to change or --start")
 
+    zone = None
+    if args.operation == "add":
+        if (args.due_time and not args.due) or (args.wait_time and not args.wait):
+            parser.error("--due-time requires --due and --wait-time requires --wait")
+        if (args.due or args.wait) and not args.timezone:
+            parser.error("--timezone is required with --due or --wait")
+        if args.timezone:
+            zone = ZoneInfo(args.timezone)
+            now = datetime.now(zone)
+            if args.due:
+                expected["due"] = task_timestamp(local_datetime(
+                    args.due, args.due_time or time(23, 59, 59), zone, now,
+                ))
+            if args.wait:
+                expected["wait"] = task_timestamp(local_datetime(
+                    args.wait, args.wait_time or time.min, zone, now,
+                ))
+        if args.depends:
+            expected["depends"] = list(dict.fromkeys(map(str, args.depends)))
+
     task("sync").check_returncode()
+    for uuid in expected.get("depends", ()):
+        if record(uuid)["status"] not in OPEN:
+            raise ValueError(f"Prerequisite {uuid} is not open.")
     if "project" in expected and not export("project:" + expected["project"]):
         raise ValueError("Project does not exist. Select an existing project before retrying.")
 
@@ -92,11 +136,13 @@ def main():
                 and fields(existing[0], expected)
                 and (not args.start or existing[0].get("start"))
             ):
-                print(json.dumps({**existing[0], "created": False}))
+                print_verified({**existing[0], "created": False}, "Found and verified after sync", zone)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
-        project = [f"project:{args.project}"] if args.project else []
-        result = write("add", *project, "--", args.title)
+        modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait") if key in expected]
+        if args.depends:
+            modifiers.append("depends:" + ",".join(expected["depends"]))
+        result = write("add", *modifiers, "--", args.title)
         match = re.search(r"^Created task ([0-9a-f-]{36})\.$", result.stdout, re.MULTILINE)
         if not match:
             raise ValueError("Creation could not be verified. Check synced tasks before retrying.")
@@ -114,7 +160,7 @@ def main():
             row = record(task_uuid)
             if row["status"] != "deleted":
                 raise ValueError("Deletion could not be verified.")
-            print(json.dumps(row))
+            print_verified(row, "Verified deletion after sync")
             return
         if before["status"] not in OPEN:
             raise ValueError("The selected task is not open.")
@@ -131,11 +177,11 @@ def main():
         raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     if args.operation == "add":
         row["created"] = True
-    print(json.dumps(row))
+    print_verified(row, "Added and synced" if args.operation == "add" else "Updated and synced", zone)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, ZoneInfoNotFoundError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

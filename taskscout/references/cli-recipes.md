@@ -66,9 +66,12 @@ These commands require Python 3, Taskwarrior on PATH, and a configured sync back
 | --- | --- |
 | Undated task | `write-task.py add "Call the dentist"` |
 | Dated reminder | `add-reminder.py "Call the dentist" tomorrow --timezone Europe/London --time 09:00` |
+| Date-only deadline | `write-task.py add "Submit the annual packet" --due eoy --timezone Europe/London` |
+| Deadline and reminder | `write-task.py add "File the renewal" --due eoy --wait tomorrow --wait-time 09:00 --timezone Europe/London` |
+| Successor in a chain | `write-task.py add "Print the signs" --depends UUID` |
 | Find an open task by title | `find-open-tasks.py "Call the dentist"` |
 | Rename an open task | `write-task.py modify UUID --title "Reschedule the dentist appointment"` |
 
 Run a helper through Python and pass each argument separately when the client supports it. Use the user's time zone and omit the time option for a date-only reminder. The dated reminder uses a Taskwarrior wait date. Use the direct recipes for fields the helpers do not accept.
 
-The lookup syncs before it searches. Check the returned description and status before passing its UUID to the write helper. The write helpers sync after each attempted write and verify the stored record. Summarize the verified title and any requested timing or fields in the final reply. An undated add with `created: false` found an existing matching task. If sync fails, report the failure and stop. If a write may have run, check the synced record before retrying.
+The lookup syncs before it searches. Check the returned description and status before passing its UUID to the write helper. The write helpers sync after each attempted write and verify the stored record. Use the returned `confirmation` for a single write. For a chain, confirm sync once and give the verified order. Use the UUID of the immediately preceding verified task with `--depends`. Date-only deadlines use 23:59:59 and date-only reminders use 00:00:00 in the supplied time zone. An undated add with `created: false` found an existing matching task. If sync fails, report the failure and stop. If a write may have run, check the synced record before retrying.

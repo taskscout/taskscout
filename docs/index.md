@@ -9,6 +9,14 @@ Tackle your to-do list and plan your day, with an AI assistant. TaskScout is a s
 - **Repeat tasks.** Use a fixed schedule or restart the interval when you finish, like watering plants three days after you last watered them.
 - **Manage subtasks.** Optionally, parent tasks can finish automatically when all subtasks are complete.
 
+## Deadlines, reminders, and dependencies
+
+- “The invoice has to go out today” sets a deadline for 23:59:59 in your local time. “Give me a nudge today” makes the task visible at midnight at the start of today.
+- “By eoy” means the end of December 31. “Ping me at eoy” uses the start of December 31. You can give a reminder time and a deadline for the same task.
+- “First reserve the hall, then print the signs, and only after that send the invitations” creates a chain. Printing depends on reserving, and sending depends on printing.
+
+After a synced write, TaskScout confirms the verified change and any timing. For a chain, it reports the order after verifying the stored links.
+
 ## Example conversation
 
 <div class="example-conversation" markdown="1">

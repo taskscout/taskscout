@@ -2,7 +2,7 @@
 """Add and verify a dated reminder through the synced Taskwarrior CLI."""
 
 import argparse
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import time
 import json
 import os
 import re
@@ -10,6 +10,8 @@ import subprocess
 import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp
 
 
 def task(env, *args):
@@ -26,7 +28,7 @@ def task(env, *args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("title")
-    parser.add_argument("day", help="today, tomorrow, or YYYY-MM-DD in the reminder time zone")
+    parser.add_argument("day", help=DAY_HELP)
     parser.add_argument("--timezone", required=True, help="IANA time zone, such as Europe/London")
     parser.add_argument("--time", type=time.fromisoformat, default=time.min)
     parser.add_argument("--project")
@@ -40,21 +42,9 @@ def main():
         zone = ZoneInfo(args.timezone)
     except (ValueError, ZoneInfoNotFoundError):
         parser.error("unknown IANA time zone")
-    today = datetime.now(zone).date()
-    try:
-        day = {
-            "today": today, "tomorrow": today + timedelta(days=1),
-        }.get(args.day)
-        if day is None:
-            day = date.fromisoformat(args.day)
-    except ValueError:
-        parser.error("day must be today, tomorrow, or an ISO date")
-
-    local = datetime.combine(day, args.time, zone)
-    expected_wait = local.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    local = local_datetime(args.day, args.time, zone)
+    expected_wait = task_timestamp(local)
     env = {**os.environ, "TZ": zone.key}
-    if local.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) != local.replace(tzinfo=None):
-        parser.error("--time falls in a daylight-saving gap in the reminder time zone")
     fields = [f"wait:{expected_wait}"]
     if args.project:
         fields.append(f"project:{args.project}")
@@ -83,9 +73,11 @@ def main():
         or set(record.get("tags", [])) != set(args.tag)
     ):
         raise RuntimeError(f"Reminder {uuid} differs from the requested fields.")
+    timing = {"wait_local": local.isoformat()}
     print(json.dumps({
         "uuid": uuid, "description": record["description"],
-        "wait": record["wait"], "wait_local": local.isoformat(),
+        "wait": record["wait"], **timing,
+        "confirmation": confirmation("Added and synced", record["description"], timing),
         "project": record.get("project"), "tags": record.get("tags", []),
     }))
 
