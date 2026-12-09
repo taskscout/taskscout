@@ -3,15 +3,16 @@
 
 import argparse
 import json
-import re
 import subprocess
 import sys
+
+from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
 
 TASK = "task"
 
 
-def words(text):
-    return re.findall(r"[^\W_]+", text.casefold())
+def contains(tokens, phrase):
+    return any(tokens[i:i + len(phrase)] == phrase for i in range(len(tokens)))
 
 
 def main():
@@ -30,11 +31,20 @@ def main():
         stdout=subprocess.PIPE,
         timeout=30,
     )
-    matches = []
-    for task in json.loads(result.stdout):
-        title = words(task["description"])
-        if any(title[i:i + len(phrase)] == phrase for i in range(len(title))):
-            matches.append({key: task[key] for key in ("uuid", "description", "status")})
+    tasks = json.loads(result.stdout)
+    matches = [task for task in tasks if contains(words(task["description"]), phrase)]
+    if not matches:
+        try:
+            aliases = alias_map(read_glossary(glossary_path()))
+        except (OSError, ValueError) as error:
+            print(f"Could not read private lookup aliases: {error}", file=sys.stderr)
+            aliases = alias_map({})
+        if key := alias_key(phrase, aliases):
+            matches = [
+                task for task in tasks
+                if (title := alias_key(words(task["description"]), aliases)) and contains(title, key)
+            ]
+    matches = [{key: task[key] for key in ("uuid", "description", "status")} for task in matches]
     print(json.dumps(matches, ensure_ascii=False))
 
 

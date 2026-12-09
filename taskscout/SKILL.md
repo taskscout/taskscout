@@ -15,7 +15,11 @@ When asked to set up Taskwarrior or TaskScout, use the [setup reference](referen
 
 During OpenCode and LM Studio model setup, or when the user reports raw control markers, run the [local reply check](references/local-model-replies.md). Probe the selected model with synthetic data. If a known empty marker appears, offer to configure a filter for that model. Apply it only after approval. Leave unknown markers available for diagnosis.
 
-When the [dedicated OpenCode tools](references/opencode-tools.md) are available, prefer them for agenda, next tasks, ordinary adds, and rename. Use `taskscout_add_undated` when the user gives no timing, even for “remind me.” Use `taskscout_add_with_details` for dates or prerequisites. For a rename, get the verified UUID from `taskscout_find_open` and pass it to `taskscout_rename_task`. Use the returned `reply_to_user` confirmation for a single successful write and stop on sync failure. For other operations, use the workflows below.
+When the [dedicated OpenCode tools](references/opencode-tools.md) are available, prefer them for agenda, next tasks, ordinary adds, rename, and completion. Use `taskscout_add_undated` when the user gives no timing, even for “remind me.” Use `taskscout_add_with_details` for dates or prerequisites. For a rename, get the verified UUID from `taskscout_find_open` and pass it to `taskscout_rename_task`. For completion, pass the verified UUID to `taskscout_complete_task`. Use the returned `reply_to_user` confirmation for a single successful write and stop on sync failure. For other operations, use the workflows below.
+
+Create a task only when the user asks for a new entry or the context clearly implies one. “I finished,” “I played,” and “I’ve now registered” report past work. For these, find the existing task first and mark it complete by its verified UUID. Never add a task or rename it with “(done)” to record completion. If the first lookup is empty, use the exact title from the conversation or try one distinctive phrase. If that also returns no match, say so and stop. If several records could match, ask which one.
+
+When the user confirms that two action phrases refer to the same task, offer to remember the wording as a [private lookup alias](references/setup.md#private-label-metadata). Save it only after the user approves that alias. Use `remember_lookup_alias` or run `scripts/lookup_aliases.py PREFERRED ALIAS`. Store action phrases only. Use aliases to find candidates and verify the person, subject, and UUID before acting.
 
 ## Sync, select, verify
 

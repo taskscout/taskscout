@@ -37,3 +37,21 @@ For [automatic completion](auto-completion.md), also run `task config uda.autodo
 Create a private `labels.json` with `{"preferences": {}, "projects": {}, "tags": {}}`. Use `$XDG_CONFIG_HOME/taskscout/` or `~/.config/taskscout/`, or set `TASKSCOUT_LABELS` to the file path.
 
 Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `python3 hooks/on-exit-skill-labels --refresh`. The hook refreshes the inventory after sync, or after writes in local-only mode. Your meanings and preferences stay in the private file.
+
+
+### Lookup aliases
+
+After you approve a wording match, TaskScout can remember the equivalent action in the private glossary. For example, to associate “put away” with “file”:
+
+```sh
+python3 scripts/lookup_aliases.py file "put away"
+```
+
+The helper saves the pair under `lookup_aliases` in the same private file. It preserves existing preferences and labels. Lookup tries the literal phrase first and then uses an alias for the opening action while keeping the person and subject. The agent verifies the matching record before making a change and asks if several records could match. A failed lookup never authorizes an add.
+
+
+In OpenCode, require confirmation for the glossary write by adding this rule to the configuration’s `permissions` list:
+
+```json
+{"action":"taskscout_remember_lookup_alias","resource":"*","effect":"ask"}
+```

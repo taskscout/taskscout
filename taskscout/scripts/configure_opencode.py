@@ -82,6 +82,22 @@ def register(source, route, server):
     return source[:argument.start()] + json.dumps(new_path) + source[argument.end():]
 
 
+def require_alias_confirmation(source):
+    rule = {"action": "taskscout_remember_lookup_alias", "resource": "*", "effect": "ask"}
+    masked = mask_jsonc(source)
+    member = members_at(masked, masked.index("{")).get("permissions")
+    if member is None:
+        return register(source, ("permissions",), [rule])
+    rules, begin, end = member
+    if not isinstance(rules, list) or any(
+        isinstance(item, dict) and item.get("action") == rule["action"] for item in rules
+    ):
+        return source
+    insertion = len(masked[:end - 1].rstrip())
+    separator = "," if rules else ""
+    return source[:insertion] + separator + "\n    " + json.dumps(rule) + source[insertion:]
+
+
 def main():
     config_dir, script, uv, major = sys.argv[1:]
     directory = Path(config_dir)
@@ -111,6 +127,8 @@ def main():
     config = config.resolve()
     source = config.read_text(encoding="utf-8") if config.exists() else "{}\n"
     updated = register(source, route, server)
+    if int(major) >= 2:
+        updated = require_alias_confirmation(updated)
     if updated == source:
         return
 

@@ -16,7 +16,7 @@ WRITE = SCRIPTS / "write_task.py"
 
 
 def run(helper: Path, *args: str, key: str, expected: type) -> dict:
-    if helper.name != "task_reports.py" and os.environ.get("TASKSCOUT_SYNC") == "off":
+    if helper.name not in ("task_reports.py", "lookup_aliases.py") and os.environ.get("TASKSCOUT_SYNC") == "off":
         return {"status": "error", "message": "This helper requires configured sync. Use the skill’s local-only CLI workflow."}
     try:
         result = subprocess.run(
@@ -51,7 +51,7 @@ def next_tasks(limit: PositiveInt = 5) -> dict:
 
 @mcp.tool()
 def add_undated(title: str) -> dict:
-    """Add, sync, and verify one undated task or reminder. Use whenever the user supplies no timing or prerequisite, including “Remind me to buy stamps”."""
+    """Add, sync, and verify one undated task or reminder. Use only for a new task, such as “Remind me to buy stamps”. A report of completed work never creates a task."""
     return run(WRITE, "add", "--", title, key="task", expected=dict)
 
 
@@ -66,7 +66,7 @@ def add_with_details(
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
 
-    Use a date field only when the user supplied a date. “Remind me” alone supplies no date.
+    Use only when the user intends a new task. Use a date field only when the user supplied a date. “Remind me” alone supplies no date.
     Days accept today, tomorrow, eoy, or YYYY-MM-DD. Pass times only if requested,
     as local HH:MM or HH:MM:SS. A prerequisite UUID must come from a verified result.
     """
@@ -89,14 +89,33 @@ def add_with_details(
 
 @mcp.tool()
 def find_open(title: str) -> dict:
-    """Sync and find open tasks by title. Use the exact matching record's UUID for a rename."""
-    return run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
+    """Sync and find open tasks by title. Use the verified matching record’s UUID for an update or completion. A missing match never triggers an add."""
+    result = run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
+    if len(result.get("tasks", ())) > 1:
+        return {
+            "status": "ambiguous",
+            "candidates": [task["description"] for task in result["tasks"]],
+            "message": "Ask which task the user means before updating.",
+        }
+    return result
 
 
 @mcp.tool()
 def rename_task(uuid: UUID, title: str) -> dict:
     """Rename an open task by its verified UUID, then sync and verify the new title."""
     return run(WRITE, "modify", str(uuid), f"--title={title}", key="task", expected=dict)
+
+
+@mcp.tool()
+def complete_task(uuid: UUID) -> dict:
+    """Mark a verified existing task complete, sync, and return any newly unblocked tasks."""
+    return run(WRITE, "done", str(uuid), key="task", expected=dict)
+
+
+@mcp.tool()
+def remember_lookup_alias(canonical: str, alias: str) -> dict:
+    """Save equivalent action phrases in the private glossary only after the user explicitly approves the alias."""
+    return run(SCRIPTS / "lookup_aliases.py", "--", canonical, alias, key="alias", expected=dict)
 
 
 if __name__ == "__main__":

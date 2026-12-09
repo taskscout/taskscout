@@ -10,7 +10,9 @@ import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from lookup_aliases import alias_key, alias_map, words
 from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp, verified_timing
+from task_titles import validate_write_title
 
 TASK = "task"
 OPEN = {"pending", "waiting"}
@@ -56,10 +58,13 @@ def fields(row, expected):
 
 def print_verified(row, action, zone=None):
     timing = verified_timing(row, zone)
+    message = confirmation(action, row["description"], timing)
+    if row.get("unblocked"):
+        message += " Newly unblocked " + ", ".join(f'“{title}”' for title in row["unblocked"]) + "."
     print(json.dumps({
         **row,
         **timing,
-        "confirmation": confirmation(action, row["description"], timing),
+        "confirmation": message,
     }, ensure_ascii=False))
 
 
@@ -80,16 +85,17 @@ def main():
     for command in (add, update):
         command.add_argument("--project")
         command.add_argument("--start", action="store_true")
+    complete = commands.add_parser("done")
+    complete.add_argument("uuid", type=UUID)
     remove = commands.add_parser("delete")
     remove.add_argument("uuid", type=UUID)
     remove.add_argument("--expect-title", required=True)
     args = parser.parse_args()
 
     expected = {}
-    if args.operation != "delete":
+    if args.operation in ("add", "modify"):
         if args.title is not None:
-            if not args.title.strip() or "\n" in args.title:
-                parser.error("title must be a nonempty single line")
+            validate_write_title(args.title)
             expected["description"] = args.title
         if args.project is not None:
             if not re.fullmatch(r"[\w.-]+", args.project):
@@ -126,10 +132,12 @@ def main():
         raise ValueError("Project does not exist. Select an existing project before retrying.")
 
     if args.operation == "add":
-        existing = [
-            r for r in export()
-            if r["status"] in OPEN and r["description"].casefold() == args.title.casefold()
-        ]
+        open_tasks = [row for row in export() if row["status"] in OPEN]
+        existing = [row for row in open_tasks if row["description"].casefold() == args.title.casefold()]
+        aliases = alias_map({})
+        if not existing and (key := alias_key(words(args.title), aliases)):
+            if any(alias_key(words(row["description"]), aliases) == key for row in open_tasks):
+                raise ValueError("A matching registration task is already open. Look up the existing task before adding another.")
         if existing:
             if (
                 len(existing) == 1
@@ -150,6 +158,28 @@ def main():
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
+        if args.operation == "done":
+            if before["status"] == "completed":
+                print_verified(before, "Already completed and verified after sync")
+                return
+            if before["status"] not in OPEN:
+                raise ValueError("The selected task is not open.")
+            dependents = [
+                row for row in export("+BLOCKED")
+                if task_uuid in row.get("depends", ())
+            ]
+            write(task_uuid, "done")
+            row = record(task_uuid)
+            if row["status"] != "completed":
+                raise ValueError("Completion could not be verified after sync.")
+            still_blocked = {task["uuid"] for task in export("+BLOCKED")} if dependents else set()
+            row["unblocked"] = [
+                current["description"] for dependent in dependents
+                if dependent["uuid"] not in still_blocked
+                and (current := record(dependent["uuid"]))["status"] in OPEN
+            ]
+            print_verified(row, "Completed and synced")
+            return
         if args.operation == "delete":
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")

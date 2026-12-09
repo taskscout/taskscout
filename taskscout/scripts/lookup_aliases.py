@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Read and maintain user-confirmed task lookup aliases in the private glossary."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+BUILTIN = {
+    "register": (
+        "enroll", "enrol", "enrolled", "enrolling", "enrolment", "enrollment",
+        "registered", "registering", "registration",
+    ),
+}
+CONNECTORS = {"for", "in", "into", "the", "that", "this"}
+
+
+def words(text):
+    return tuple(re.findall(r"[^\W_]+", text.casefold()))
+
+
+def glossary_path():
+    override = os.environ.get("TASKSCOUT_LABELS") or os.environ.get("TASKWARRIOR_SKILL_LABELS")
+    if override:
+        return Path(override).expanduser()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    path = config / "taskscout" / "labels.json"
+    legacy = config / "taskwarrior-skill" / "labels.json"
+    return legacy if not path.exists() and legacy.is_file() else path
+
+
+def read_glossary(path):
+    try:
+        glossary = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(glossary, dict):
+        raise ValueError("The private TaskScout glossary must contain a JSON object.")
+    return glossary
+
+
+def alias_map(glossary):
+    groups = glossary.get("lookup_aliases", {})
+    if not isinstance(groups, dict):
+        raise ValueError("lookup_aliases must map a preferred phrase to a list of phrases.")
+    aliases = {}
+    for entries in (BUILTIN, groups):
+        for canonical, variants in entries.items():
+            target = words(canonical)
+            if not target or not isinstance(variants, (list, tuple)):
+                raise ValueError("Invalid task lookup alias group.")
+            target = aliases.get(target, target)
+            for phrase in (canonical, *variants):
+                source = words(phrase) if isinstance(phrase, str) else ()
+                if not source or aliases.get(source, target) != target:
+                    raise ValueError(f"Empty or conflicting task lookup alias in {canonical!r}.")
+                aliases[source] = target
+    return aliases
+
+
+def alias_key(tokens, aliases):
+    """Normalize a recognized opening action, keeping the person and subject."""
+    for width in range(min(len(tokens), max(map(len, aliases), default=0)), 0, -1):
+        if canonical := aliases.get(tokens[:width]):
+            rest = tuple(word for word in tokens[width:] if word not in CONNECTORS)
+            return canonical + rest
+    return None
+
+
+def remember(canonical, alias):
+    target, source = words(canonical), words(alias)
+    if not target or not source or source == target:
+        raise ValueError("Provide two distinct action phrases.")
+    path = glossary_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Share the inventory hook's lock so refreshes and alias updates preserve both.
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        glossary = read_glossary(path)
+        aliases = alias_map(glossary)
+        target = aliases.get(target, target)
+        previous = aliases.get(source)
+        if previous is not None and previous != target:
+            raise ValueError("That alias already points to a different action.")
+        if previous == target:
+            return {"saved": False, "canonical": " ".join(target), "alias": " ".join(source)}
+        groups = glossary.setdefault("lookup_aliases", {})
+        variants = groups.setdefault(" ".join(target), [])
+        variants.append(" ".join(source))
+        alias_map(glossary)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:
+            staged_path = Path(staged.name)
+            try:
+                json.dump(glossary, staged, ensure_ascii=False, indent=2)
+                staged.write("\n")
+                staged.flush()
+                os.replace(staged_path, path)
+            finally:
+                staged_path.unlink(missing_ok=True)
+    return {"saved": True, "canonical": " ".join(target), "alias": " ".join(source)}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("canonical", help="preferred action phrase")
+    parser.add_argument("alias", help="equivalent action phrase confirmed by the user")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(remember(args.canonical, args.alias), ensure_ascii=False))
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

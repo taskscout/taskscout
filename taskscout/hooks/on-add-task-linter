@@ -22,6 +22,8 @@ def lint(previous, current, inventory=()):
     description = current.get("description", "")
     if description != previous.get("description") or not previous:
         title = description.lstrip()
+        if re.search(r"\s*\(\s*done\s*\)\s*$", title, re.IGNORECASE):
+            errors.append("Use Taskwarrior completion status instead of appending '(done)' to a title.")
         if not title or not title[0].isupper():
             errors.append("The description must begin with an uppercase letter.")
         if DEFINITE_ARTICLE.search(description):

@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp
 
+from task_titles import validate_write_title
+
 
 def task(env, *args):
     result = subprocess.run(
@@ -36,8 +38,7 @@ def main():
     args = parser.parse_args()
     if args.time.tzinfo or args.time.microsecond:
         parser.error("--time must be a local time with whole seconds")
-    if not args.title.strip() or "\n" in args.title:
-        parser.error("title must be a nonempty single line")
+    validate_write_title(args.title)
     try:
         zone = ZoneInfo(args.timezone)
     except (ValueError, ZoneInfoNotFoundError):
