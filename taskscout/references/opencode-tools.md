@@ -1,0 +1,26 @@
+# Dedicated OpenCode tools
+
+TaskScout can expose agenda, next tasks, undated add, timed or dependent add, open-task lookup, and rename as named OpenCode tools. Each calls the same Taskwarrior helpers used by the skill.
+
+The TaskScout installer registers the server when it finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The installer points the server at the installed skill so future updates use the same path.
+
+For manual setup in OpenCode 2, merge this server into `mcp.servers`. In OpenCode 1, place the server directly under `mcp` and omit `codemode`. Replace the path and time zone with your own. The server needs `uv`, Python 3.10 or later, and Taskwarrior on its PATH.
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "taskscout": {
+        "type": "local",
+        "codemode": false,
+        "command": ["uv", "run", "--no-project", "--with", "mcp==1.30.0", "python", "/absolute/path/to/taskscout/scripts/taskscout_mcp.py"],
+        "environment": {"TASKSCOUT_TIMEZONE": "Europe/London"}
+      }
+    }
+  }
+}
+```
+
+To verify the setup, ask OpenCode for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
+
+For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.

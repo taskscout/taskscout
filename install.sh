@@ -1,6 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+configure_opencode() {
+  local destination="$1"
+  local version uv
+  command -v opencode >/dev/null || return 0
+  if ! uv=$(command -v uv); then
+    printf 'OpenCode detected. Install uv and rerun this command to register the TaskScout tools.\n' >&2
+    return 0
+  fi
+  if ! version=$(opencode --version) || [[ ! "$version" =~ (^|[[:space:]v])([0-9]+)\. ]]; then
+    printf 'Could not determine the OpenCode version. The TaskScout skill is installed.\n' >&2
+    return 0
+  fi
+  local major="${BASH_REMATCH[2]}"
+  if ! python3 "$destination/scripts/configure_opencode.py" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/opencode" \
+    "$destination/scripts/taskscout_mcp.py" "$uv" "$major"; then
+    printf 'The TaskScout skill is installed. See the dedicated OpenCode tools guide for manual setup.\n' >&2
+  fi
+}
+
 install_taskscout() {
   local skills_dir="$HOME/.agents/skills"
   local destination="$skills_dir/taskscout"
@@ -31,6 +51,7 @@ install_taskscout() {
     return 1
   fi
 
+  configure_opencode "$destination"
   printf 'TaskScout is ready at %s. Start a new chat to use it.\n' "$destination"
   if [[ -n "$backup" ]]; then
     printf 'Previous copy saved at %s/taskscout.\n' "$backup"

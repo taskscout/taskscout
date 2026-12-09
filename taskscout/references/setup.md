@@ -10,7 +10,7 @@ Run `task diagnostics` to find the config, database, and hooks. Keep local confi
 - **Other backends.** Configure a supported TaskChampion, cloud, Git, or local backend, then run `task sync`. When switching servers, back up the database and confirm the intended dataset before syncing. [Taskwarrior sync and recurrence guidance](https://taskwarrior.org/docs/man/task-sync.5/)
 - **Local only.** Leave sync unset. Tell the agent to verify changes locally. Use `--no-sync` for compact reports or set `TASKSCOUT_SYNC=off` in the execution environment.
 
-From the skill directory, test with `python3 scripts/task-reports.py next`. Add `--no-sync` in local-only mode.
+From the skill directory, test with `python3 scripts/task_reports.py next`. Add `--no-sync` in local-only mode.
 
 ## Optional search preference
 

@@ -15,6 +15,8 @@ When asked to set up Taskwarrior or TaskScout, use the [setup reference](referen
 
 During OpenCode and LM Studio model setup, or when the user reports raw control markers, run the [local reply check](references/local-model-replies.md). Probe the selected model with synthetic data. If a known empty marker appears, offer to configure a filter for that model. Apply it only after approval. Leave unknown markers available for diagnosis.
 
+When the [dedicated OpenCode tools](references/opencode-tools.md) are available, prefer them for agenda, next tasks, ordinary adds, and rename. Use `taskscout_add_undated` when the user gives no timing, even for “remind me.” Use `taskscout_add_with_details` for dates or prerequisites. For a rename, get the verified UUID from `taskscout_find_open` and pass it to `taskscout_rename_task`. Use the returned `reply_to_user` confirmation for a single successful write and stop on sync failure. For other operations, use the workflows below.
+
 ## Sync, select, verify
 
 Sync instructions apply when a backend is configured. If the user chose local-only operation or set `TASKSCOUT_SYNC=off`, skip sync and verify locally. A configured backend’s failure is an error.
@@ -83,8 +85,8 @@ For routine next-task and agenda questions, use the compact report recipe below.
 
 ```text
 Executable: python3
-Arguments for next tasks: ["scripts/task-reports.py", "next"]
-Arguments for today's agenda: ["scripts/task-reports.py", "agenda"]
+Arguments for next tasks: ["scripts/task_reports.py", "next"]
+Arguments for today's agenda: ["scripts/task_reports.py", "agenda"]
 ```
 
 Resolve the script path relative to this skill and pass its absolute path as the first argument. For local-only operation, append `--no-sync`. For an unfiltered request, use only the script path and mode. For a narrower agenda, append arguments such as `["--reports", "scheduled", "due"]`. Append `["--project", "study"]`, `["--tag", "coding"]`, or `["--limit", "2"]` when requested. The limit applies to the next report and defaults to five. Resolve English project and tag names using the user’s adopted vocabulary. On success, list the returned descriptions directly. On failure, report the error.

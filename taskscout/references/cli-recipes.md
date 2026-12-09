@@ -64,13 +64,13 @@ These commands require Python 3, Taskwarrior on PATH, and a configured sync back
 
 | Request | Script and arguments |
 | --- | --- |
-| Undated task | `write-task.py add "Call the dentist"` |
-| Dated reminder | `add-reminder.py "Call the dentist" tomorrow --timezone Europe/London --time 09:00` |
-| Date-only deadline | `write-task.py add "Submit the annual packet" --due eoy --timezone Europe/London` |
-| Deadline and reminder | `write-task.py add "File the renewal" --due eoy --wait tomorrow --wait-time 09:00 --timezone Europe/London` |
-| Successor in a chain | `write-task.py add "Print the signs" --depends UUID` |
-| Find an open task by title | `find-open-tasks.py "Call the dentist"` |
-| Rename an open task | `write-task.py modify UUID --title "Reschedule the dentist appointment"` |
+| Undated task | `write_task.py add "Call the dentist"` |
+| Dated reminder | `add_reminder.py "Call the dentist" tomorrow --timezone Europe/London --time 09:00` |
+| Date-only deadline | `write_task.py add "Submit the annual packet" --due eoy --timezone Europe/London` |
+| Deadline and reminder | `write_task.py add "File the renewal" --due eoy --wait tomorrow --wait-time 09:00 --timezone Europe/London` |
+| Successor in a chain | `write_task.py add "Print the signs" --depends UUID` |
+| Find an open task by title | `find_open_tasks.py "Call the dentist"` |
+| Rename an open task | `write_task.py modify UUID --title "Reschedule the dentist appointment"` |
 
 Run a helper through Python and pass each argument separately when the client supports it. Use the user's time zone and omit the time option for a date-only reminder. The dated reminder uses a Taskwarrior wait date. Use the direct recipes for fields the helpers do not accept.
 

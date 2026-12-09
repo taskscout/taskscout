@@ -21,3 +21,4 @@ nav:
   - Overview: index.md
   - Install: install.md
   - Models and tools: models-and-tools.md
+  - Benchmarks: benchmarks.md

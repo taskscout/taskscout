@@ -15,18 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     with tempfile.TemporaryDirectory(prefix="taskwarrior-docs-") as directory:
         staging = Path(directory)
-        for name in ("index.md", "install.md"):
+        for name in ("index.md", "install.md", "models-and-tools.md", "benchmarks.md"):
             shutil.copyfile(ROOT / "docs" / name, staging / name)
         shutil.copytree(ROOT / "docs/assets", staging / "assets")
         shutil.copyfile(ROOT / "install.sh", staging / "install.sh")
-
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        _, marker, recommendations = readme.partition("## Apps by role\n")
-        if not marker:
-            raise ValueError("README must contain an 'Apps by role' section.")
-        (staging / "models-and-tools.md").write_text(
-            "# Models and tools\n\n" + marker + recommendations, encoding="utf-8",
-        )
 
         options = {}
         if os.environ.get("PAGES_URL"):
