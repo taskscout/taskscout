@@ -39,7 +39,7 @@ I can draft a short note for the card.
 <div class="example-turn example-user" markdown="1">
 <button type="button" class="example-portrait example-zoom-trigger" data-caption="Jamie" data-zoom-src="assets/jamie-back-off.jpg?v=3" data-zoom-alt="Charcoal truck mudflap with Yosemite Sam above the words BACK OFF" aria-label="Enlarge Jamie profile picture"><img src="assets/you-silhouette.svg?v=5" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
-Yes, please. It’s for Aunt June. She sent me a tiny ceramic frog, which I put on my desk. I paid that bill. Remind me to buy stamps for the card.
+Yes, please. It’s for Aunt June. She sent me a tiny ceramic frog, which now lives on my desk. I paid that bill. Remind me to buy stamps for the card.
 </div>
 </div>
 
