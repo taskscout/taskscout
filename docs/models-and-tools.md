@@ -13,7 +13,7 @@ Both setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior 
 
 **Helpers** are scripts that run Taskwarrior, sync tasks, and verify changes. **Tools** are named actions an AI agent can call, such as “next tasks” or “rename task.” TaskScout’s **local MCP server** exposes those actions to compatible clients such as OpenCode, Codex, and Claude Code. Agents with shell access can also run the helpers directly. Using the tools from a web chat requires a separate remote connection.
 
-## Local testing
+## Running TaskScout locally
 
 TaskScout can work with a mid-sized model in a quantized build. In eight isolated OpenCode tests, the 15.6 GB Gemma build with dedicated TaskScout tools and the reply filter answered in **2.6–6.9 seconds**. The inference budget was 24 GB. Peak memory use was unmeasured.
 
