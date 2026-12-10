@@ -107,15 +107,22 @@ def add_with_details(
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
 
-    Use only when the user intends a new task. Use a date field only when the user supplied a date. “Remind me” alone supplies no date.
-    Days accept today, tomorrow, eoy, or YYYY-MM-DD. Pass times only if requested,
-    as local HH:MM or HH:MM:SS. A prerequisite UUID must come from a verified result.
+    Use only for a new task. Keep timing out of the title. Pass the intended day
+    (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local HH:MM or HH:MM:SS.
+    Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
+    The server handles time zones. On error, report that the timed write failed
+    and stop. A prerequisite UUID must come from a verified result.
     """
     args = ["add"]
-    if deadline_day or reminder_day or deadline_time or reminder_time:
+    if (deadline_time and not deadline_day) or (reminder_time and not reminder_day):
+        return {"status": "error", "message": "A clock time needs a corresponding day."}
+    if deadline_day or reminder_day:
         zone = os.environ.get("TASKSCOUT_TIMEZONE")
         if not zone:
-            return {"status": "error", "message": "Set TASKSCOUT_TIMEZONE to the user's IANA time zone before adding timed tasks."}
+            return {
+                "status": "error",
+                "message": "TaskScout could not save the timing because its local server time zone is not configured.",
+            }
         args.extend(["--timezone", zone])
     for flag, value in (
         ("--due", deadline_day), ("--due-time", deadline_time),

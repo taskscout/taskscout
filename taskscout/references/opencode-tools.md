@@ -21,6 +21,8 @@ For manual setup in OpenCode 2, merge this server into `mcp.servers`. In OpenCod
 }
 ```
 
+Set `TASKSCOUT_TIMEZONE` in each instance’s TaskScout server environment to the user’s own IANA time zone. OpenCode passes the local day and clock time directly to TaskScout. Restart OpenCode after editing the server configuration.
+
 To verify the setup, ask OpenCode for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
 
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
