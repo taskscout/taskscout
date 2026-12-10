@@ -82,7 +82,37 @@ pre {
 }
 
 .example-conversation {
-  max-width: 60%;
+  position: relative;
+  box-sizing: border-box;
+  width: min(calc(100% - 1rem), 34rem);
+  margin-inline-start: 1rem;
+  padding: 0 .75rem .75rem;
+  border: .5rem solid var(--bs-emphasis-color);
+  border-radius: 2.25rem;
+  background-color: var(--bs-body-bg);
+}
+
+[data-bs-theme="dark"] .example-conversation {
+  border-color: #777;
+}
+
+.example-conversation::before {
+  content: "";
+  display: block;
+  width: 3rem;
+  height: .3rem;
+  margin: .7rem auto 1rem;
+  border-radius: 1rem;
+  background-color: var(--bs-secondary-color);
+}
+
+.example-turn:last-child {
+  margin-bottom: 0;
+}
+
+.example-message img {
+  max-width: 100%;
+  height: auto;
 }
 
 .example-turn {
@@ -108,13 +138,21 @@ pre {
   width: 36px;
   height: 36px;
   margin-top: .4rem;
+  border-radius: 50%;
 }
 
 .example-portrait img {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.example-portrait img,
+.example-zoom:not(.example-zoom-viewport) figure > img,
+.example-zoom-crop {
   border-radius: 50%;
+  padding: calc(var(--example-portrait-size, 36px) / 9);
+  border-width: calc(var(--example-portrait-size, 36px) / 36);
 }
 
 .example-message {
@@ -160,11 +198,11 @@ pre {
 
   .example-portrait {
     margin-top: 0;
-    margin-inline-start: -.85rem;
+    margin-inline-start: -.55rem;
   }
 
   .example-user .example-portrait {
-    margin-inline: 0 -.85rem;
+    margin-inline: 0 -.55rem;
   }
 }
 
@@ -174,6 +212,98 @@ pre {
   }
 
   .example-conversation {
-    max-width: 100%;
+    width: 100%;
+    margin-inline-start: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .example-conversation::before {
+    display: none;
+  }
+}
+
+.example-zoom-trigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.example-chart {
+  display: block;
+  max-width: 100%;
+}
+
+.example-chart:disabled {
+  cursor: default;
+}
+
+.example-zoom {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 1.75rem;
+  background: rgb(0 0 0 / 65%);
+  cursor: zoom-out;
+  touch-action: none;
+}
+
+.example-zoom-viewport {
+  position: fixed;
+  z-index: 1100;
+  border-radius: 0;
+}
+
+.example-zoom figure {
+  position: absolute;
+  margin: 0;
+  color: white;
+  text-align: center;
+  transform-origin: top left;
+}
+
+.example-zoom img {
+  display: block;
+  margin: 0;
+}
+
+.example-zoom-crop {
+  border-style: solid;
+  border-color: var(--bs-secondary-border-subtle);
+  background: var(--bs-secondary-bg-subtle);
+}
+
+.example-zoom-crop > div {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+/* Match the artwork crop on browsers without object-view-box. */
+.example-zoom-crop img {
+  position: absolute;
+  top: -34%;
+  left: -9.5%;
+  width: 119%;
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.example-zoom figcaption {
+  margin-top: .25rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .example-zoom {
+    border-radius: 0;
   }
 }

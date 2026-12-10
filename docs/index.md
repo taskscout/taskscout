@@ -15,14 +15,14 @@ Tackle your to-do list and plan your day, with an AI assistant. TaskScout is a s
 <div class="example-conversation" markdown="1">
 
 <div class="example-turn example-user" markdown="1">
-<div class="example-portrait"><img src="assets/you-silhouette.svg?v=5" alt="You" width="36" height="36"></div>
+<button type="button" class="example-portrait example-zoom-trigger" data-caption="Jamie" data-zoom-src="assets/jamie-back-off.jpg?v=3" data-zoom-alt="Charcoal truck mudflap with Yosemite Sam above the words BACK OFF" aria-label="Enlarge Jamie profile picture"><img src="assets/you-silhouette.svg?v=5" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
 What’s on my agenda today?
 </div>
 </div>
 
 <div class="example-turn" markdown="1">
-<div class="example-portrait"><img src="assets/taskscout-icon.svg" alt="TaskScout" width="36" height="36"></div>
+<button type="button" class="example-portrait example-zoom-trigger" data-caption="TaskScout" aria-label="Enlarge TaskScout profile picture"><img src="assets/taskscout-icon.svg" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
 **Due today**
 
@@ -37,14 +37,14 @@ I can draft a short note for the card.
 </div>
 
 <div class="example-turn example-user" markdown="1">
-<div class="example-portrait"><img src="assets/you-silhouette.svg?v=5" alt="You" width="36" height="36"></div>
+<button type="button" class="example-portrait example-zoom-trigger" data-caption="Jamie" data-zoom-src="assets/jamie-back-off.jpg?v=3" data-zoom-alt="Charcoal truck mudflap with Yosemite Sam above the words BACK OFF" aria-label="Enlarge Jamie profile picture"><img src="assets/you-silhouette.svg?v=5" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
 Yes, please. It’s for Aunt June. She sent me a tiny ceramic frog, which I put on my desk. I paid that bill. Remind me to buy stamps for the card.
 </div>
 </div>
 
 <div class="example-turn" markdown="1">
-<div class="example-portrait"><img src="assets/taskscout-icon.svg" alt="TaskScout" width="36" height="36"></div>
+<button type="button" class="example-portrait example-zoom-trigger" data-caption="TaskScout" aria-label="Enlarge TaskScout profile picture"><img src="assets/taskscout-icon.svg" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
 Marked **Pay electricity bill** complete and added **Buy stamps**. I set **Mail thank-you card** to wait until you’ve bought the stamps.
 
@@ -58,18 +58,18 @@ Marked **Pay electricity bill** complete and added **Buy stamps**. I set **Mail 
 </div>
 
 <div class="example-turn example-user" markdown="1">
-<div class="example-portrait"><img src="assets/you-silhouette.svg?v=5" alt="You" width="36" height="36"></div>
+<button type="button" class="example-portrait example-zoom-trigger" data-caption="Jamie" data-zoom-src="assets/jamie-back-off.jpg?v=3" data-zoom-alt="Charcoal truck mudflap with Yosemite Sam above the words BACK OFF" aria-label="Enlarge Jamie profile picture"><img src="assets/you-silhouette.svg?v=5" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
-How am I doing on my home tasks?
+Thanks. How am I doing on my home tasks?
 </div>
 </div>
 
 <div class="example-turn" markdown="1">
-<div class="example-portrait"><img src="assets/taskscout-icon.svg" alt="TaskScout" width="36" height="36"></div>
+<button type="button" class="example-portrait example-zoom-trigger" data-caption="TaskScout" aria-label="Enlarge TaskScout profile picture"><img src="assets/taskscout-icon.svg" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
-In the past fortnight, you’ve added 5 tasks, completed 3, and deleted 1 in your home project.
+You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and deleted 1 in your home project.
 
-![Home task burndown from 2027-11-23 to 2027-12-06, showing completed, started, and pending tasks](assets/example-burndown.png)
+<button type="button" class="example-chart example-zoom-trigger" aria-label="Enlarge home task burndown chart"><img src="assets/example-burndown.png" alt="Home task burndown from 2027-11-23 to 2027-12-06, showing completed, started, and pending tasks"></button>
 </div>
 </div>
 </div>
