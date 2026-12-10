@@ -240,6 +240,9 @@ pre {
   padding: 0;
   border: 0;
   background: transparent;
+}
+
+button.example-zoom-trigger:not(:disabled) {
   cursor: zoom-in;
 }
 

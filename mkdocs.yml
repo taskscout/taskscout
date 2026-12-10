@@ -8,7 +8,7 @@ theme:
 plugins:
   - search
 extra_css:
-  - assets/docs.css?v=11
+  - assets/docs.css?v=12
 extra_javascript:
   - assets/example-zoom.js?v=5
 markdown_extensions:
