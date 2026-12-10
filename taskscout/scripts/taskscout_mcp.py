@@ -3,24 +3,36 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+from typing import Literal
 from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.fastmcp.utilities.types import Image
+from mcp.types import TextContent
 from pydantic import PositiveInt
 
 mcp = FastMCP("taskscout")
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
+HISTORY = SCRIPTS / "task_history.py"
 
 
 def run(helper: Path, *args: str, key: str, expected: type) -> dict:
-    if helper.name not in ("task_reports.py", "lookup_aliases.py") and os.environ.get("TASKSCOUT_SYNC") == "off":
+    if helper.name not in ("task_reports.py", "lookup_aliases.py", HISTORY.name) and os.environ.get("TASKSCOUT_SYNC") == "off":
         return {"status": "error", "message": "This helper requires configured sync. Use the skill’s local-only CLI workflow."}
     try:
+        command = [sys.executable]
+        if helper == HISTORY:
+            uv = shutil.which("uv")
+            if not uv:
+                raise RuntimeError("The history chart requires uv on PATH.")
+            command = [uv, "run", "--no-project", "--script"]
         result = subprocess.run(
-            [sys.executable, str(helper), *args],
+            [*command, str(helper), *args],
             capture_output=True, text=True, timeout=180,
         )
         if result.returncode:
@@ -29,7 +41,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         data = json.loads(result.stdout)
         if not isinstance(data, expected):
             raise ValueError("Unexpected TaskScout response.")
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         return {"status": "error", "message": str(error)}
     if key == "task":
         message = data.pop("confirmation")
@@ -47,6 +59,35 @@ def agenda() -> dict:
 def next_tasks(limit: PositiveInt = 5) -> dict:
     """Sync Taskwarrior and return up to limit next tasks in report order."""
     return run(SCRIPTS / "task_reports.py", "next", "--limit", str(limit), key="tasks", expected=list)
+
+
+@mcp.tool(structured_output=False)
+def history(
+    start: str = "",
+    end: str = "",
+    group: Literal["daily", "weekly"] = "daily",
+    project: str = "",
+    tags: tuple[str, ...] = (),
+) -> list[TextContent | Image]:
+    """Use for task history, burndown, and progress questions such as “How am I
+    doing on my home tasks?” Return one sentence with the reporting period, counts, and filters, and a PNG chart
+    with the convergence estimate. Start and end are
+    inclusive YYYY-MM-DD dates. By default show 14 days or 8 weeks through today.
+    Reply with the sentence followed by the chart. Use the PNG path as a
+    fallback for clients that cannot display attachments.
+    """
+    args = [f"--group={group}"]
+    args.extend(f"--{key}={value}" for key, value in
+                (("start", start), ("end", end), ("project", project)) if value)
+    args.extend(f"--tag={tag}" for tag in tags)
+    result = run(HISTORY, *args, key="report", expected=dict)
+    if result["status"] == "error":
+        raise ToolError(result["message"])
+    report = result["report"]
+    return [
+        TextContent(type="text", text=f'{report["summary"]}\n\nChart: {report["chart_path"]}'),
+        Image(path=report["chart_path"], format="png"),
+    ]
 
 
 @mcp.tool()

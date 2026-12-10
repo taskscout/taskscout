@@ -1,6 +1,6 @@
 # Dedicated OpenCode tools
 
-TaskScout can expose agenda, next tasks, undated add, timed or dependent add, open-task lookup, and rename as named OpenCode tools. Each calls the same Taskwarrior helpers used by the skill.
+TaskScout exposes named OpenCode tools for agenda, next tasks, history and burndown, task creation, open-task lookup, rename, completion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
 
 The TaskScout installer registers the server when it finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The installer points the server at the installed skill so future updates use the same path.
 
@@ -24,3 +24,5 @@ For manual setup in OpenCode 2, merge this server into `mcp.servers`. In OpenCod
 To verify the setup, ask OpenCode for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
 
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
+
+Ask for task history or burndown to get one sentence of activity totals and a PNG chart with the convergence estimate. The history tool uses `uv` to load Matplotlib on first use. The result includes the chart's path on the Taskwarrior host for clients that do not render MCP images.

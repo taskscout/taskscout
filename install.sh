@@ -3,12 +3,8 @@ set -euo pipefail
 
 configure_opencode() {
   local destination="$1"
-  local version uv
-  command -v opencode >/dev/null || return 0
-  if ! uv=$(command -v uv); then
-    printf 'OpenCode detected. Install uv and rerun this command to register the TaskScout tools.\n' >&2
-    return 0
-  fi
+  local uv="$2"
+  local version
   if ! version=$(opencode --version) || [[ ! "$version" =~ (^|[[:space:]v])([0-9]+)\. ]]; then
     printf 'Could not determine the OpenCode version. The TaskScout skill is installed.\n' >&2
     return 0
@@ -18,6 +14,55 @@ configure_opencode() {
     "${XDG_CONFIG_HOME:-$HOME/.config}/opencode" \
     "$destination/scripts/taskscout_mcp.py" "$uv" "$major"; then
     printf 'The TaskScout skill is installed. See the dedicated OpenCode tools guide for manual setup.\n' >&2
+  fi
+}
+
+register_taskscout_mcp() {
+  local client="$1" label="$2" destination="$3" uv="$4"
+  shift 4
+  if ! (cd "$HOME" && "$client" mcp get taskscout >/dev/null 2>&1); then
+    if ! (cd "$HOME" && "$client" mcp add "$@" taskscout -- \
+      "$uv" run --no-project --with mcp==1.30.0 python "$destination/scripts/taskscout_mcp.py"); then
+      printf 'Could not register the TaskScout tools in %s. The TaskScout skill is installed.\n' "$label" >&2
+    fi
+  fi
+}
+
+configure_clients() {
+  local destination="$1"
+  local opencode="" codex="" claude="" uv
+  opencode=$(command -v opencode) || true
+  codex=$(command -v codex) || true
+  claude=$(command -v claude) || true
+
+  if [[ -n "$claude" ]]; then
+    local skills_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+    if [[ -e "$skills_dir/taskscout" || -L "$skills_dir/taskscout" ]]; then
+      if [[ ! "$skills_dir/taskscout" -ef "$destination" ]]; then
+        printf 'Claude Code has a separate TaskScout skill at %s. It was left in place.\n' "$skills_dir/taskscout" >&2
+      fi
+    else
+      if ! (mkdir -p "$skills_dir" && ln -s "$destination" "$skills_dir/taskscout"); then
+        printf 'Could not link the TaskScout skill into Claude Code.\n' >&2
+      fi
+    fi
+  fi
+  if [[ -z "$opencode$codex$claude" ]]; then
+    return 0
+  fi
+  if ! uv=$(command -v uv); then
+    printf 'Install uv and rerun this command to register the TaskScout MCP tools.\n' >&2
+    return 0
+  fi
+
+  if [[ -n "$opencode" ]]; then
+    configure_opencode "$destination" "$uv"
+  fi
+  if [[ -n "$codex" ]]; then
+    register_taskscout_mcp "$codex" Codex "$destination" "$uv"
+  fi
+  if [[ -n "$claude" ]]; then
+    register_taskscout_mcp "$claude" 'Claude Code' "$destination" "$uv" --scope user --transport stdio
   fi
 }
 
@@ -51,7 +96,7 @@ install_taskscout() {
     return 1
   fi
 
-  configure_opencode "$destination"
+  configure_clients "$destination"
   printf 'TaskScout is ready at %s. Start a new chat to use it.\n' "$destination"
   if [[ -n "$backup" ]]; then
     printf 'Previous copy saved at %s/taskscout.\n' "$backup"

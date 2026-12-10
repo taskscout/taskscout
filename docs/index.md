@@ -5,6 +5,7 @@ Tackle your to-do list and plan your day, with an AI assistant. TaskScout is a s
 [Install TaskScout](install.md) with one command, then start getting things done.
 
 - **Plan the day.** See scheduled tasks, deadlines, active work, and next tasks.
+- **Track progress.** Ask for task history or burndown to get the same report. By default, the summary covers the past fortnight and the daily chart includes today so far. The chart stacks pending, started, and completed tasks and estimates when a shrinking backlog will clear. When the opening backlog is available, additions lower the bottom edge and deletions raise it.
 - **Make changes.** Add tasks and set reminders.
 - **Repeat tasks.** Use a fixed schedule or restart the interval when you finish, like watering plants three days after you last watered them.
 - **Manage subtasks.** Optionally, parent tasks can finish automatically when all subtasks are complete.
@@ -53,6 +54,22 @@ Marked **Pay electricity bill** complete and added **Buy stamps**. I set **Mail 
 >
 > With a grateful ribbit,<br>
 > Jamie
+</div>
+</div>
+
+<div class="example-turn example-user" markdown="1">
+<div class="example-portrait"><img src="assets/you-silhouette.svg?v=5" alt="You" width="36" height="36"></div>
+<div class="example-message" markdown="1">
+How am I doing on my home tasks?
+</div>
+</div>
+
+<div class="example-turn" markdown="1">
+<div class="example-portrait"><img src="assets/taskscout-icon.svg" alt="TaskScout" width="36" height="36"></div>
+<div class="example-message" markdown="1">
+In the past fortnight, you’ve added 5 tasks, completed 3, and deleted 1 in your home project.
+
+![Home task burndown from 2027-11-23 to 2027-12-06, showing completed, started, and pending tasks](assets/example-burndown.png)
 </div>
 </div>
 </div>

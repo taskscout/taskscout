@@ -8,12 +8,7 @@ curl -fsSL https://taskscout.gridscout.net/install.sh | bash
 
 TaskScout installs in `~/.agents/skills`, a shared location that Codex, OpenCode, and other agents support. [Codex skill locations](https://developers.openai.com/api/reference/cli) · [OpenCode skill locations](https://opencode.ai/docs/skills/)
 
-If your agent uses a different skills directory, link to the installed copy so the same update reaches both. For example, [Claude Code loads symlinked skills](https://code.claude.com/docs/en/skills#where-skills-live):
-
-```sh
-mkdir -p ~/.claude/skills
-ln -s ~/.agents/skills/taskscout ~/.claude/skills/
-```
+When the installer finds Claude Code on your PATH, it links the installed copy into Claude Code’s skills directory if that location is available. [Claude Code skill locations](https://code.claude.com/docs/en/skills#where-skills-live)
 
 On first install, start a chat and say **“Use TaskScout to set up Taskwarrior.”**
 
@@ -27,9 +22,9 @@ Choose local-only use, WingTask sync, or another supported sync service during s
 
 **OpenCode.** Run OpenCode on your computer and connect from your phone with the third-party app **Unofficial OpenCode Client**. [App Store](https://apps.apple.com/app/id6799246544) · [Google Play](https://play.google.com/store/apps/details?id=dev.opencode.mobile)
 
-## Dedicated OpenCode tools
+## Dedicated MCP tools
 
-When OpenCode and `uv` are on your PATH, the installer registers six TaskScout tools in your OpenCode user configuration. Restart OpenCode after installing. If the installer reports that `uv` is missing, install it and rerun the same command. [OpenCode tool setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/opencode-tools.md).
+When `uv` is on your PATH, the installer registers the TaskScout tools with Codex, Claude Code, and OpenCode when it finds them. Restart the client after installing. If the installer reports that `uv` is missing, install it and rerun the same command.
 
 ## Check a local model’s replies
 

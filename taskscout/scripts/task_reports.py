@@ -34,14 +34,23 @@ def run_task(executable, *args):
     return result.stdout
 
 
-def read_reports(executable, args):
+def task_filters(args):
     filters = []
     if args.project:
         filters.append(f"project:{args.project}")
     filters.extend(f"+{tag}" for tag in args.tag)
 
-    if not args.no_sync and os.environ.get("TASKSCOUT_SYNC", os.environ.get("TASKWARRIOR_SKILL_SYNC")) != "off":
+    return filters
+
+
+def sync_before_report(executable, no_sync):
+    if not no_sync and os.environ.get("TASKSCOUT_SYNC", os.environ.get("TASKWARRIOR_SKILL_SYNC")) != "off":
         run_task(executable, "sync")
+
+
+def read_reports(executable, args):
+    filters = task_filters(args)
+    sync_before_report(executable, args.no_sync)
     agenda = {}
     seen = set()
     selected = set(args.reports) if args.mode == "agenda" else {"next"}
