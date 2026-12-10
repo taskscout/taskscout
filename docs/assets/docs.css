@@ -117,6 +117,10 @@ pre {
 
 .example-turn {
   --bubble-bg: var(--bs-tertiary-bg);
+  --bubble-border-width: 1px;
+  --tail-top: .9rem;
+  --tail-size: .65rem;
+  --portrait-size: 36px;
   display: flex;
   align-items: flex-start;
   gap: .75rem;
@@ -135,9 +139,9 @@ pre {
   position: relative;
   z-index: 1;
   flex: none;
-  width: 36px;
-  height: 36px;
-  margin-top: .4rem;
+  width: var(--portrait-size);
+  height: var(--portrait-size);
+  margin-top: calc(var(--bubble-border-width) + var(--tail-top) + (var(--tail-size) - var(--portrait-size)) / 2);
   border-radius: 50%;
 }
 
@@ -145,6 +149,7 @@ pre {
   display: block;
   width: 100%;
   height: 100%;
+  margin: 0;
 }
 
 .example-portrait img,
@@ -160,17 +165,17 @@ pre {
   min-width: 0;
   overflow-wrap: anywhere;
   padding: .75rem 1rem;
-  border: 1px solid var(--bs-border-color);
+  border: var(--bubble-border-width) solid var(--bs-border-color);
   background-color: var(--bubble-bg);
 }
 
 .example-message::before {
   content: "";
   position: absolute;
-  inset-block-start: .9rem;
+  inset-block-start: var(--tail-top);
   inset-inline-start: -.35rem;
-  width: .65rem;
-  height: .65rem;
+  width: var(--tail-size);
+  height: var(--tail-size);
   transform: rotate(45deg);
   border-block-end: 1px solid var(--bs-border-color);
   border-inline-start: 1px solid var(--bs-border-color);
@@ -188,21 +193,23 @@ pre {
 
 @media (max-width: 575px) {
   .example-turn {
-    flex-direction: column;
     gap: 0;
   }
 
-  .example-user {
-    align-items: flex-end;
-  }
-
   .example-portrait {
-    margin-top: 0;
-    margin-inline-start: -.55rem;
+    margin-inline: -.55rem -.75rem;
   }
 
   .example-user .example-portrait {
-    margin-inline: 0 -.55rem;
+    margin-inline: -.75rem -.55rem;
+  }
+
+  .example-message {
+    padding-inline-start: 1.5rem;
+  }
+
+  .example-user .example-message {
+    padding-inline: 1rem 1.5rem;
   }
 }
 
