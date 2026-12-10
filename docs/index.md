@@ -69,7 +69,7 @@ Thanks. How am I doing on my home tasks?
 <div class="example-message" markdown="1">
 You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and deleted 1 in your home project.
 
-<button type="button" class="example-chart example-zoom-trigger" aria-label="Enlarge home task burndown chart"><img src="assets/example-burndown.png" alt="Home task burndown from 2027-11-23 to 2027-12-06, showing completed, started, and pending tasks"></button>
+<button type="button" class="example-chart example-zoom-trigger" aria-label="Enlarge home task burndown chart"><img src="assets/example-burndown.png?v=2" alt="Home task burndown from 2027-11-23 to 2027-12-06, showing completed, started, and pending tasks"></button>
 </div>
 </div>
 </div>

@@ -209,7 +209,7 @@ def scope_bars(rows, ending):
 def draw_chart(rows, snapshots, path, scope, convergence, bars):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
-    from matplotlib.ticker import MaxNLocator
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
 
     figure = Figure(figsize=(max(8, min(15, len(rows) * 0.45)), 4.8), layout="constrained")
     FigureCanvasAgg(figure)
@@ -237,9 +237,11 @@ def draw_chart(rows, snapshots, path, scope, convergence, bars):
     stride = max(1, (len(rows) + 15) // 16)
     ticks = sorted(set(range(0, len(rows), stride)) | {len(rows) - 1})
     axis.set_xticks(ticks, [str(rows[i][0]) for i in ticks], rotation=40, ha="right")
-    figure.suptitle(f"Task burndown · {scope}", fontsize=20, fontweight="bold", parse_math=False)
+    title = f"Task burndown · {scope}" if scope else "Task burndown"
+    figure.suptitle(title, fontsize=20, fontweight="bold", parse_math=False)
     axis.set_ylabel("Tasks")
     axis.yaxis.set_major_locator(MaxNLocator(integer=True))
+    axis.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}" if value >= 0 else ""))
     if bars is None:
         axis.set_ylim(bottom=0, top=max(1, axis.get_ylim()[1]))
     else:
@@ -300,7 +302,7 @@ def main():
         bars = scope_bars(rows, open_at_end)
         tasks = json.loads(run_task(executable, "rc.json.array=on", *filters, "export"))
         snapshots = burndown_series(tasks, rows, zone)
-        scope = " · ".join(filters) or "All matching tasks"
+        scope = " · ".join(filters)
         scope_phrase = f" in your {args.project.lower()} project" if args.project else ""
         if args.tag:
             tag_names = ", ".join(args.tag)
