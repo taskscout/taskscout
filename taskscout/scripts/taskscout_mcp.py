@@ -6,14 +6,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import TextContent
-from pydantic import PositiveInt
+from pydantic import Field, PositiveInt
 
 mcp = FastMCP("taskscout")
 SCRIPTS = Path(__file__).resolve().parent
@@ -100,10 +100,33 @@ def add_undated(title: str, no_auto_labels: bool = False) -> dict:
 @mcp.tool()
 def add_with_details(
     title: str,
-    deadline_day: str = "",
-    deadline_time: str = "",
-    reminder_day: str = "",
-    reminder_time: str = "",
+    deadline_day: Annotated[
+        str,
+        Field(description=(
+            'Day the task is due. Omit for a reminder-only request. Only set if the user '
+            'says the task is due or must be completed by this day.'
+        )),
+    ] = "",
+    deadline_time: Annotated[
+        str,
+        Field(description=(
+            'Time the task is due. Omit for a reminder-only request.'
+        )),
+    ] = "",
+    reminder_day: Annotated[
+        str,
+        Field(description=(
+            'Day of the reminder. For “Remind me on DATE at TIME”, put DATE here and omit '
+            'all deadline fields.'
+        )),
+    ] = "",
+    reminder_time: Annotated[
+        str,
+        Field(description=(
+            'Time of the reminder. For “Remind me on DATE at TIME”, put TIME here in '
+            '24-hour format.'
+        )),
+    ] = "",
     prerequisite_uuid: UUID | None = None,
     no_auto_labels: bool = False,
 ) -> dict:
@@ -114,7 +137,7 @@ def add_with_details(
     (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
     On success, return reply_to_user verbatim as the entire user-facing reply.
-    Preserve the tool-generated weekday or relative date, local time, and UTC offset.
+    Copy the entire time suffix, including seconds, numeric UTC offset, and final period.
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
