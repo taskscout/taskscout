@@ -5,9 +5,10 @@
 | Where the model runs | Client and runtime | Model |
 | --- | --- | --- |
 | Hosted | Codex | [GPT-6.2 Sol](https://openai.com/index/introducing-gpt-6-2-astra-sol/) |
+| Local, preferred | OpenCode with LM Studio | [Swift-Qwen4-35B-A3B IQ2_XXS GGUF](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF/tree/main/IQ2_XXS), MTP speculative decoding enabled, 24,576-token context |
 | Local | OpenCode with LM Studio | [Gemma 4 26B A4B QAT, 4-bit MLX](https://huggingface.co/lmstudio-community/gemma-4-26B-A4B-it-QAT-MLX-4bit) (15.6 GB) |
 
-Both setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior backend for sync, or keep the database local.
+These setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior backend for sync, or keep the database local.
 
 ## How TaskScout runs tasks
 
@@ -15,9 +16,11 @@ Both setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior 
 
 ## Running TaskScout locally
 
-TaskScout can work with a mid-sized model in a quantized build. In eight isolated OpenCode tests, the 15.6 GB Gemma build with dedicated TaskScout tools and the reply filter answered in **2.6–6.9 seconds**. The inference budget was 24 GB. Peak memory use was unmeasured.
+Start with a **24,576-token context** in LM Studio and set the OpenCode model limit to match. One TaskScout session started with about **10,000 input tokens** after OpenCode included its instructions and tool definitions. An 8,192-token window was too small for that setup. Other clients and configurations have different prompt sizes. Leave room for conversation history, tool results, and the answer.
 
-The model has a focused job. It interprets the request, chooses a named tool, and summarizes the result. The helpers run Taskwarrior, synchronize changes, and verify the stored records. [Benchmark results](benchmarks.md) · [OpenCode tool setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/opencode-tools.md)
+Swift-Qwen4 is the preferred setup for the project maintainer. The tested configuration used LM Studio’s llama.cpp runtime, IQ2_XXS GGUF, and MTP with up to three draft tokens. For a smaller download, Gemma remains an option. In eight isolated OpenCode tests, the 15.6 GB Gemma build with dedicated TaskScout tools and the reply filter answered in **2.6–6.9 seconds**. The inference budget was 24 GB. Peak memory use was unmeasured.
+
+The model has a focused job. It interprets the request, chooses a named tool, and summarizes the result. The helpers run Taskwarrior, synchronize changes, and verify the stored records. [Benchmark results](benchmarks.md) · [Run your own evaluation](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/model-evaluation.md) · [OpenCode tool setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/opencode-tools.md)
 
 The test system had a 15-core ARM64 CPU, a 16-core integrated GPU, and 48 GB of shared RAM rated at 307 GB/s.
 

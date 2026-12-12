@@ -28,3 +28,5 @@ To verify the setup, ask OpenCode for your next two tasks. Test writes in a disp
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
 
 Ask for task history or burndown to get one sentence of activity totals and a PNG chart with the convergence estimate. The history tool uses `uv` to load Matplotlib on first use. The result includes the chart's path on the Taskwarrior host for clients that do not render MCP images.
+
+To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. A TaskScout OpenCode session can start with about 10,000 input tokens, so an 8,192-token context may fail before the first reply.

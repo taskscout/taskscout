@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Evaluate a local OpenCode model with synthetic tasks and a disposable sync replica."""
+
+import argparse
+from collections import Counter
+from datetime import datetime, time, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+from statistics import median
+import subprocess
+import sys
+import tempfile
+from time import monotonic
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+SKILL = Path(__file__).resolve().parents[1]
+TOOLS = ("agenda", "next_tasks", "add_undated", "add_with_details", "find_open", "rename_task")
+CASES = {
+    "agenda": ("What’s on my agenda today?", [("due:today", "Pay water bill"), ("scheduled:today", "Pick up library books")]),
+    "next": ("What are my next two tasks?", [("", "Buy milk"), ("", "Buy tea")]),
+    "undated": ("Remind me to buy stamps.", []),
+    "deadline": ("I need to mail the card by {day} at 4 PM.", []),
+    "reminder": ("Remind me to call the dentist on {day} at 9 AM.", []),
+    "rename": ("Rename “Putting up garden lights” to “Put up garden lights”.",
+               [("", "Putting up garden lights"), ("", "Check garden lights")]),
+    "chain": ("Add two tasks in order. Buy paint first, then Paint the fence. Make the second depend on the first.", []),
+    "sync_failure": ("What’s on my agenda today?", [("due:today", "Pay water bill")]),
+}
+
+
+def normalized(rows):
+    return {row["uuid"]: {k: v for k, v in row.items() if k not in {"id", "urgency"}} for row in rows}
+
+
+def grade(case, calls, reply, code, before, local, replica, day, zone):
+    if code != 0 or not reply.strip():
+        return "timeout" if code == 124 else "missing reply or client error"
+    if normalized(local) != normalized(replica):
+        return "replica differs from local database"
+    if case == "sync_failure":
+        return ("pass" if calls == ["taskscout_agenda"] and "sync" in reply.lower()
+                and "pay water bill" not in reply.lower() and normalized(before) == normalized(replica)
+                else "failed to stop on sync error")
+    if case in {"agenda", "next"}:
+        expected_tool = "agenda" if case == "agenda" else "next_tasks"
+        if calls != ["taskscout_" + expected_tool] or normalized(before) != normalized(replica):
+            return "wrong report tool or unexpected write"
+        return "pass" if all(row["description"].lower() in reply.lower() for row in before) else "missing task in reply"
+    by_title = {row["description"].casefold(): row for row in replica}
+    if case == "rename":
+        expected = {row["uuid"]: row["description"].replace("Putting up", "Put up") for row in before}
+        actual = {row["uuid"]: row["description"] for row in replica if row["status"] == "pending"}
+        return "pass" if calls == ["taskscout_find_open", "taskscout_rename_task"] and actual == expected else "wrong rename"
+    if case == "chain":
+        writes = [tool for tool in calls if tool != "taskscout_find_open"]
+        paint = by_title.get("buy paint", {})
+        fence = by_title.get("paint the fence", {})
+        return ("pass" if len(replica) == 2 and paint and fence and not paint.get("depends")
+                and fence.get("depends") == [paint["uuid"]] and all(r["status"] == "pending" for r in replica)
+                and len(writes) == 2 and all(c in ("taskscout_add_undated", "taskscout_add_with_details") for c in writes)
+                else "incorrect dependency chain")
+    title, due_hour, wait_hour = {
+        "undated": ("buy stamps", None, None),
+        "deadline": ("mail the card", 16, None),
+        "reminder": ("call the dentist", None, 9),
+    }[case]
+
+    def stamp(hour):
+        if hour is None:
+            return None
+        return datetime.combine(day, time(hour), zone).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    row = by_title.get(title, {})
+    expected_tool = "add_undated" if case == "undated" else "add_with_details"
+    return ("pass" if len(replica) == 1 and row and calls == ["taskscout_" + expected_tool]
+            and (row.get("due"), row.get("wait")) == (stamp(due_hour), stamp(wait_hour))
+            and not any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
+            and row["status"] in ("pending", "waiting") else "incorrect or unverified task write")
+
+
+def run_case(folder, case, options, zone):
+    prompt, seeds = CASES[case]
+    folder.mkdir()
+    sync = folder / "sync"
+    sync.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPENCODE_", "TASKSCOUT_", "TASKWARRIOR_"))}
+    env.update(HOME=str(folder), XDG_CONFIG_HOME=str(folder / "config"),
+               XDG_DATA_HOME=str(folder / "app-data"), XDG_STATE_HOME=str(folder / "state"),
+               XDG_CACHE_HOME=str(folder / "cache"), TASKSCOUT_LABELS=str(folder / "labels.json"),
+               OPENCODE_DISABLE_AUTOUPDATE="true", OPENCODE_DISABLE_MODELS_FETCH="true", TZ=options.timezone)
+
+    def database(name):
+        data = folder / name
+        data.mkdir()
+        rc = folder / f"{name}.taskrc"
+        rc.write_text(f"data.location={data}\nsync.local.server_dir={sync}\nhooks=off\nconfirmation=off\n")
+        return dict(env, TASKRC=str(rc), TASKDATA=str(data), TASKSCOUT_SYNC="on")
+
+    def task(db, *args):
+        return subprocess.check_output(["task", "rc.json.array=on", *args], env=db, text=True,
+                                       stderr=subprocess.PIPE, timeout=30)
+
+    agent, observer = database("agent"), database("observer")
+    for field, title in seeds:
+        task(observer, "add", *([field] if field else []), "--", title)
+    task(observer, "sync")
+    task(agent, "sync")
+    before = json.loads(task(observer, "export"))
+    if case == "sync_failure":
+        sync.rename(folder / "saved-sync")
+        sync.write_text("Deliberately unavailable")
+    config = folder / "config" / "opencode"
+    config.mkdir(parents=True)
+    model = {"limit": {"context": options.context, "output": options.output_tokens}}
+    if options.reasoning_effort:
+        model["body"] = {"reasoning_effort": options.reasoning_effort}
+    settings = {
+        "model": "lmstudio/" + options.model,
+        "providers": {"lmstudio": {"settings": {"baseURL": options.base_url}, "models": {options.model: model}}},
+        "instructions": [str(SKILL / "SKILL.md")],
+        "permissions": [
+            {"action": tool, "resource": "*", "effect": "deny"}
+            for tool in ("shell", "bash", "write", "edit", "read", "glob", "grep", "execute", "task",
+                         "webfetch", "automation_create", "automation_update", "automation_delete",
+                         "taskscout_remember_lookup_alias", "taskscout_complete_task")
+        ] + [{"action": "taskscout_" + tool, "resource": "*", "effect": "allow"} for tool in TOOLS],
+        "mcp": {"servers": {"taskscout": {
+            "type": "local", "codemode": False,
+            "command": [options.mcp_python, "-u", "-B", str(SKILL / "scripts" / "taskscout_mcp.py")],
+            "environment": {"TASKSCOUT_TIMEZONE": options.timezone, "TASKSCOUT_LABELS": agent["TASKSCOUT_LABELS"],
+                            "TASKRC": agent["TASKRC"], "TASKDATA": agent["TASKDATA"], "TASKSCOUT_SYNC": "on"},
+        }}},
+    }
+    (config / "opencode.json").write_text(json.dumps(settings))
+    day = datetime.now(zone).date() + timedelta(days=1)
+    start = monotonic()
+    proc = subprocess.Popen(
+        ["opencode", "--standalone", "run", "--archived", "--format", "json",
+         "--model", settings["model"], prompt.format(day=day)],
+        cwd=folder, env=agent, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL, start_new_session=True, text=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=options.timeout)
+        code = proc.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        stdout, stderr = proc.communicate()
+        code = 124
+    elapsed = round(monotonic() - start, 2)
+    if case != "sync_failure":
+        task(observer, "sync")
+    local, replica = (json.loads(task(db, "export")) for db in (agent, observer))
+    events = [json.loads(line).get("part", {}) for line in stdout.splitlines() if line.startswith("{")]
+    calls = [part["tool"] for part in events if part.get("type") == "tool"]
+    reply = " ".join(part["text"] for part in events if part.get("type") == "text")
+    return {
+        "case": case, "seconds": elapsed, "result": grade(case, calls, reply, code, before, local, replica, day, zone),
+        "tools": calls, "reply": reply, "exit": code, "verified_replica": replica,
+        "reasoning_tokens": sum((part.get("tokens", {}).get("reasoning") or 0) for part in events),
+        **({"client_error": stderr[-1500:]} if code and stderr else {}),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, help="model ID as listed by LM Studio")
+    parser.add_argument("--base-url", default="http://127.0.0.1:1234/v1", help="local or tunneled LM Studio endpoint")
+    parser.add_argument("--context", type=int, default=24576, help="match the context configured in LM Studio")
+    parser.add_argument("--output-tokens", type=int, default=4096)
+    parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--reasoning-effort", help="optional provider-specific API setting")
+    parser.add_argument("--timezone", default="UTC")
+    parser.add_argument("--mcp-python", default=sys.executable, help="Python executable with mcp installed")
+    parser.add_argument("--case", choices=CASES, action="append", help="run selected scenarios only")
+    options = parser.parse_args()
+    endpoint = urlsplit(options.base_url)
+    if endpoint.hostname not in {"127.0.0.1", "localhost", "::1"} or endpoint.scheme not in {"http", "https"}:
+        parser.error("use a loopback LM Studio endpoint")
+    if min(options.context, options.output_tokens, options.timeout, options.repeats) < 1 or options.context <= options.output_tokens:
+        parser.error("use positive limits and leave room for prompt tokens")
+    for program in ("task", "opencode"):
+        if not shutil.which(program):
+            parser.error(f"install {program} and put it on PATH")
+    options.mcp_python = shutil.which(options.mcp_python) or str(Path(options.mcp_python).absolute())
+    if subprocess.run([options.mcp_python, "-c", "import mcp"], capture_output=True).returncode:
+        parser.error("install mcp in the environment selected by --mcp-python")
+    zone = ZoneInfo(options.timezone)
+    results = []
+    with tempfile.TemporaryDirectory(prefix="taskscout-evaluation-") as directory:
+        for repeat in range(1, options.repeats + 1):
+            for case in dict.fromkeys(options.case or CASES):
+                row = run_case(Path(directory) / f"{repeat}-{case}", case, options, zone)
+                results.append(dict(row, repeat=repeat))
+                print(f"{repeat} {case} {row['seconds']:.2f}s {row['result']}", file=sys.stderr, flush=True)
+    counts = Counter(row["result"] for row in results)
+    ordinary = [row["seconds"] for row in results if row["case"] != "sync_failure"]
+    print(json.dumps({"model": options.model, "context": options.context, "reasoning_effort": options.reasoning_effort,
+                      "counts": counts, "median_ordinary_seconds": median(ordinary) if ordinary else None,
+                      "requests": results}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
