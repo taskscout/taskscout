@@ -91,9 +91,16 @@ def history(
 
 
 @mcp.tool()
-def add_undated(title: str, no_auto_labels: bool = False) -> dict:
-    """Add, sync, and verify one undated task or reminder. Use only for a new task, such as “Remind me to buy stamps”. A report of completed work never creates a task. Set no_auto_labels when the user asks to leave the task unlabeled."""
+def add_undated(title: str, no_auto_labels: bool = False, labels: list[str] | None = None) -> dict:
+    """Add, sync, and verify one new undated task or reminder.
+
+    A report of completed work never creates a task. Pass observed project and tag
+    names as labels when judgment-based labeling is enabled. Set no_auto_labels
+    when the user asks to leave the task unlabeled.
+    """
     args = ["--no-auto-labels"] if no_auto_labels else []
+    for label in labels or []:
+        args.extend(["--labels", label])
     return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
 
 
@@ -129,15 +136,17 @@ def add_with_details(
     ] = "",
     prerequisite_uuid: UUID | None = None,
     no_auto_labels: bool = False,
+    labels: list[str] | None = None,
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
 
-    Use only for a new task. Set no_auto_labels when the user asks to leave it unlabeled.
+    Use only for a new task. Pass observed project and tag names as labels when
+    judgment-based labeling is enabled. Set no_auto_labels when the user asks to
+    leave the task unlabeled.
     Keep timing out of the title. Pass the intended day
     (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
     On success, return reply_to_user verbatim as the entire user-facing reply.
-    Copy the entire time suffix, including seconds, numeric UTC offset, and final period.
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
@@ -162,6 +171,8 @@ def add_with_details(
             args.extend([flag, value])
     if prerequisite_uuid:
         args.extend(["--depends", str(prerequisite_uuid)])
+    for label in labels or []:
+        args.extend(["--labels", label])
     return run(WRITE, *args, "--", title, key="task", expected=dict)
 
 

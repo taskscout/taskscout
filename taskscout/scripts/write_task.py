@@ -91,6 +91,24 @@ def automatic_labels(title, rows, glossary, project):
     return labels
 
 
+def selected_labels(rows, requested):
+    """Split judge-selected labels into existing projects, tags, and never-seen names."""
+    invalid = [tag for tag in requested if not re.fullmatch(r"[\w][\w.-]*", tag)]
+    if invalid:
+        raise ValueError("Invalid label name(s): " + ", ".join(invalid) + ".")
+    projects_known = {row.get("project") for row in rows} - {None, ""}
+    tags_known = {tag for row in rows for tag in row.get("tags", ())}
+    projects, tags, unseen = [], [], []
+    for name in sorted(set(requested)):
+        if name in projects_known:
+            projects.append(name)
+        elif name in tags_known:
+            tags.append(name)
+        else:
+            unseen.append(name)
+    return projects, tags, unseen
+
+
 def print_verified(row, action, zone=None):
     timing = verified_timing(row, zone)
     message = confirmation(action, row["description"], timing, zone)
@@ -118,6 +136,8 @@ def main():
     add.add_argument("--wait", help=DAY_HELP)
     add.add_argument("--wait-time", type=time.fromisoformat)
     add.add_argument("--no-auto-labels", action="store_true", help="skip private automatic label rules")
+    add.add_argument("--labels", action="append", default=[], metavar="LABEL",
+                     help="judgment-selected project name or tag, repeatable")
     add.add_argument("--timezone", help="IANA time zone, required with --due or --wait")
     add.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
     update = commands.add_parser("modify")
@@ -174,6 +194,31 @@ def main():
 
     if args.operation == "add":
         rows = export()
+        if args.labels and args.no_auto_labels:
+            raise ValueError("Choose labels or disable automatic labeling.")
+        if not args.no_auto_labels:
+            try:
+                glossary = read_glossary(glossary_path())
+            except (OSError, ValueError):
+                if args.labels:
+                    raise
+                print("Could not read private automatic label rules. Saving without them.", file=sys.stderr)
+            else:
+                if args.labels:
+                    if glossary.get("auto_labeling") is not True:
+                        raise ValueError("Judgment-based labeling is disabled in the private glossary.")
+                    projects, tags, unseen = selected_labels(rows, args.labels)
+                    if unseen:
+                        raise ValueError("Label(s) never seen before: " + ", ".join(unseen) + ".")
+                    if "project" not in expected:
+                        if len(projects) > 1:
+                            raise ValueError("Multiple projects selected. Choose one project label.")
+                        if projects:
+                            expected["project"] = projects[0]
+                    if tags:
+                        expected["tags"] = tags
+                elif glossary.get("auto_labeling") is not True:
+                    expected.update(automatic_labels(args.title, rows, glossary, args.project))
         open_tasks = [row for row in rows if row["status"] in OPEN]
         existing = [row for row in open_tasks if row["description"].casefold() == args.title.casefold()]
         aliases = alias_map({})
@@ -189,13 +234,6 @@ def main():
                 print_verified({**existing[0], "created": False}, "Found and verified after sync", zone)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
-        if not args.no_auto_labels:
-            try:
-                glossary = read_glossary(glossary_path())
-            except (OSError, ValueError):
-                print("Could not read private automatic label rules. Saving without them.", file=sys.stderr)
-            else:
-                expected.update(automatic_labels(args.title, rows, glossary, args.project))
         modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait") if key in expected]
         modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
         if args.depends:

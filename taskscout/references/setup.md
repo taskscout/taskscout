@@ -41,7 +41,11 @@ Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `
 
 ### Automatic labels
 
-Add an `auto_labels` object to your private `labels.json` to apply your own project and tag conventions when TaskScout creates a task with a verified add tool.
+During setup, offer judgment-based labeling if the user has no recorded `auto_labeling` preference. On agreement, set `"auto_labeling": true` in the private glossary. TaskScout then chooses observed labels from their meanings when creating tasks. The existing inventory refresh keeps observed names current.
+
+Existing phrase rules still apply when judgment-based labeling is disabled.
+
+For phrase rules, add an `auto_labels` object to your private `labels.json` to apply your own project and tag conventions when TaskScout creates a task with a verified add tool.
 
 ```json
 {

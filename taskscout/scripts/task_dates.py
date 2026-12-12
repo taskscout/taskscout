@@ -61,5 +61,6 @@ def confirmation(action, title, timing, zone=None, *, now=None):
                     day = f"tomorrow ({weekday})"
                 elif 2 <= days_ahead <= 6:
                     day = f"{weekday} ({day})"
-            result += f" {label} {day} at {local:%H:%M:%S %z}."
+            clock = f"{local:%H:%M}" if local.second == 0 else f"{local:%H:%M:%S}"
+            result += f" {label} {day} at {clock}."
     return result
