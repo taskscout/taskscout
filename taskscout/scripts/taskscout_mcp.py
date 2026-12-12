@@ -111,9 +111,11 @@ def add_with_details(
 
     Use only for a new task. Set no_auto_labels when the user asks to leave it unlabeled.
     Keep timing out of the title. Pass the intended day
-    (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local HH:MM or HH:MM:SS.
+    (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
-    The server handles time zones. On error, report that the timed write failed
+    On success, return reply_to_user verbatim as the entire user-facing reply.
+    Preserve its numeric local date, clock time, and UTC offset. Omit weekdays
+    and relative dates. On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
     args = ["add"]

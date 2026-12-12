@@ -158,8 +158,18 @@ def run_case(folder, case, options, zone):
     events = [json.loads(line).get("part", {}) for line in stdout.splitlines() if line.startswith("{")]
     calls = [part["tool"] for part in events if part.get("type") == "tool"]
     reply = " ".join(part["text"] for part in events if part.get("type") == "text")
+    result = grade(case, calls, reply, code, before, local, replica, day, zone)
+    if result == "pass" and case in {"deadline", "reminder"}:
+        write = next(part for part in events if part.get("tool") == "taskscout_add_with_details")
+        try:
+            verified_reply = json.loads(write["state"]["output"])["reply_to_user"]
+        except (KeyError, TypeError, ValueError):
+            result = "missing verified confirmation"
+        else:
+            if reply.strip() != verified_reply:
+                result = "timed confirmation differs from verified text"
     return {
-        "case": case, "seconds": elapsed, "result": grade(case, calls, reply, code, before, local, replica, day, zone),
+        "case": case, "seconds": elapsed, "result": result,
         "tools": calls, "reply": reply, "exit": code, "verified_replica": replica,
         "reasoning_tokens": sum((part.get("tokens", {}).get("reasoning") or 0) for part in events),
         **({"client_error": stderr[-1500:]} if code and stderr else {}),
