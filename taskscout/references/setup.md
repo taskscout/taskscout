@@ -39,6 +39,21 @@ Create a private `labels.json` with `{"preferences": {}, "projects": {}, "tags":
 Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `python3 hooks/on-exit-skill-labels --refresh`. The hook refreshes the inventory after sync, or after writes in local-only mode. Your meanings and preferences stay in the private file.
 
 
+### Automatic labels
+
+Add an `auto_labels` object to your private `labels.json` to apply your own project and tag conventions when TaskScout creates a task with a verified add tool.
+
+```json
+{
+  "auto_labels": {
+    "projects": {"home.maintenance": ["water heater", "furnace filter"]},
+    "tags": {"errands": ["hardware store"]}
+  }
+}
+```
+
+The helper matches whole phrases in the task title, ignoring case and punctuation. It uses labels already present in Taskwarrior, including historical records. An explicit project takes precedence. If rules match multiple projects, the helper leaves the project unset. Multiple known tags can match one title. The helper includes saved labels in its confirmation. Existing tasks retain their labels. To skip these rules for a new task, request an unlabeled task or pass `--no-auto-labels` to the verified add helper.
+
 ### Lookup aliases
 
 After you approve a wording match, TaskScout can remember the equivalent action in the private glossary. For example, to associate “put away” with “file”:

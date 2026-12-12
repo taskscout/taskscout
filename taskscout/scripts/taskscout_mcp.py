@@ -91,9 +91,10 @@ def history(
 
 
 @mcp.tool()
-def add_undated(title: str) -> dict:
-    """Add, sync, and verify one undated task or reminder. Use only for a new task, such as “Remind me to buy stamps”. A report of completed work never creates a task."""
-    return run(WRITE, "add", "--", title, key="task", expected=dict)
+def add_undated(title: str, no_auto_labels: bool = False) -> dict:
+    """Add, sync, and verify one undated task or reminder. Use only for a new task, such as “Remind me to buy stamps”. A report of completed work never creates a task. Set no_auto_labels when the user asks to leave the task unlabeled."""
+    args = ["--no-auto-labels"] if no_auto_labels else []
+    return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
 
 
 @mcp.tool()
@@ -104,16 +105,20 @@ def add_with_details(
     reminder_day: str = "",
     reminder_time: str = "",
     prerequisite_uuid: UUID | None = None,
+    no_auto_labels: bool = False,
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
 
-    Use only for a new task. Keep timing out of the title. Pass the intended day
+    Use only for a new task. Set no_auto_labels when the user asks to leave it unlabeled.
+    Keep timing out of the title. Pass the intended day
     (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local HH:MM or HH:MM:SS.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
     The server handles time zones. On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
     args = ["add"]
+    if no_auto_labels:
+        args.append("--no-auto-labels")
     if (deadline_time and not deadline_day) or (reminder_time and not reminder_day):
         return {"status": "error", "message": "A clock time needs a corresponding day."}
     if deadline_day or reminder_day:

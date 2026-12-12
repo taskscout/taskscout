@@ -10,7 +10,7 @@ import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from lookup_aliases import alias_key, alias_map, words
+from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
 from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp, verified_timing
 from task_titles import validate_write_title
 
@@ -51,14 +51,54 @@ def write(*args):
 
 
 def fields(row, expected):
-    return all(row.get(key) == value for key, value in expected.items() if key != "depends") and (
-        "depends" not in expected or set(row.get("depends", ())) == set(expected["depends"])
-    )
+    for key, value in expected.items():
+        actual = row.get(key)
+        if key in {"depends", "tags"}:
+            if set(actual or ()) != set(value):
+                return False
+        elif actual != value:
+            return False
+    return True
+
+
+def automatic_labels(title, rows, glossary, project):
+    """Apply only user-configured phrases for labels already used in Taskwarrior."""
+    rules = glossary.get("auto_labels", {})
+    if not isinstance(rules, dict):
+        return {}
+    tokens = words(title)
+    labels = {}
+    for group, known in (
+        ("projects", {row.get("project") for row in rows}),
+        ("tags", {tag for row in rows for tag in row.get("tags", ())}),
+    ):
+        entries = rules.get(group, {})
+        if not isinstance(entries, dict):
+            continue
+        matched = set()
+        for name, phrases in entries.items():
+            if name not in known or not re.fullmatch(r"[\w][\w.-]*", name) or not isinstance(phrases, list):
+                continue
+            for phrase in phrases:
+                pattern = words(phrase) if isinstance(phrase, str) else ()
+                if pattern and any(tokens[i:i + len(pattern)] == pattern for i in range(len(tokens))):
+                    matched.add(name)
+                    break
+        if group == "projects" and project is None and len(matched) == 1:
+            labels["project"] = matched.pop()
+        if group == "tags" and matched:
+            labels["tags"] = sorted(matched)
+    return labels
 
 
 def print_verified(row, action, zone=None):
     timing = verified_timing(row, zone)
     message = confirmation(action, row["description"], timing)
+    if action == "Added and synced" or action == "Found and verified after sync":
+        labels = ([f'project {row["project"]}'] if row.get("project") else [])
+        labels.extend(f"+{tag}" for tag in row.get("tags", ()))
+        if labels:
+            message += " Labels applied or already present: " + ", ".join(labels) + "."
     if row.get("unblocked"):
         message += " Newly unblocked " + ", ".join(f'“{title}”' for title in row["unblocked"]) + "."
     print(json.dumps({
@@ -77,6 +117,7 @@ def main():
     add.add_argument("--due-time", type=time.fromisoformat)
     add.add_argument("--wait", help=DAY_HELP)
     add.add_argument("--wait-time", type=time.fromisoformat)
+    add.add_argument("--no-auto-labels", action="store_true", help="skip private automatic label rules")
     add.add_argument("--timezone", help="IANA time zone, required with --due or --wait")
     add.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
     update = commands.add_parser("modify")
@@ -132,7 +173,8 @@ def main():
         raise ValueError("Project does not exist. Select an existing project before retrying.")
 
     if args.operation == "add":
-        open_tasks = [row for row in export() if row["status"] in OPEN]
+        rows = export()
+        open_tasks = [row for row in rows if row["status"] in OPEN]
         existing = [row for row in open_tasks if row["description"].casefold() == args.title.casefold()]
         aliases = alias_map({})
         if not existing and (key := alias_key(words(args.title), aliases)):
@@ -147,7 +189,15 @@ def main():
                 print_verified({**existing[0], "created": False}, "Found and verified after sync", zone)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
+        if not args.no_auto_labels:
+            try:
+                glossary = read_glossary(glossary_path())
+            except (OSError, ValueError):
+                print("Could not read private automatic label rules. Saving without them.", file=sys.stderr)
+            else:
+                expected.update(automatic_labels(args.title, rows, glossary, args.project))
         modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait") if key in expected]
+        modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
         if args.depends:
             modifiers.append("depends:" + ",".join(expected["depends"]))
         result = write("add", *modifiers, "--", args.title)

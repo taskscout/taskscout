@@ -9,7 +9,7 @@ metadata:
 
 Use the `task` CLI for personal tasks, reminders, and goals unless the user requests another service. Treat vague next-step or agenda questions as likely Taskwarrior requests unless the context points elsewhere. Choose the report or reports that answer the question. Execute `task` directly with an executable path and argument array. Use the host’s direct execution tool, or Node’s `execFile` where available. If direct execution is unavailable, report that limitation.
 
-Create the task with the information the user supplies. Leave omitted optional fields unset, including dates, times, deadlines, projects, tags, and priority. Ask only if missing or ambiguous information is necessary to perform the requested action. For “Remind me to call the dentist” with no timing, add the undated task “Call the dentist” and confirm it as a task.
+Create the task with the information the user supplies. Leave omitted dates, times, deadlines, and priority unset. Apply only established project and tag conventions or user-approved automatic label rules. Ask only if missing or ambiguous information is necessary to perform the requested action. For “Remind me to call the dentist” with no timing, add the undated task “Call the dentist” and confirm it as a task.
 
 When asked to set up Taskwarrior or TaskScout, use the [setup reference](references/setup.md). Check what is installed and preserve working configuration. Apply optional settings only when the user requests them or has recorded a preference for them. Install missing prerequisites where authorized. Use the requested sync backend or ask which to use if none is configured, offering WingTask first and local-only as an option. Have the user enter credentials privately. Verify the setup with a read-only report and explain any steps the user needs to complete.
 
@@ -107,7 +107,7 @@ Put the full list of next tasks first. After the list, make exactly one concrete
 
 Keep subtask titles short and understandable on their own. Include enough parent context to identify the work, using a compact format such as “Portfolio: Math.” Preserve exact titles supplied by the user.
 
-Use concise imperative titles and preserve exact titles supplied by the user. Follow the user's [private style and label metadata](references/setup.md#private-label-metadata) when configured. Reuse an existing project when the match is clear. Ask before introducing a label and include assigned labels when confirming a new task.
+Use concise imperative titles and preserve exact titles supplied by the user. Follow the user's [private style and label metadata](references/setup.md#private-label-metadata) when configured. Reuse an existing project when the match is clear. The verified add helper can apply [private phrase rules](references/setup.md#automatic-labels) to new tasks. For an explicitly unlabeled task, pass `no_auto_labels` to the add tool or `--no-auto-labels` to the helper. Ask before introducing a label and include assigned labels when confirming a new task.
 
 When advising on a taxonomy, suggest projects for areas or outcomes, dotted subprojects for work the user wants to review together, and tags for topics or activities across projects. Favor short, readable, consistent names. Use the user's preferred language, abbreviations, and number style. Check proposed names against existing projects and tags, including historical records.
 
