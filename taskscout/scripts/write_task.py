@@ -93,7 +93,7 @@ def automatic_labels(title, rows, glossary, project):
 
 def print_verified(row, action, zone=None):
     timing = verified_timing(row, zone)
-    message = confirmation(action, row["description"], timing)
+    message = confirmation(action, row["description"], timing, zone)
     if action == "Added and synced" or action == "Found and verified after sync":
         labels = ([f'project {row["project"]}'] if row.get("project") else [])
         labels.extend(f"+{tag}" for tag in row.get("tags", ()))

@@ -78,7 +78,7 @@ def main():
     print(json.dumps({
         "uuid": uuid, "description": record["description"],
         "wait": record["wait"], **timing,
-        "confirmation": confirmation("Added and synced", record["description"], timing),
+        "confirmation": confirmation("Added and synced", record["description"], timing, zone),
         "project": record.get("project"), "tags": record.get("tags", []),
     }))
 

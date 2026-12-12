@@ -114,8 +114,8 @@ def add_with_details(
     (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
     On success, return reply_to_user verbatim as the entire user-facing reply.
-    Preserve its numeric local date, clock time, and UTC offset. Omit weekdays
-    and relative dates. On error, report that the timed write failed
+    Preserve the tool-generated weekday or relative date, local time, and UTC offset.
+    On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
     args = ["add"]

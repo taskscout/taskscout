@@ -45,10 +45,21 @@ def verified_timing(row, zone):
     }
 
 
-def confirmation(action, title, timing):
+def confirmation(action, title, timing, zone=None, *, now=None):
+    today = (now or datetime.now(zone)).astimezone(zone).date() if zone else None
     result = f'{action} “{title}”.'
     for field, label in (("due_local", "Deadline"), ("wait_local", "Reminder")):
         if value := timing.get(field):
             local = datetime.fromisoformat(value)
-            result += f" {label} {local:%Y-%m-%d at %H:%M:%S %z}."
+            day = local.date().isoformat()
+            if today is not None:
+                days_ahead = (local.date() - today).days
+                weekday = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")[local.weekday()]
+                if days_ahead == 0:
+                    day = f"today ({weekday})"
+                elif days_ahead == 1:
+                    day = f"tomorrow ({weekday})"
+                elif 2 <= days_ahead <= 6:
+                    day = f"{weekday} ({day})"
+            result += f" {label} {day} at {local:%H:%M:%S %z}."
     return result
