@@ -70,9 +70,15 @@ install_taskscout() {
   local skills_dir="$HOME/.agents/skills"
   local destination="$skills_dir/taskscout"
   local archive_url="https://github.com/jeremyreeder/taskscout/archive/refs/heads/main.tar.gz"
+  local revision
 
   if [[ -L "$destination" || ( -e "$destination" && ! -f "$destination/SKILL.md" ) ]]; then
     printf 'Cannot replace %s. Move that entry before rerunning the installer.\n' "$destination" >&2
+    return 1
+  fi
+
+  if ! command -v git >/dev/null 2>&1; then
+    printf 'Install Git before running the TaskScout installer.\n' >&2
     return 1
   fi
 
@@ -81,8 +87,15 @@ install_taskscout() {
   staging=$(mktemp -d "$skills_dir/../.taskscout-install.XXXXXXXX")
   trap "rm -rf $(printf '%q' "$staging")" EXIT
   curl -fsSL "$archive_url" -o "$staging/taskscout.tar.gz"
-  tar -xzf "$staging/taskscout.tar.gz" -C "$staging" taskscout-main/taskscout
+  gzip -dc "$staging/taskscout.tar.gz" > "$staging/taskscout.tar"
+  if ! revision=$(git get-tar-commit-id < "$staging/taskscout.tar") ||
+      [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'Could not read the commit from the downloaded TaskScout archive.\n' >&2
+    return 1
+  fi
+  tar -xf "$staging/taskscout.tar" -C "$staging" taskscout-main/taskscout
   test -f "$staging/taskscout-main/taskscout/SKILL.md"
+  printf '%s\n' "$revision" > "$staging/taskscout-main/taskscout/REVISION"
 
   local backup=""
   if [[ -d "$destination" ]]; then
@@ -97,7 +110,7 @@ install_taskscout() {
   fi
 
   configure_clients "$destination"
-  printf 'TaskScout is ready at %s. Start a new chat to use it.\n' "$destination"
+  printf 'TaskScout %s is ready at %s. Start a new chat to use it.\n' "$revision" "$destination"
   if [[ -n "$backup" ]]; then
     printf 'Previous copy saved at %s/taskscout.\n' "$backup"
   fi

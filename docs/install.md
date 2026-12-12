@@ -1,6 +1,6 @@
 # Install TaskScout
 
-Run this command to install or update TaskScout on macOS or Linux.
+With Git installed, run this command to install or update TaskScout on macOS or Linux.
 
 ```sh
 curl -fsSL https://taskscout.gridscout.net/install.sh | bash
@@ -33,3 +33,20 @@ If you use OpenCode with LM Studio, ask TaskScout to check the model during setu
 ## Update TaskScout
 
 Run the same command again, then start a new chat. It backs up your previous skill copy and keeps the install path stable for linked hooks. Your Taskwarrior data, sync settings, and private metadata stay in place.
+
+
+## Check the installed revision
+
+The installer prints the full Git commit and saves it with the installed skill. Use this command to read it.
+
+```sh
+cat ~/.agents/skills/taskscout/REVISION
+```
+
+For an update check, compare the recorded hash with the first field in this command’s output.
+
+```sh
+git ls-remote https://github.com/jeremyreeder/taskscout.git refs/heads/main
+```
+
+If the file is missing, run the installer again to record the revision. The file records the downloaded commit, so local edits can still differ from that commit.
