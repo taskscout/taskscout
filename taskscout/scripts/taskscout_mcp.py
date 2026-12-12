@@ -15,6 +15,8 @@ from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
+from lookup_aliases import glossary_path, read_glossary
+
 mcp = FastMCP("taskscout")
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
@@ -91,11 +93,32 @@ def history(
 
 
 @mcp.tool()
+def label_choices() -> dict:
+    """Read consent and existing label meanings before choosing labels for a new task."""
+    try:
+        glossary = read_glossary(glossary_path())
+    except (OSError, ValueError):
+        return {"status": "error", "message": "Could not read the private label glossary."}
+
+    enabled = glossary.get("auto_labeling") is True
+    choices = {"status": "ok", "enabled": enabled}
+    if enabled:
+        for group in ("projects", "tags"):
+            entries = glossary.get(group)
+            choices[group] = {
+                label: entry.get("meaning", "")
+                for label, entry in entries.items()
+                if isinstance(entry, dict) and entry.get("observed") is True
+            } if isinstance(entries, dict) else {}
+    return choices
+
+
+@mcp.tool()
 def add_undated(title: str, no_auto_labels: bool = False, labels: list[str] | None = None) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
     A report of completed work never creates a task. Pass observed project and tag
-    names as labels when judgment-based labeling is enabled. Set no_auto_labels
+    names as labels after checking label_choices. Set no_auto_labels
     when the user asks to leave the task unlabeled.
     """
     args = ["--no-auto-labels"] if no_auto_labels else []
@@ -110,7 +133,7 @@ def add_with_details(
     deadline_day: Annotated[
         str,
         Field(description=(
-            'Day the task is due. Omit for a reminder-only request. Only set if the user '
+            'Day the task is due. Pass a named weekday such as Monday verbatim. Omit for a reminder-only request. Only set if the user '
             'says the task is due or must be completed by this day.'
         )),
     ] = "",
@@ -123,7 +146,7 @@ def add_with_details(
     reminder_day: Annotated[
         str,
         Field(description=(
-            'Day of the reminder. For “Remind me on DATE at TIME”, put DATE here and omit '
+            'Day of the reminder. Pass a named weekday such as Monday verbatim. For “Remind me on DATE at TIME”, put DATE here and omit '
             'all deadline fields.'
         )),
     ] = "",
@@ -140,11 +163,12 @@ def add_with_details(
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
 
-    Use only for a new task. Pass observed project and tag names as labels when
-    judgment-based labeling is enabled. Set no_auto_labels when the user asks to
-    leave the task unlabeled.
+    Use only for a new task. Pass observed project and tag names as labels after
+    checking label_choices. Set no_auto_labels when the user asks to leave the
+    task unlabeled.
     Keep timing out of the title. Pass the intended day
-    (today, tomorrow, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
+    (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
+    Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
     On success, return reply_to_user verbatim as the entire user-facing reply.
     On error, report that the timed write failed

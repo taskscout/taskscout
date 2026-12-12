@@ -3,7 +3,8 @@
 from datetime import date, datetime, time, timedelta, timezone
 
 TASK_TIMESTAMP = "%Y%m%dT%H%M%SZ"
-DAY_HELP = "today, tomorrow, eoy, or YYYY-MM-DD"
+DAY_HELP = "today, tomorrow, a weekday name, eoy, or YYYY-MM-DD"
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
 def local_datetime(day, clock, zone, now=None):
@@ -14,6 +15,11 @@ def local_datetime(day, clock, zone, now=None):
         "eoy": date(today.year, 12, 31),
     }
     day = day.casefold()
+    for index, weekday in enumerate(WEEKDAYS):
+        if day == weekday.casefold():
+            target = today + timedelta(days=(index - today.weekday()) % 7)
+            relative[day] = target
+            break
     try:
         target = relative[day] if day in relative else date.fromisoformat(day)
     except ValueError as error:
@@ -54,7 +60,7 @@ def confirmation(action, title, timing, zone=None, *, now=None):
             day = local.date().isoformat()
             if today is not None:
                 days_ahead = (local.date() - today).days
-                weekday = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")[local.weekday()]
+                weekday = WEEKDAYS[local.weekday()]
                 if days_ahead == 0:
                     day = f"today ({weekday})"
                 elif days_ahead == 1:

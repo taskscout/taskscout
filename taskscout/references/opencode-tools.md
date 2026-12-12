@@ -1,6 +1,6 @@
 # Dedicated OpenCode tools
 
-TaskScout exposes named OpenCode tools for agenda, next tasks, history and burndown, task creation, open-task lookup, rename, completion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
+TaskScout exposes named OpenCode tools for agenda, next tasks, history and burndown, task creation, automatic label choices, open-task lookup, rename, completion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
 
 The TaskScout installer registers the server when it finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The installer points the server at the installed skill so future updates use the same path.
 
@@ -21,9 +21,11 @@ For manual setup in OpenCode 2, merge this server into `mcp.servers`. In OpenCod
 }
 ```
 
-Set `TASKSCOUT_TIMEZONE` in each instance’s TaskScout server environment to the user’s own IANA time zone. OpenCode passes the local day and clock time directly to TaskScout. Restart OpenCode after editing the server configuration.
+Set `TASKSCOUT_TIMEZONE` in each instance’s TaskScout server environment to the user’s own IANA time zone. OpenCode passes the local day and clock time directly to TaskScout. For a bare weekday, pass the name so TaskScout resolves the first matching day on or after today in that time zone. Restart OpenCode after editing the server configuration.
 
 To verify the setup, ask OpenCode for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
+
+For automatic labeling, use `taskscout_label_choices` before creating a task. The tool returns the consent setting and observed project and tag meanings when enabled. Add tools accept the chosen names as `labels`.
 
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
 
