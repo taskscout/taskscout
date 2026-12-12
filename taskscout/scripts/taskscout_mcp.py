@@ -21,6 +21,13 @@ mcp = FastMCP("taskscout")
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
 HISTORY = SCRIPTS / "task_history.py"
+LabelNames = Annotated[
+    list[str],
+    Field(description=(
+        "Use the exact name field of one fitting project and any fitting tags. "
+        "Meanings are descriptions. Pass an empty list if none fit."
+    )),
+]
 
 
 def run(helper: Path, *args: str, key: str, expected: type) -> dict:
@@ -105,11 +112,11 @@ def label_choices() -> dict:
     if enabled:
         for group in ("projects", "tags"):
             entries = glossary.get(group)
-            choices[group] = {
-                label: entry.get("meaning", "")
+            choices[group] = [
+                {"name": label, "meaning": entry.get("meaning", "")}
                 for label, entry in entries.items()
                 if isinstance(entry, dict) and entry.get("observed") is True
-            } if isinstance(entries, dict) else {}
+            ] if isinstance(entries, dict) else []
     return choices
 
 
@@ -124,14 +131,14 @@ def pending_label_selection(labels, no_auto_labels):
         "status": "needs_labels",
         "message": (
             "No task was written. Call the same add tool again with the same task "
-            "details and the fitting observed names in labels. Pass labels: [] "
-            "if none of the names fit."
+            "details. In labels, copy the exact name field of one fitting project "
+            "and any fitting tags. Pass labels: [] if none fit."
         ),
     }
 
 
 @mcp.tool()
-def add_undated(title: str, no_auto_labels: bool = False, labels: list[str] | None = None) -> dict:
+def add_undated(title: str, no_auto_labels: bool = False, labels: LabelNames | None = None) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
     A report of completed work never creates a task. When this tool returns
@@ -178,7 +185,7 @@ def add_with_details(
     ] = "",
     prerequisite_uuid: UUID | None = None,
     no_auto_labels: bool = False,
-    labels: list[str] | None = None,
+    labels: LabelNames | None = None,
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
 
