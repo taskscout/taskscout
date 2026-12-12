@@ -25,7 +25,7 @@ Set `TASKSCOUT_TIMEZONE` in each instance’s TaskScout server environment to th
 
 To verify the setup, ask OpenCode for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
 
-For automatic labeling, use `taskscout_label_choices` before creating a task. The tool returns the consent setting and observed project and tag meanings when enabled. Add tools accept the chosen names as `labels`.
+For automatic labeling, use `taskscout_label_choices` before creating a task. The tool returns the consent setting and observed project and tag meanings when enabled. Add tools accept the chosen names as `labels`. With labeling enabled, an add that omits `labels` returns `needs_labels` before writing. Send the chosen names or an empty list if none fit.
 
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
 

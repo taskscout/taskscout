@@ -113,14 +113,33 @@ def label_choices() -> dict:
     return choices
 
 
+def pending_label_selection(labels, no_auto_labels):
+    if labels is not None or no_auto_labels:
+        return None
+    choices = label_choices()
+    if not choices.get("enabled"):
+        return None
+    return {
+        **choices,
+        "status": "needs_labels",
+        "message": (
+            "No task was written. Call the same add tool again with the same task "
+            "details and the fitting observed names in labels. Pass labels: [] "
+            "if none of the names fit."
+        ),
+    }
+
+
 @mcp.tool()
 def add_undated(title: str, no_auto_labels: bool = False, labels: list[str] | None = None) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
-    A report of completed work never creates a task. Pass observed project and tag
-    names as labels after checking label_choices. Set no_auto_labels
-    when the user asks to leave the task unlabeled.
+    A report of completed work never creates a task. When this tool returns
+    needs_labels, choose fitting names and call it again with labels, using []
+    if none fit. Set no_auto_labels when the user asks to leave the task unlabeled.
     """
+    if selection := pending_label_selection(labels, no_auto_labels):
+        return selection
     args = ["--no-auto-labels"] if no_auto_labels else []
     for label in labels or []:
         args.extend(["--labels", label])
@@ -163,9 +182,9 @@ def add_with_details(
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
 
-    Use only for a new task. Pass observed project and tag names as labels after
-    checking label_choices. Set no_auto_labels when the user asks to leave the
-    task unlabeled.
+    Use only for a new task. When this tool returns needs_labels, choose fitting
+    names and call it again with labels, using [] if none fit. Set no_auto_labels
+    when the user asks to leave the task unlabeled.
     Keep timing out of the title. Pass the intended day
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
@@ -174,11 +193,11 @@ def add_with_details(
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
+    if (deadline_time and not deadline_day) or (reminder_time and not reminder_day):
+        return {"status": "error", "message": "A clock time needs a corresponding day."}
     args = ["add"]
     if no_auto_labels:
         args.append("--no-auto-labels")
-    if (deadline_time and not deadline_day) or (reminder_time and not reminder_day):
-        return {"status": "error", "message": "A clock time needs a corresponding day."}
     if deadline_day or reminder_day:
         zone = os.environ.get("TASKSCOUT_TIMEZONE")
         if not zone:
@@ -187,6 +206,8 @@ def add_with_details(
                 "message": "TaskScout could not save the timing because its local server time zone is not configured.",
             }
         args.extend(["--timezone", zone])
+    if selection := pending_label_selection(labels, no_auto_labels):
+        return selection
     for flag, value in (
         ("--due", deadline_day), ("--due-time", deadline_time),
         ("--wait", reminder_day), ("--wait-time", reminder_time),
