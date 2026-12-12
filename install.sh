@@ -69,8 +69,8 @@ configure_clients() {
 install_taskscout() {
   local skills_dir="$HOME/.agents/skills"
   local destination="$skills_dir/taskscout"
-  local archive_url="https://github.com/jeremyreeder/taskscout/archive/refs/heads/main.tar.gz"
-  local revision
+  local repository="https://github.com/jeremyreeder/taskscout"
+  local ref revision downloaded_revision
 
   if [[ -L "$destination" || ( -e "$destination" && ! -f "$destination/SKILL.md" ) ]]; then
     printf 'Cannot replace %s. Move that entry before rerunning the installer.\n' "$destination" >&2
@@ -82,27 +82,35 @@ install_taskscout() {
     return 1
   fi
 
+  if ! ref=$(git ls-remote --exit-code "$repository.git" refs/heads/main) ||
+      ! read -r revision _ <<< "$ref" ||
+      [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'Could not resolve the published TaskScout commit.\n' >&2
+    return 1
+  fi
+
   mkdir -p "$skills_dir"
   local staging
   staging=$(mktemp -d "$skills_dir/../.taskscout-install.XXXXXXXX")
   trap "rm -rf $(printf '%q' "$staging")" EXIT
-  curl -fsSL "$archive_url" -o "$staging/taskscout.tar.gz"
+  curl -fsSL "$repository/archive/$revision.tar.gz" -o "$staging/taskscout.tar.gz"
   gzip -dc "$staging/taskscout.tar.gz" > "$staging/taskscout.tar"
-  if ! revision=$(git get-tar-commit-id < "$staging/taskscout.tar") ||
-      [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-    printf 'Could not read the commit from the downloaded TaskScout archive.\n' >&2
+  if ! downloaded_revision=$(git get-tar-commit-id < "$staging/taskscout.tar") ||
+      [[ "$downloaded_revision" != "$revision" ]]; then
+    printf 'The downloaded TaskScout archive does not match the requested commit.\n' >&2
     return 1
   fi
-  tar -xf "$staging/taskscout.tar" -C "$staging" taskscout-main/taskscout
-  test -f "$staging/taskscout-main/taskscout/SKILL.md"
-  printf '%s\n' "$revision" > "$staging/taskscout-main/taskscout/REVISION"
+  local staged_skill="$staging/taskscout-$revision/taskscout"
+  tar -xf "$staging/taskscout.tar" -C "$staging" "taskscout-$revision/taskscout"
+  test -f "$staged_skill/SKILL.md"
+  printf '%s\n' "$revision" > "$staged_skill/REVISION"
 
   local backup=""
   if [[ -d "$destination" ]]; then
     backup=$(mktemp -d "$skills_dir/../.taskscout-backup.XXXXXXXX")
     mv "$destination" "$backup/taskscout"
   fi
-  if ! mv "$staging/taskscout-main/taskscout" "$destination"; then
+  if ! mv "$staged_skill" "$destination"; then
     if [[ -n "$backup" ]]; then
       mv "$backup/taskscout" "$destination"
     fi
