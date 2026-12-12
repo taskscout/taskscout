@@ -2,11 +2,11 @@
 
 ## Working setups
 
-| Where the model runs | Client and runtime | Model |
-| --- | --- | --- |
-| Hosted | Codex | [GPT-6.2 Sol](https://openai.com/index/introducing-gpt-6-2-astra-sol/) |
-| Local, preferred | OpenCode with LM Studio | [Swift-Qwen4-35B-A3B IQ2_XXS GGUF](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF/tree/main/IQ2_XXS), MTP speculative decoding enabled, 24,576-token context |
-| Local | OpenCode with LM Studio | [Gemma 4 26B A4B QAT, 4-bit MLX](https://huggingface.co/lmstudio-community/gemma-4-26B-A4B-it-QAT-MLX-4bit) (15.6 GB) |
+| Where the model runs | Client and runtime | Model | Proven strengths |
+| --- | --- | --- | --- |
+| Hosted | Codex | [GPT-6.2 Sol](https://openai.com/index/introducing-gpt-6-2-astra-sol/) | **Excellent** for task management, general inquiries, and coding assistance |
+| Local, preferred | OpenCode with LM Studio | [Swift-Qwen4-35B-A3B IQ2_XXS GGUF](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF/tree/main/IQ2_XXS), MTP speculative decoding enabled, 24,576-token context | **Very good** for task management and general inquiries |
+| Local | OpenCode with LM Studio | [Gemma 4 26B A4B QAT, 4-bit MLX](https://huggingface.co/lmstudio-community/gemma-4-26B-A4B-it-QAT-MLX-4bit) (15.6 GB) | **Good** for task management |
 
 These setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior backend for sync, or keep the database local.
 
