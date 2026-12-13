@@ -70,8 +70,8 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 
 ## TaskScout features
 
-- **Plan the day.** See scheduled tasks, deadlines, active work, and next tasks. The daily agenda shows newly due tasks and a rotating sample of overdue ones (if any). Ask for a weekly review to see the full overdue list, upcoming deadlines, and projects that need a next action.
-- **Track progress.** Ask for task history or burndown to get the same report. By default, the summary covers the past fortnight and the daily chart includes today so far. The chart stacks pending, started, and completed tasks and estimates when a shrinking backlog will clear. When the opening backlog is available, additions lower the bottom edge and deletions raise it.
+- **Plan the day.** See scheduled tasks, deadlines, active work, and next tasks. The daily agenda shows newly due tasks and a rotating sample of overdue ones, if any. Ask for a weekly review to see the full overdue list, upcoming deadlines, and projects that need a next action.
 - **Make changes.** Add tasks and set reminders.
 - **Repeat tasks.** Use a fixed schedule or restart the interval when you finish, like watering plants three days after you last watered them.
 - **Manage subtasks.** Optionally, parent tasks can finish automatically when all subtasks are complete.
+- **Track progress.** Ask for a task history or burndown chart to see two weeks of activity and when a shrinking backlog may clear.
