@@ -60,7 +60,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
 
 @mcp.tool()
 def agenda() -> dict:
-    """Sync Taskwarrior and return today's agenda by heading. For overdue tasks use the overdue tool."""
+    """Return today's deadlines, overdue count and rotating sample, scheduled work, in-progress work, and next actions. Use overdue for the full overdue list."""
     return run(SCRIPTS / "task_reports.py", "agenda", key="agenda", expected=dict)
 
 
@@ -74,8 +74,23 @@ def overdue(include_due_today: bool = False) -> dict:
 
 @mcp.tool()
 def next_tasks(limit: PositiveInt = 5) -> dict:
-    """Sync Taskwarrior and return up to limit next tasks in report order."""
-    return run(SCRIPTS / "task_reports.py", "next", "--limit", str(limit), key="tasks", expected=list)
+    """Return up to limit available next actions and the total overdue count."""
+    result = run(SCRIPTS / "task_reports.py", "next", "--summary", "--limit", str(limit),
+                 key="report", expected=dict)
+    if result["status"] == "ok":
+        return {"status": "ok", **result["report"]}
+    return result
+
+
+@mcp.tool()
+def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None) -> dict:
+    """Review every overdue deadline, upcoming deadlines, deferred tasks, and projects with no available action. Pass existing Waiting For and Someday/Maybe tags when known."""
+    args = []
+    if waiting_for_tag:
+        args.extend(["--waiting-for-tag", waiting_for_tag])
+    if someday_tag:
+        args.extend(["--someday-tag", someday_tag])
+    return run(SCRIPTS / "task_reports.py", "weekly", *args, key="review", expected=dict)
 
 
 @mcp.tool(structured_output=False)

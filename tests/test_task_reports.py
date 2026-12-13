@@ -1,0 +1,106 @@
+"""Regression checks for TaskScout reports using a disposable Taskwarrior database."""
+
+from datetime import date, timedelta
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from uuid import UUID
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from task_reports import rotating_overdue
+
+
+class RotationTests(unittest.TestCase):
+    def test_full_cycle_is_stable_and_covers_each_uuid_once(self):
+        today = date(2026, 12, 13)
+        rows = [{"uuid": str(UUID(int=i))} for i in range(23)]
+        batches = [rotating_overdue(rows, today + timedelta(days=i)) for i in range(8)]
+        self.assertEqual(sorted(map(len, batches)), [2] + [3] * 7)
+        self.assertCountEqual([row for batch in batches for row in batch], rows)
+        self.assertEqual(rotating_overdue(list(reversed(rows)), today), batches[0])
+        self.assertEqual(rotating_overdue(rows, today + timedelta(days=8)), batches[0])
+        self.assertEqual(rotating_overdue([], today), [])
+
+
+@unittest.skipUnless(shutil.which("task"), "Taskwarrior is required")
+class ReportTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        (root / "data").mkdir()
+        (root / "sync").mkdir()
+        rc = root / "taskrc"
+        rc.write_text(f"data.location={root / 'data'}\nsync.local.server_dir={root / 'sync'}\n"
+                      "confirmation=off\nhooks=off\n")
+        self.env = dict(os.environ, TASKRC=str(rc), TASKDATA=str(root / "data"),
+                        TASKSCOUT_SYNC="on", TASKSCOUT_TIMEZONE="America/Boise", TZ="America/Boise")
+
+    def run_command(self, *command):
+        return subprocess.run(command, env=self.env, capture_output=True, check=True, text=True).stdout
+
+    def add_task(self, title, *fields):
+        self.run_command("task", "add", *fields, "--", title)
+        rows = json.loads(self.run_command("task", f"description.is:{title}", "export"))
+        return rows[0]["uuid"]
+
+    def report(self, *args):
+        return json.loads(self.run_command(sys.executable, str(SCRIPTS / "task_reports.py"), *args))
+
+    def test_daily_deadlines_show_recent_and_rotate_older_without_duplicates(self):
+        for index in range(8):
+            self.add_task(f"Older {index}", "due:today-5d", "scheduled:today")
+        self.add_task("Recently overdue", "due:yesterday", "scheduled:today")
+        self.add_task("Due earlier today", "due:today", "scheduled:today")
+        self.add_task("Due tonight", "due:eod", "scheduled:today")
+        self.add_task("Scheduled only", "scheduled:today")
+        agenda = self.report("agenda")
+        self.assertEqual(self.report("agenda"), agenda)
+        self.assertEqual(list(agenda)[:3], ["Due today", "Overdue", "Scheduled today"])
+        self.assertEqual(agenda["Due today"], ["Due tonight"])
+        self.assertEqual(agenda["Scheduled today"], ["Scheduled only"])
+        late = agenda["Overdue"]
+        self.assertEqual(late["count"], 10)
+        self.assertIn("Recently overdue", [row["description"] for row in late["tasks"]])
+        self.assertIn("Due earlier today", [row["description"] for row in late["tasks"]])
+        self.assertTrue(4 <= len(late["tasks"]) <= 5)
+        self.assertTrue(all("due" in row for row in late["tasks"]))
+        self.assertFalse(any(title.startswith("Older") for title in agenda["Up next"]))
+        explicit = self.report("agenda", "--reports", "due", "overdue")
+        self.assertEqual(explicit["Due today"], ["Due tonight"])
+        self.assertEqual(len(explicit["Overdue"]), 10)
+
+    def test_next_actions_and_weekly_review(self):
+        blocker = self.add_task("Get approval", "project:office")
+        self.add_task("Blocked deadline", "project:permit", "due:yesterday", f"depends:{blocker}")
+        self.add_task("Hidden deadline", "project:home", "due:yesterday", "wait:tomorrow")
+        self.add_task("Delegated follow-up", "project:vendor", "+delegated")
+        self.add_task("Someday idea", "project:ideas", "+later")
+        self.add_task("Deadline this week", "project:office", "due:today+7d")
+        self.add_task("Deadline beyond a week", "due:today+8d")
+
+        self.env.update(TASKSCOUT_WAITING_FOR_TAG="delegated", TASKSCOUT_SOMEDAY_TAG="later")
+        next_report = self.report("next", "--summary", "--limit", "10")
+        self.assertEqual(next_report["overdue_count"], 2)
+        self.assertIn("Get approval", next_report["tasks"])
+        self.assertNotIn("Blocked deadline", next_report["tasks"])
+        self.assertNotIn("Hidden deadline", next_report["tasks"])
+        self.assertNotIn("Delegated follow-up", next_report["tasks"])
+        self.assertNotIn("Someday idea", next_report["tasks"])
+        self.assertEqual(len(self.report("agenda", "--reports", "overdue")["Overdue"]), 2)
+
+        review = self.report("weekly", "--waiting-for-tag", "delegated", "--someday-tag", "later")
+        late = {row["description"]: row for row in review["Overdue"]}
+        self.assertEqual(late["Blocked deadline"]["blocked_by"], ["Get approval"])
+        self.assertIn("wait", late["Hidden deadline"])
+        self.assertEqual([row["description"] for row in review["Upcoming deadlines"]], ["Deadline this week"])
+        self.assertEqual([row["description"] for row in review["Waiting for"]], ["Delegated follow-up"])
+        self.assertEqual([row["description"] for row in review["Deferred until"]], ["Hidden deadline"])
+        self.assertEqual(review["Projects without an available next action"], ["home", "permit", "vendor"])
+        self.assertEqual(review["Someday/Maybe"], ["Someday idea"])

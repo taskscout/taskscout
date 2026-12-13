@@ -84,13 +84,13 @@ task sync
 task '( +PENDING or +WAITING )' +ACTIVE export
 ```
 
-Choose agenda reports by context. Use `next` for what to tackle next, `active` for work in progress, the scheduled-today filter for work planned for today, and the due-today filter for deadlines today. For a broad daily agenda, combine the relevant reports under clear headings and list each task once. Sync once before running the selected reports. Use `task export active` for the active report in JSON.
+Choose agenda reports by context. Use `next` for what to tackle next, `active` for work in progress, the scheduled-today filter for work planned for today, and the due-today filter for deadlines today. For a broad daily agenda, use the default agenda and keep its heading order. Show the total overdue count, the original due dates of its selected tasks, and any reported blockers or wait dates. The agenda includes deadlines that passed since yesterday began and a rotating batch of up to three older items. Use a full overdue report when asked for every overdue task. Sync once before running the selected reports. Use `task export active` for the active report in JSON.
 
-For overdue tasks, call the `overdue` tool. For “due today and overdue,” call it once with `include_due_today: true`. List each task once under the returned heading, then end the reply. A deadline that passed earlier today belongs under Overdue. The agenda and next reports cannot establish whether overdue tasks exist. Without the tool, run `task_reports.py agenda --reports overdue` or add `due` to that report list for both groups.
+For overdue tasks, call the `overdue` tool. For “due today and overdue,” call it once with `include_due_today: true`. List each task once under the returned heading, then end the reply. A deadline that passed earlier today belongs under Overdue. Without the tool, run `task_reports.py agenda --reports overdue` or add `due` to that report list for both groups.
 
 | Request | Taskwarrior filter |
 | --- | --- |
-| Overdue | `+PENDING +OVERDUE` |
+| Overdue | `( +PENDING or +WAITING ) +OVERDUE` |
 | Due today | `+PENDING +TODAY` |
 | Scheduled today | `+PENDING scheduled:today` |
 | In progress | `+PENDING +ACTIVE` |
@@ -106,21 +106,28 @@ For today's agenda, use the user's local time zone. These filters match the enti
 
 Use `scheduled:` for when work is planned, `due:` for its deadline, and `wait:` for when a waiting task becomes visible. The `+SCHEDULED` tag matches any scheduled date.
 
-For routine next-task and agenda questions, use the compact report recipe below. It syncs once and returns descriptions in report order. The agenda deduplicates by UUID before printing. Show only nonempty headings, with one plain bullet per exact task description. Use the existing direct argument-list execution tool.
+For routine next-task and agenda questions, use the compact report recipe below. It syncs once and returns tasks in report order. The agenda deduplicates by UUID. Show nonempty headings with one bullet per task. Include the overdue count even when the agenda only shows part of the backlog. Use the existing direct argument-list execution tool.
 
 ```text
 Executable: python3
-Arguments for next tasks: ["scripts/task_reports.py", "next"]
+Arguments for next tasks: ["scripts/task_reports.py", "next", "--summary"]
 Arguments for today's agenda: ["scripts/task_reports.py", "agenda"]
+Arguments for a weekly review: ["scripts/task_reports.py", "weekly"]
 ```
 
-Resolve the script path relative to this skill and pass its absolute path as the first argument. For local-only operation, append `--no-sync`. For an unfiltered request, use only the script path and mode. For a narrower agenda, append arguments such as `["--reports", "scheduled", "due"]`. Append `["--project", "study"]`, `["--tag", "coding"]`, or `["--limit", "2"]` when requested. The limit applies to the next report and defaults to five. Resolve English project and tag names using the user’s adopted vocabulary. On success, list the returned descriptions directly. On failure, report the error.
+Resolve the script path relative to this skill and pass its absolute path as the first argument. For local-only operation, append `--no-sync`. For a narrower agenda, append arguments such as `["--reports", "scheduled", "due"]`. Append `["--project", "study"]`, `["--tag", "coding"]`, or `["--limit", "2"]` when requested. The limit applies to the next report and defaults to five. Resolve English project and tag names using the user’s adopted vocabulary. On success, list the returned descriptions directly. On failure, report the error.
 
 For task history, burndown, and progress questions such as “How am I doing on my home tasks?”, use the `history` MCP tool when available. Otherwise run `uv` with the argument array `["run", "--no-project", "--script", "/absolute/path/to/scripts/task_history.py"]`, resolving the script relative to the skill. Pass `--no-sync` for local-only operation. For the default report, use 14 daily bars from local midnight 13 days ago through now. Pass `--group=weekly` for weekly buckets, `--start=YYYY-MM-DD` and `--end=YYYY-MM-DD` for inclusive dates, and `--project=NAME` or `--tag=NAME` for scope. Reply with the returned sentence of activity counts and any project or tag filters, then the PNG. Use lowercase project names in the reply. The default sentence starts “In the past fortnight” and uses “you’ve added.” For a custom range through today, use “From YYYY-MM-DD to now.” For a historical range, state both dates. The chart includes the convergence estimate. A filtered report uses current project and tag membership for every historical period. A move can change past bars and past activity totals for that scope. A description-only rename preserves both. If attachments are unavailable, link the PNG or give its path on the Taskwarrior host.
 
 For other filters, reports, or fields, sync and use direct `task` commands as usual. For example, use `task project:study limit:5 export next` for a filtered raw report. Use full records or the fields needed for write verification.
 
-Put the full list of next tasks first. After the list, make exactly one concrete offer to help with one listed task. Name the task and say what you could do to move it forward. If the list is empty, omit the offer.
+Show the overdue count above the full list of available next actions. After the list, make exactly one concrete offer to help with one listed task. Name the task and say what you could do to move it forward. If the list is empty, omit the offer.
+
+## Weekly Review
+
+Use `weekly_review` for a Getting Things Done-style review. Include the full overdue list with original due dates and blockers, upcoming deadlines through the next seven days, deferred tasks, and Taskwarrior projects with open work but no available next action. Use the user's existing Waiting For and Someday/Maybe tags when known. For the CLI pass `--waiting-for-tag NAME` and `--someday-tag NAME`. Show tasks hidden until a date under Deferred until. Invite the user to decide what to finish, renegotiate, delegate, defer, or drop. Make changes only when requested.
+
+Use `due:` for actual deadlines and `scheduled:` for plans to work on a task. During a review, surface old planning dates for the user's decision before clearing them. See the [GTD Weekly Review checklist](https://gettingthingsdone.com/wp-content/uploads/2016/04/GTD-WeeklyReview.pdf).
 
 ## Titles and labels
 
