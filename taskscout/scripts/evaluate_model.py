@@ -126,7 +126,7 @@ def run_case(folder, case, options, zone):
             {"action": tool, "resource": "*", "effect": "deny"}
             for tool in ("shell", "bash", "write", "edit", "read", "glob", "grep", "execute", "task",
                          "webfetch", "automation_create", "automation_update", "automation_delete",
-                         "taskscout_remember_lookup_alias", "taskscout_complete_task")
+                         "taskscout_remember_lookup_alias", "taskscout_complete_task", "taskscout_reopen_task")
         ] + [{"action": "taskscout_" + tool, "resource": "*", "effect": "allow"} for tool in TOOLS],
         "mcp": {"servers": {"taskscout": {
             "type": "local", "codemode": False,

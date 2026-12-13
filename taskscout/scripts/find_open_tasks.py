@@ -25,7 +25,7 @@ def main():
 
     subprocess.run([TASK, "sync"], check=True, stdout=sys.stderr, timeout=30)
     result = subprocess.run(
-        [TASK, "rc.json.array=on", "rc.context=none", "( status:pending or status:waiting )", "export"],
+        [TASK, "rc.json.array=on", "rc.context=none", "( +PENDING or +WAITING )", "export"],
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -44,7 +44,8 @@ def main():
                 task for task in tasks
                 if (title := alias_key(words(task["description"]), aliases)) and contains(title, key)
             ]
-    matches = [{key: task[key] for key in ("uuid", "description", "status")} for task in matches]
+    fields = ("uuid", "description", "status", "due", "scheduled", "wait")
+    matches = [{key: task[key] for key in fields if key in task} for task in matches]
     print(json.dumps(matches, ensure_ascii=False))
 
 

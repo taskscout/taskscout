@@ -69,6 +69,7 @@ These commands require Python 3, Taskwarrior on PATH, and a configured sync back
 | Date-only deadline | `write_task.py add "Submit the annual packet" --due eoy --timezone Europe/London` |
 | Deadline and reminder | `write_task.py add "File the renewal" --due eoy --wait tomorrow --wait-time 09:00 --timezone Europe/London` |
 | Successor in a chain | `write_task.py add "Print the signs" --depends UUID` |
+| Reopen a mistakenly completed ordinary task | `write_task.py reopen UUID --expect-title "Exact stored title"` |
 | Find an open task by title | `find_open_tasks.py "Call the dentist"` |
 | Rename an open task | `write_task.py modify UUID --title "Reschedule the dentist appointment"` |
 

@@ -230,13 +230,14 @@ def add_with_details(
 
 @mcp.tool()
 def find_open(title: str) -> dict:
-    """Sync and find open tasks by title. Use the verified matching record’s UUID for an update or completion. A missing match never triggers an add."""
+    """Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
     result = run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {
             "status": "ambiguous",
             "candidates": [task["description"] for task in result["tasks"]],
-            "message": "Ask which task the user means before updating.",
+            "matches": result["tasks"],
+            "message": "Use the action and any supplied date to narrow the lookup. Ask if the intended record remains unclear.",
         }
     return result
 
@@ -249,8 +250,14 @@ def rename_task(uuid: UUID, title: str) -> dict:
 
 @mcp.tool()
 def complete_task(uuid: UUID) -> dict:
-    """Mark a verified existing task complete, sync, and return any newly unblocked tasks."""
+    """Complete the verified open record only after matching its action and any relevant date to the user’s request. Sync and return newly unblocked tasks."""
     return run(WRITE, "done", str(uuid), key="task", expected=dict)
+
+
+@mcp.tool()
+def reopen_task(uuid: UUID, expected_title: str) -> dict:
+    """Correct a mistaken completion of an ordinary task by verified UUID and exact stored title. Recurring occurrences require series inspection."""
+    return run(WRITE, "reopen", str(uuid), f"--expect-title={expected_title}", key="task", expected=dict)
 
 
 @mcp.tool()

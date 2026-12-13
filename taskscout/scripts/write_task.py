@@ -15,7 +15,7 @@ from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp, v
 from task_titles import validate_write_title
 
 TASK = "task"
-OPEN = {"pending", "waiting"}
+OPEN = {"pending", "waiting", "iterative"}
 
 
 def task(*args, capture=False):
@@ -148,6 +148,9 @@ def main():
         command.add_argument("--start", action="store_true")
     complete = commands.add_parser("done")
     complete.add_argument("uuid", type=UUID)
+    reopen = commands.add_parser("reopen")
+    reopen.add_argument("uuid", type=UUID)
+    reopen.add_argument("--expect-title", required=True)
     remove = commands.add_parser("delete")
     remove.add_argument("uuid", type=UUID)
     remove.add_argument("--expect-title", required=True)
@@ -267,6 +270,18 @@ def main():
                 and (current := record(dependent["uuid"]))["status"] in OPEN
             ]
             print_verified(row, "Completed and synced")
+            return
+        if args.operation == "reopen":
+            if before["description"] != args.expect_title:
+                raise ValueError("Title does not match the supplied UUID.")
+            if any(key in before for key in ("parent", "recur", "iter", "iter_count")):
+                raise ValueError("Inspect the recurrence and its successor before reopening an occurrence.")
+            if before["status"] == "completed":
+                write(task_uuid, "modify", "status:pending", "end:")
+            row = record(task_uuid)
+            if row["status"] != "pending" or row.get("end"):
+                raise ValueError("Reopening could not be verified after sync.")
+            print_verified(row, "Reopened and synced")
             return
         if args.operation == "delete":
             if before["description"] != args.expect_title:
