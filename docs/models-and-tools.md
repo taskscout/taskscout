@@ -26,8 +26,8 @@ The test system had a 15-core ARM64 CPU, a 16-core integrated GPU, and 48 GB of 
 
 If raw tags appear in a reply, ask TaskScout to check your local model. It can offer a filter for a recognized marker. [Reply filter setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)
 
-## Cohn-style enhanced burndown charts
+## Enhanced burndown charts
 
-Ask for task history or a burndown to get activity totals and a chart. When TaskScout can establish the opening backlog, it uses Mike Cohn’s approach to show completions and scope changes separately. Completing tasks lowers the top of the open-work portion of the bar. Adding tasks lowers the bottom below the opening baseline as scope grows, and deleting tasks raises it. The gap between those edges is the remaining backlog. [Mike Cohn’s release burndown bar chart](https://www.stat.cmu.edu/~brian/nynke/726-2021/612%20materials/36-612_Agile%20Estimating%20and%20Planning%20by%20Mike%20Cohn.pdf#page=219)
+Ask for task history or a burndown to get activity totals and a chart. When TaskScout can establish the opening backlog, the chart shows completions and scope changes separately. Completing tasks lowers the top of the open-work portion of the bar. Adding tasks lowers the bottom below the opening baseline as scope grows, and deleting tasks raises it. The gap between those edges is the remaining backlog.
 
 Daily or weekly bars distinguish pending, started, and completed tasks. When the backlog is shrinking and there’s enough history, the chart estimates when it will clear at the observed pace.
