@@ -69,10 +69,20 @@ These commands require Python 3, Taskwarrior on PATH, and a configured sync back
 | Date-only deadline | `write_task.py add "Submit the annual packet" --due eoy --timezone Europe/London` |
 | Deadline and reminder | `write_task.py add "File the renewal" --due eoy --wait tomorrow --wait-time 09:00 --timezone Europe/London` |
 | Successor in a chain | `write_task.py add "Print the signs" --depends UUID` |
-| Reopen a mistakenly completed ordinary task | `write_task.py reopen UUID --expect-title "Exact stored title"` |
 | Find an open task by title | `find_open_tasks.py "Call the dentist"` |
 | Rename an open task | `write_task.py modify UUID --title "Reschedule the dentist appointment"` |
 
 Run a helper through Python and pass each argument separately when the client supports it. Use the user's time zone and omit the time option for a date-only reminder. The dated reminder uses a Taskwarrior wait date. Use the direct recipes for fields the helpers do not accept.
 
 The lookup syncs before it searches. Check the returned description and status before passing its UUID to the write helper. The write helpers sync after each attempted write and verify the stored record. For a single write, return the verified `confirmation` verbatim. Keep its tool-generated date wording and local time. Do not add a time zone or seconds to the clock time unless the confirmation supplies them. The formatter uses “today” or “tomorrow” with the weekday, a weekday and date for the following five days, and a numeric date for other dates. For a chain, confirm sync once and give the verified order. Use the UUID of the immediately preceding verified task with `--depends`. Date-only deadlines use 23:59:59 and date-only reminders use 00:00:00 in the supplied time zone. An undated add with `created: false` found an existing matching task. If sync fails, report the failure and stop. If a write may have run, check the synced record before retrying.
+
+## Undo completion or deletion
+
+Use the UUID from the original write or look up the closed task by title. Use `completed` for undoing completion and `deleted` for undoing deletion. Confirm the exact stored title and check the closing timestamp if there are multiple matches.
+
+```sh
+python3 find_open_tasks.py --status deleted -- "Distinctive title phrase"
+python3 write_task.py reopen UUID --expect-title "Exact stored title" --from-status deleted
+```
+
+The scripts sync and verify the change. For a direct CLI recovery, sync, export the verified UUID, then run `task UUID modify status:pending end:`. Sync after the attempt and export the same UUID again. Check for `status:pending` and an absent `end` field. Inspect recurrence and any successor before restoring a recurring record.

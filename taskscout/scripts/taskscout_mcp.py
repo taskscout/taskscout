@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
@@ -255,9 +256,18 @@ def complete_task(uuid: UUID) -> dict:
 
 
 @mcp.tool()
-def reopen_task(uuid: UUID, expected_title: str) -> dict:
-    """Correct a mistaken completion of an ordinary task by verified UUID and exact stored title. Recurring occurrences require series inspection."""
-    return run(WRITE, "reopen", str(uuid), f"--expect-title={expected_title}", key="task", expected=dict)
+def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
+    """Find completed or deleted tasks for an explicit undo request. Verify the description, status, and date when selecting a UUID. Ask if multiple plausible matches remain."""
+    return run(SCRIPTS / "find_open_tasks.py", "--status", status, "--", title, key="tasks", expected=list)
+
+
+@mcp.tool()
+def reopen_task(
+    uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed",
+) -> dict:
+    """Undo completion or deletion of an ordinary task by verified UUID and exact stored title. Set from_status to deleted to undo deletion. Inspect the series before reversing a recurring task."""
+    return run(WRITE, "reopen", str(uuid), f"--expect-title={expected_title}",
+               "--from-status", from_status, key="task", expected=dict)
 
 
 @mcp.tool()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find open Taskwarrior records by a title phrase and return their stored fields."""
+"""Find Taskwarrior records by a title phrase and return their stored fields."""
 
 import argparse
 import json
@@ -18,14 +18,16 @@ def contains(tokens, phrase):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phrase", help="A title or distinctive phrase")
+    parser.add_argument("--status", choices=("completed", "deleted"), help="search closed tasks in this status")
     args = parser.parse_args()
     phrase = words(args.phrase)
     if not phrase:
         parser.error("phrase must contain at least one word or number")
 
     subprocess.run([TASK, "sync"], check=True, stdout=sys.stderr, timeout=30)
+    status_filter = f"status:{args.status}" if args.status else "( +PENDING or +WAITING )"
     result = subprocess.run(
-        [TASK, "rc.json.array=on", "rc.context=none", "( +PENDING or +WAITING )", "export"],
+        [TASK, "rc.json.array=on", "rc.context=none", status_filter, "export"],
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -44,7 +46,7 @@ def main():
                 task for task in tasks
                 if (title := alias_key(words(task["description"]), aliases)) and contains(title, key)
             ]
-    fields = ("uuid", "description", "status", "due", "scheduled", "wait")
+    fields = ("uuid", "description", "status", "due", "scheduled", "wait", "end")
     matches = [{key: task[key] for key in fields if key in task} for task in matches]
     print(json.dumps(matches, ensure_ascii=False))
 

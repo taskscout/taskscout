@@ -151,6 +151,7 @@ def main():
     reopen = commands.add_parser("reopen")
     reopen.add_argument("uuid", type=UUID)
     reopen.add_argument("--expect-title", required=True)
+    reopen.add_argument("--from-status", choices=("completed", "deleted"), default="completed")
     remove = commands.add_parser("delete")
     remove.add_argument("uuid", type=UUID)
     remove.add_argument("--expect-title", required=True)
@@ -276,8 +277,10 @@ def main():
                 raise ValueError("Title does not match the supplied UUID.")
             if any(key in before for key in ("parent", "recur", "iter", "iter_count")):
                 raise ValueError("Inspect the recurrence and its successor before reopening an occurrence.")
-            if before["status"] == "completed":
+            if before["status"] == args.from_status:
                 write(task_uuid, "modify", "status:pending", "end:")
+            elif before["status"] != "pending":
+                raise ValueError(f"Expected {args.from_status} status before reopening.")
             row = record(task_uuid)
             if row["status"] != "pending" or row.get("end"):
                 raise ValueError("Reopening could not be verified after sync.")
