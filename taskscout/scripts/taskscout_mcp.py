@@ -65,6 +65,13 @@ def agenda() -> dict:
 
 
 @mcp.tool()
+def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0) -> dict:
+    """For what's due today or coming due soon, show deadlines plus the agenda's overdue count and rotating sample. Use 0 for today or 7 for soon unless the user gives a different horizon. For the full overdue list, use overdue."""
+    return run(SCRIPTS / "task_reports.py", "deadlines", "--days", str(days_ahead),
+               key="reports", expected=dict)
+
+
+@mcp.tool()
 def overdue(include_due_today: bool = False) -> dict:
     """List all overdue tasks, oldest deadline first. For due today and overdue, set include_due_today to true. A deadline that passed earlier today appears under Overdue."""
     reports = ["overdue", "due"] if include_due_today else ["overdue"]

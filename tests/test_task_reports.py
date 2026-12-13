@@ -104,3 +104,22 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([row["description"] for row in review["Deferred until"]], ["Hidden deadline"])
         self.assertEqual(review["Projects without an available next action"], ["home", "permit", "vendor"])
         self.assertEqual(review["Someday/Maybe"], ["Someday idea"])
+
+    def test_deadlines_share_the_agenda_sample_and_respect_the_window(self):
+        for index in range(6):
+            self.add_task(f"Older deadline {index}", "due:today-5d")
+        self.add_task("Due earlier today", "due:today")
+        self.add_task("Due tonight", "due:eod")
+        self.add_task("Due in a week", "due:today+7d")
+        self.add_task("Outside the window", "due:today+8d")
+        self.add_task("Scheduled only", "scheduled:today")
+
+        today = self.report("deadlines")
+        soon = self.report("deadlines", "--days", "7")
+        self.assertEqual(today["Overdue"], self.report("agenda")["Overdue"])
+        self.assertEqual(soon["Overdue"], today["Overdue"])
+        self.assertEqual(today["Overdue"]["count"], 7)
+        self.assertEqual([row["description"] for row in today["Due today"]], ["Due tonight"])
+        self.assertEqual(soon["Due today"], today["Due today"])
+        self.assertNotIn("Upcoming deadlines", today)
+        self.assertEqual([row["description"] for row in soon["Upcoming deadlines"]], ["Due in a week"])

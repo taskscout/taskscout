@@ -36,3 +36,5 @@ To compare local models against the same set of synthetic requests, run the [Tas
 The default agenda includes the overdue count and a daily sample. Older items rotate in batches of three in a stable order based on task UUIDs, indexed by the local date. The rotation stores no state. Use the overdue tool for the complete list or weekly review to see deadlines alongside deferred work and projects that need a next action.
 
 If you already use tags for delegated follow-ups or Someday/Maybe, set `TASKSCOUT_WAITING_FOR_TAG` or `TASKSCOUT_SOMEDAY_TAG` in the server environment to their names. The weekly review surfaces those lists, and routine next-action results skip them.
+
+Ask what’s due today or coming due soon to see deadlines with the same overdue count and rotating sample as the daily agenda. The default upcoming window runs through the next seven days.

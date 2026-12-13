@@ -86,6 +86,8 @@ task '( +PENDING or +WAITING )' +ACTIVE export
 
 Choose agenda reports by context. Use `next` for what to tackle next, `active` for work in progress, the scheduled-today filter for work planned for today, and the due-today filter for deadlines today. For a broad daily agenda, use the default agenda and keep its heading order. Show the total overdue count, the original due dates of its selected tasks, and any reported blockers or wait dates. The agenda includes deadlines that passed since yesterday began and a rotating batch of up to three older items. Use a full overdue report when asked for every overdue task. Sync once before running the selected reports. Use `task export active` for the active report in JSON.
 
+For “what’s due today?” or “what’s coming due soon?”, use `deadlines`. Use `days_ahead: 0` for today and `days_ahead: 7` for soon unless the user specifies a horizon. Include the overdue total and the agenda’s sample when there are overdue tasks, even when the due list is empty. Show the dates and any blockers returned. Without MCP, use `task_reports.py deadlines` or `task_reports.py deadlines --days 7`.
+
 For overdue tasks, call the `overdue` tool. For “due today and overdue,” call it once with `include_due_today: true`. List each task once under the returned heading, then end the reply. A deadline that passed earlier today belongs under Overdue. Without the tool, run `task_reports.py agenda --reports overdue` or add `due` to that report list for both groups.
 
 | Request | Taskwarrior filter |

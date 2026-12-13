@@ -103,15 +103,49 @@ def dependency_titles(executable, rows):
     return {row["uuid"]: row["description"] for row in open_rows}
 
 
+def overdue_summary(executable, late, zone, today):
+    cutoff = today - timedelta(days=1)
+    recent, older = [], []
+    for row in late:
+        due_day = local_timestamp(row["due"], zone).date()
+        (recent if due_day >= cutoff else older).append(row)
+    selected = recent + rotating_overdue(older, today)
+    dependencies = dependency_titles(executable, selected)
+    return {
+        "count": len(late),
+        "tasks": [task_details(row, zone, dependencies) for row in selected],
+    }
+
+
+def upcoming_deadlines(rows, late, zone, today, days):
+    late_ids = {row["uuid"] for row in late}
+    end = today + timedelta(days=days)
+    return sorted(
+        (row for row in rows if row["uuid"] not in late_ids and row.get("due")
+         and today <= local_timestamp(row["due"], zone).date() <= end),
+        key=lambda row: (row["due"], row["uuid"]),
+    )
+
+
+def deadline_report(executable, filters, zone, today, days):
+    rows = export_rows(executable, filters, OPEN_FILTER, "export")
+    late = overdue_rows(executable, filters)
+    upcoming = upcoming_deadlines(rows, late, zone, today, days)
+    dependencies = dependency_titles(executable, upcoming)
+    report = {"Due today": [], "Overdue": overdue_summary(executable, late, zone, today)}
+    if days:
+        report["Upcoming deadlines"] = []
+    for row in upcoming:
+        heading = "Due today" if local_timestamp(row["due"], zone).date() == today else "Upcoming deadlines"
+        report[heading].append(task_details(row, zone, dependencies))
+    return report
+
+
 def weekly_review(executable, filters, args, zone, today):
     rows = export_rows(executable, filters, OPEN_FILTER, "export")
     late = overdue_rows(executable, filters)
-    late_ids = {row["uuid"] for row in late}
-    upcoming = [
-        row for row in rows
-        if row["uuid"] not in late_ids and row.get("due")
-        and today <= local_timestamp(row["due"], zone).date() <= today + timedelta(days=7)
-    ]
+    upcoming = upcoming_deadlines(rows, late, zone, today, 7)
+
     def tagged(row, tag):
         return tag is not None and tag in row.get("tags", ())
 
@@ -127,7 +161,7 @@ def weekly_review(executable, filters, args, zone, today):
         "Overdue": [task_details(row, zone, dependencies) for row in late],
         "Upcoming deadlines": [
             task_details(row, zone, dependencies)
-            for row in sorted(upcoming, key=lambda row: (row["due"], row["uuid"]))
+            for row in upcoming
         ],
         "Waiting for": [task_details(row, zone, {}) for row in waiting_for],
         "Deferred until": [task_details(row, zone, {}) for row in waiting if row["uuid"] not in excluded],
@@ -142,6 +176,8 @@ def read_reports(executable, args):
     zone = ZoneInfo(zone_name) if zone_name else None
     today = datetime.now(zone).date()
     sync_before_report(executable, args.no_sync)
+    if args.mode == "deadlines":
+        return deadline_report(executable, filters, zone, today, args.days)
     if args.mode == "weekly":
         return weekly_review(executable, filters, args, zone, today)
     action_filters = [f"-{tag}" for tag in (args.waiting_for_tag, args.someday_tag) if tag]
@@ -160,16 +196,7 @@ def read_reports(executable, args):
     if args.reports is None:
         late = overdue_rows(executable, filters)
         seen.update(row["uuid"] for row in late)
-        recent, older = [], []
-        for row in late:
-            due_day = local_timestamp(row["due"], zone).date()
-            (recent if due_day >= today - timedelta(days=1) else older).append(row)
-        selected_late = recent + rotating_overdue(older, today)
-        dependencies = dependency_titles(executable, selected_late)
-        agenda["Overdue"] = {
-            "count": len(late),
-            "tasks": [task_details(row, zone, dependencies) for row in selected_late],
-        }
+        agenda["Overdue"] = overdue_summary(executable, late, zone, today)
         selected = {"due", "scheduled", "active", "next"}
     else:
         selected = set(args.reports)
@@ -197,7 +224,7 @@ def read_reports(executable, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines"))
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")
     parser.add_argument("--project", type=label)
     parser.add_argument("--tag", type=label, action="append", default=[])
@@ -208,6 +235,8 @@ def main():
                         help="existing tag for delegated follow-ups")
     parser.add_argument("--someday-tag", type=label, default=os.environ.get("TASKSCOUT_SOMEDAY_TAG"),
                         help="existing tag for Someday/Maybe")
+    parser.add_argument("--days", type=int, choices=range(366), default=0,
+                        metavar="0–365", help="days ahead for deadline reports")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit must be positive")
