@@ -73,3 +73,5 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 </div>
 </div>
 </div>
+
+The daily agenda shows newly due tasks and a rotating sample of overdue ones (if any). Ask for a weekly review to see the full overdue list, upcoming deadlines, and projects that need a next action.
