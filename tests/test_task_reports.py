@@ -123,3 +123,46 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(soon["Due today"], today["Due today"])
         self.assertNotIn("Upcoming deadlines", today)
         self.assertEqual([row["description"] for row in soon["Upcoming deadlines"]], ["Due in a week"])
+
+    def test_finish_report_prioritizes_available_work_and_flags_capacity(self):
+        prerequisite = self.add_task("Get signoff")
+        blocked = self.add_task("Send contract", f"depends:{prerequisite}")
+        available = self.add_task("Review draft")
+        deferred = self.add_task("Revisit budget")
+        self.run_command("task", blocked, "modify", "start:today-5d")
+        self.run_command("task", available, "modify", "start:today-2d")
+        self.run_command("task", deferred, "modify", "start:today-1d", "wait:tomorrow")
+
+        report = self.report("finish", "--wip-limit", "3")
+        self.assertEqual(report["count"], 3)
+        self.assertTrue(report["at_capacity"])
+        blocked_row, available_row, deferred_row = report["tasks"]
+        self.assertEqual(blocked_row["blocked_by"], ["Get signoff"])
+        self.assertEqual(blocked_row["days_in_progress"], 5)
+        self.assertFalse(blocked_row["can_continue"])
+        self.assertEqual(available_row["description"], "Review draft")
+        self.assertTrue(available_row["can_continue"])
+        self.assertEqual(deferred_row["description"], "Revisit budget")
+        self.assertIn("wait", deferred_row)
+        self.assertFalse(deferred_row["can_continue"])
+        self.assertEqual(report["suggested_action"], {"action": "finish", "task": "Review draft"})
+
+        self.env["TASKSCOUT_WIP_LIMIT"] = "3"
+        next_report = self.report("next", "--summary")
+        self.assertEqual(next_report["work_in_progress"]["suggested_action"], report["suggested_action"])
+        self.assertFalse(self.report("next", "--summary", "--wip-limit", "4")["work_in_progress"]["at_capacity"])
+
+        self.run_command("task", available, "done")
+        report = self.report("finish")
+        self.assertEqual(report["count"], 2)
+        self.assertEqual(report["suggested_action"], {
+            "action": "unblock", "task": "Send contract", "blocked_by": ["Get signoff"],
+        })
+
+    def test_finish_report_with_no_started_tasks(self):
+        self.env.pop("TASKSCOUT_WIP_LIMIT", None)
+        self.add_task("Ready to start")
+        self.assertEqual(self.report("finish"), {
+            "count": 0, "limit": None, "at_capacity": False, "tasks": [], "suggested_action": None,
+        })
+        self.assertNotIn("work_in_progress", self.report("next", "--summary"))

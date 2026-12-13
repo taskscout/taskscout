@@ -80,13 +80,21 @@ def overdue(include_due_today: bool = False) -> dict:
 
 
 @mcp.tool()
-def next_tasks(limit: PositiveInt = 5) -> dict:
-    """Return up to limit available next actions and the total overdue count."""
-    result = run(SCRIPTS / "task_reports.py", "next", "--summary", "--limit", str(limit),
+def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | None = None) -> dict:
+    """Return available next actions and overdue count. If a work-in-progress limit is set and reached, lead with the finish or unblock suggestion."""
+    capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
+    result = run(SCRIPTS / "task_reports.py", "next", "--summary", "--limit", str(limit), *capacity,
                  key="report", expected=dict)
     if result["status"] == "ok":
         return {"status": "ok", **result["report"]}
     return result
+
+
+@mcp.tool()
+def finish_tasks(wip_limit: PositiveInt | None = None) -> dict:
+    """For “What should I finish?”, show started tasks, how long they've been in progress, blockers, and one suggested task to finish or unblock. Pass a limit only if the user supplied one."""
+    capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
+    return run(SCRIPTS / "task_reports.py", "finish", *capacity, key="work_in_progress", expected=dict)
 
 
 @mcp.tool()

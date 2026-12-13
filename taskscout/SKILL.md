@@ -123,7 +123,13 @@ For task history, burndown, and progress questions such as “How am I doing on 
 
 For other filters, reports, or fields, sync and use direct `task` commands as usual. For example, use `task project:study limit:5 export next` for a filtered raw report. Use full records or the fields needed for write verification.
 
-Show the overdue count above the full list of available next actions. After the list, make exactly one concrete offer to help with one listed task. Name the task and say what you could do to move it forward. If the list is empty, omit the offer.
+Show the overdue count above the full list of available next actions. When there is no capacity warning, make exactly one concrete offer to help with one listed task after the list. Name the task and say what you could do to move it forward. If the list is empty, omit the offer.
+
+## Work in progress
+
+For “What should I finish?”, call `finish_tasks` or run `task_reports.py finish`. Show started tasks oldest first, their age, and any blockers or deferral dates. Lead with the suggested action if one is available. Use an explicit work-in-progress limit only when the user has supplied one or `TASKSCOUT_WIP_LIMIT` is configured. For a one-off limit, pass `wip_limit` to `finish_tasks` or `next_tasks`, or use `--wip-limit N` in the CLI.
+
+When the next-action report shows the work-in-progress limit has been reached, show the count and limit, then the suggested task to finish or unblock before offering new work. If nothing can be continued or unblocked from the report, say so. Started tasks count toward the limit while blocked or deferred. The limit is advisory.
 
 ## Weekly Review
 

@@ -71,6 +71,7 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 ## TaskScout features
 
 - **Plan the day.** See scheduled tasks, deadlines, active work, and next tasks. The daily agenda shows newly due tasks and a rotating sample of overdue ones, if any. Ask for a weekly review to see the full overdue list, upcoming deadlines, and projects that need a next action.
+- **Finish what’s started.** See how long work has been in progress and what’s blocking it. Set an optional limit to surface work to finish before starting more.
 - **Make changes.** Add tasks and set reminders.
 - **Repeat tasks.** Use a fixed schedule or restart the interval when you finish, like watering plants three days after you last watered them.
 - **Manage subtasks.** Optionally, parent tasks can finish automatically when all subtasks are complete.

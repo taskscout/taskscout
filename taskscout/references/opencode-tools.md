@@ -38,3 +38,5 @@ The default agenda includes the overdue count and a daily sample. Older items ro
 If you already use tags for delegated follow-ups or Someday/Maybe, set `TASKSCOUT_WAITING_FOR_TAG` or `TASKSCOUT_SOMEDAY_TAG` in the server environment to their names. The weekly review surfaces those lists, and routine next-action results skip them.
 
 Ask what’s due today or coming due soon to see deadlines with the same overdue count and rotating sample as the daily agenda. The default upcoming window runs through the next seven days.
+
+Ask “What should I finish?” for started tasks, their age, blockers, and a suggested action. Set `TASKSCOUT_WIP_LIMIT` in the server environment if you want next-action reports to flag when you’re at capacity.

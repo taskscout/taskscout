@@ -170,25 +170,65 @@ def weekly_review(executable, filters, args, zone, today):
     }
 
 
+def finish_report(executable, filters, action_filters, rows, zone, now, limit):
+    ready_ids = set()
+    if rows:
+        ready = export_rows(executable, filters, "+ACTIVE", "+READY", *action_filters, "export")
+        ready_ids = {row["uuid"] for row in ready}
+    dependencies = dependency_titles(executable, rows)
+    tasks = []
+    for row in sorted(rows, key=lambda row: (row["start"], row["uuid"])):
+        started = local_timestamp(row["start"], zone)
+        details = task_details(row, zone, dependencies)
+        if scheduled := row.get("scheduled"):
+            details["scheduled"] = local_timestamp(scheduled, zone).isoformat()
+        tasks.append({
+            **details,
+            "started": started.isoformat(),
+            "days_in_progress": max(0, (now.astimezone(timezone.utc) - started.astimezone(timezone.utc)).days),
+            "can_continue": row["uuid"] in ready_ids,
+        })
+    suggested = next(({"action": "finish", "task": task["description"]}
+                      for task in tasks if task["can_continue"]), None)
+    if suggested is None:
+        suggested = next(({"action": "unblock", "task": task["description"],
+                           "blocked_by": task["blocked_by"]}
+                          for task in tasks if task.get("blocked_by")), None)
+    return {
+        "count": len(rows), "limit": limit, "at_capacity": limit is not None and len(rows) >= limit,
+        "tasks": tasks, "suggested_action": suggested,
+    }
+
+
 def read_reports(executable, args):
     filters = task_filters(args)
     zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
     zone = ZoneInfo(zone_name) if zone_name else None
-    today = datetime.now(zone).date()
+    now = datetime.now(zone)
+    today = now.date()
     sync_before_report(executable, args.no_sync)
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days)
     if args.mode == "weekly":
         return weekly_review(executable, filters, args, zone, today)
     action_filters = [f"-{tag}" for tag in (args.waiting_for_tag, args.someday_tag) if tag]
+    if args.mode == "finish":
+        active = export_rows(executable, filters, OPEN_FILTER, "+ACTIVE", "export")
+        return finish_report(executable, filters, action_filters, active, zone, now, args.wip_limit)
     if args.mode == "next":
         rows = export_rows(executable, filters, "+READY", *action_filters, f"limit:{args.limit}", "export", "next")
         titles = [row["description"] for row in rows]
         if args.summary:
-            return {
-                "tasks": titles,
-                "overdue_count": len(overdue_rows(executable, filters)),
-            }
+            report = {"tasks": titles, "overdue_count": len(overdue_rows(executable, filters))}
+            if args.wip_limit is not None:
+                active = export_rows(executable, filters, OPEN_FILTER, "+ACTIVE", "export")
+                wip = {"count": len(active), "limit": args.wip_limit,
+                       "at_capacity": len(active) >= args.wip_limit}
+                if wip["at_capacity"]:
+                    finish = finish_report(executable, filters, action_filters, active, zone, now, args.wip_limit)
+                    wip["suggested_action"] = finish["suggested_action"]
+                report["work_in_progress"] = wip
+            return report
         return titles
 
     agenda = {}
@@ -224,7 +264,7 @@ def read_reports(executable, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish"))
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")
     parser.add_argument("--project", type=label)
     parser.add_argument("--tag", type=label, action="append", default=[])
@@ -237,9 +277,13 @@ def main():
                         help="existing tag for Someday/Maybe")
     parser.add_argument("--days", type=int, choices=range(366), default=0,
                         metavar="0–365", help="days ahead for deadline reports")
+    parser.add_argument("--wip-limit", type=int, default=os.environ.get("TASKSCOUT_WIP_LIMIT"),
+                        help="optional work-in-progress limit")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit must be positive")
+    if args.wip_limit is not None and args.wip_limit < 1:
+        parser.error("--wip-limit must be positive")
     executable = shutil.which("task")
     if not executable:
         parser.exit(1, "Taskwarrior executable 'task' was not found on PATH.\n")
