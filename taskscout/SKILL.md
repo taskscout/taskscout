@@ -86,6 +86,19 @@ task '( +PENDING or +WAITING )' +ACTIVE export
 
 Choose agenda reports by context. Use `next` for what to tackle next, `active` for work in progress, the scheduled-today filter for work planned for today, and the due-today filter for deadlines today. For a broad daily agenda, combine the relevant reports under clear headings and list each task once. Sync once before running the selected reports. Use `task export active` for the active report in JSON.
 
+For overdue tasks, call the `overdue` tool. For “due today and overdue,” call it once with `include_due_today: true`. List each task once under the returned heading, then end the reply. A deadline that passed earlier today belongs under Overdue. The agenda and next reports cannot establish whether overdue tasks exist. Without the tool, run `task_reports.py agenda --reports overdue` or add `due` to that report list for both groups.
+
+| Request | Taskwarrior filter |
+| --- | --- |
+| Overdue | `+PENDING +OVERDUE` |
+| Due today | `+PENDING +TODAY` |
+| Scheduled today | `+PENDING scheduled:today` |
+| In progress | `+PENDING +ACTIVE` |
+| Waiting | `+WAITING` |
+| Blocked | `+PENDING +BLOCKED` |
+
+Use these filters with `export` after syncing. See the [Taskwarrior virtual-tag reference](https://taskwarrior.org/docs/tags/) for more filters.
+
 For today's agenda, use the user's local time zone. These filters match the entire local calendar day. Apply requested filters and leave these reports unlimited by default.
 
 - Scheduled today: `task +PENDING scheduled:today export`.

@@ -7,6 +7,7 @@ from datetime import datetime, time, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 from statistics import median
@@ -18,9 +19,13 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 SKILL = Path(__file__).resolve().parents[1]
-TOOLS = ("agenda", "next_tasks", "add_undated", "add_with_details", "find_open", "rename_task")
+TOOLS = ("agenda", "overdue", "next_tasks", "add_undated", "add_with_details", "find_open", "rename_task")
 CASES = {
     "agenda": ("What’s on my agenda today?", [("due:today", "Pay water bill"), ("scheduled:today", "Pick up library books")]),
+    "overdue": ("What tasks are due today or overdue?", [
+        ("due:eod", "Pay water bill"), ("due:yesterday", "Renew parking permit"),
+        ("", "Return overdue library books"),
+    ]),
     "next": ("What are my next two tasks?", [("", "Buy milk"), ("", "Buy tea")]),
     "undated": ("Remind me to buy stamps.", []),
     "deadline": ("I need to mail the card by {day} at 4 PM.", []),
@@ -45,6 +50,29 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         return ("pass" if calls == ["taskscout_agenda"] and "sync" in reply.lower()
                 and "pay water bill" not in reply.lower() and normalized(before) == normalized(replica)
                 else "failed to stop on sync error")
+    if case == "overdue":
+        if calls != ["taskscout_overdue"] or normalized(before) != normalized(replica):
+            return "wrong report tool or unexpected write"
+        reply = reply.lower()
+        headings = {
+            match[1]: match.start()
+            for match in re.finditer(
+                r"(?m)^[#* _]*(?:tasks )?(due today|overdue)(?: tasks)?[* _:\t]*$", reply
+            )
+        }
+        if len(headings) != 2 or "return overdue library books" in reply:
+            return "missing deadline headings or included an undated task"
+        first, second = sorted(headings, key=headings.get)
+        sections = {
+            first: reply[headings[first]:headings[second]],
+            second: reply[headings[second]:],
+        }
+        listed = {
+            heading: re.findall(r"(?m)^\s*[-*] +(.+)$", section)
+            for heading, section in sections.items()
+        }
+        return ("pass" if listed == {"due today": ["pay water bill"], "overdue": ["renew parking permit"]}
+                else "incorrect deadline grouping")
     if case in {"agenda", "next"}:
         expected_tool = "agenda" if case == "agenda" else "next_tasks"
         if calls != ["taskscout_" + expected_tool] or normalized(before) != normalized(replica):

@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 from typing import Annotated, Literal
-from typing import Literal
 from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
@@ -61,8 +60,16 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
 
 @mcp.tool()
 def agenda() -> dict:
-    """Sync Taskwarrior and return today's agenda by heading."""
+    """Sync Taskwarrior and return today's agenda by heading. For overdue tasks use the overdue tool."""
     return run(SCRIPTS / "task_reports.py", "agenda", key="agenda", expected=dict)
+
+
+@mcp.tool()
+def overdue(include_due_today: bool = False) -> dict:
+    """List all overdue tasks, oldest deadline first. For due today and overdue, set include_due_today to true. A deadline that passed earlier today appears under Overdue."""
+    reports = ["overdue", "due"] if include_due_today else ["overdue"]
+    return run(SCRIPTS / "task_reports.py", "agenda", "--reports", *reports,
+               key="reports", expected=dict)
 
 
 @mcp.tool()

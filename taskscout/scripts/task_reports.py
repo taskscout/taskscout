@@ -11,11 +11,15 @@ import sys
 
 
 REPORTS = {
+    "overdue": ("Overdue", ["+PENDING", "+OVERDUE", "export"]),
     "scheduled": ("Scheduled today", ["+PENDING", "scheduled:today", "export"]),
     "due": ("Due today", ["+PENDING", "+TODAY", "export"]),
     "active": ("In progress", ["export", "active"]),
     "next": ("Up next", ["export", "next"]),
 }
+
+
+DEFAULT_REPORTS = ["scheduled", "due", "active", "next"]
 
 
 def label(value):
@@ -59,6 +63,8 @@ def read_reports(executable, args):
             continue
         limit = [f"limit:{args.limit}"] if report == "next" else []
         rows = json.loads(run_task(executable, "rc.json.array=on", *filters, *limit, *command))
+        if report == "overdue":
+            rows.sort(key=lambda row: (row["due"], row["uuid"]))
         titles = []
         for row in rows:
             if row["uuid"] not in seen:
@@ -75,7 +81,7 @@ def main():
     parser.add_argument("--project", type=label)
     parser.add_argument("--tag", type=label, action="append", default=[])
     parser.add_argument("--limit", type=int, default=5, help="maximum size of the next report")
-    parser.add_argument("--reports", nargs="+", choices=REPORTS, default=list(REPORTS))
+    parser.add_argument("--reports", nargs="+", choices=REPORTS, default=DEFAULT_REPORTS)
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit must be positive")

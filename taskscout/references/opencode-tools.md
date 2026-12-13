@@ -1,6 +1,6 @@
 # Dedicated OpenCode tools
 
-TaskScout exposes named OpenCode tools for agenda, next tasks, history and burndown, task creation, automatic label choices, open and closed task lookup, rename, completion, undo of completion and deletion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
+TaskScout exposes named OpenCode tools for agenda, overdue and due-today deadlines, next tasks, history and burndown, task creation, automatic label choices, open and closed task lookup, rename, completion, undo of completion and deletion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
 
 The TaskScout installer registers the server when it finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The installer points the server at the installed skill so future updates use the same path.
 
