@@ -76,3 +76,7 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 - **Repeat tasks.** Use a fixed schedule or restart the interval when you finish, like watering plants three days after you last watered them.
 - **Manage subtasks.** Optionally, parent tasks can finish automatically when all subtasks are complete.
 - **Track progress.** Ask for a task history or burndown chart to see two weeks of activity and when a shrinking backlog may clear.
+
+## Methodologies
+
+TaskScout draws on Getting Things Done for next actions and the weekly review, and on personal Kanban for tracking and limiting work in progress.
