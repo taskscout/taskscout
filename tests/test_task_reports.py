@@ -113,6 +113,29 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(agenda["omitted"]["Overdue"], 4)
         self.assertEqual(len(self.report("agenda", "--reports", "overdue")["Overdue"]), 7)
 
+    def test_structured_agenda_exposes_verified_task_ids(self):
+        uuid = self.add_task("Mail thank-you card", "project:family", "scheduled:today")
+        scheduled, = self.report("agenda", "--task-records")["Scheduled today"]
+        self.assertEqual(scheduled["uuid"], uuid)
+        self.assertEqual(scheduled["description"], "Mail thank-you card")
+        self.assertEqual(scheduled["project"], "family")
+        self.assertIn("scheduled", scheduled)
+
+    def test_link_preserves_existing_prerequisites_and_is_idempotent(self):
+        card = self.add_task("Mail thank-you card")
+        envelope = self.add_task("Find envelope")
+        stamps = self.add_task("Buy stamps")
+        base = (sys.executable, str(SCRIPTS / "write_task.py"), "link-dependency")
+        for prerequisite in (envelope, stamps, stamps):
+            row = json.loads(self.run_command(*base, card, prerequisite))
+        self.assertEqual(set(row["depends"]), {envelope, stamps})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_command(*base, stamps, card)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_command(*base, card, card)
+        stored, = json.loads(self.run_command("task", card, "export"))
+        self.assertEqual(set(stored["depends"]), {envelope, stamps})
+
     def test_next_actions_and_weekly_review(self):
         blocker = self.add_task("Get approval", "project:office")
         self.add_task("Blocked deadline", "project:permit", "due:yesterday", f"depends:{blocker}")

@@ -146,6 +146,9 @@ def main():
     for command in (add, update):
         command.add_argument("--project")
         command.add_argument("--start", action="store_true")
+    link = commands.add_parser("link-dependency")
+    link.add_argument("uuid", type=UUID)
+    link.add_argument("prerequisite_uuid", type=UUID)
     complete = commands.add_parser("done")
     complete.add_argument("uuid", type=UUID)
     reopen = commands.add_parser("reopen")
@@ -250,6 +253,24 @@ def main():
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
+        if args.operation == "link-dependency":
+            prerequisite_uuid = str(args.prerequisite_uuid)
+            if task_uuid == prerequisite_uuid:
+                raise ValueError("A task cannot depend on itself.")
+            prerequisite = record(prerequisite_uuid)
+            if before["status"] not in OPEN or prerequisite["status"] not in OPEN:
+                raise ValueError("Both tasks must be open to add a prerequisite.")
+            existing = set(before.get("depends", ()))
+            if prerequisite_uuid not in existing:
+                write(task_uuid, "modify", "depends:" + prerequisite_uuid).check_returncode()
+            row = record(task_uuid)
+            if not existing | {prerequisite_uuid} <= set(row.get("depends", ())):
+                raise ValueError("The prerequisite link could not be verified after sync.")
+            print(json.dumps({
+                **row,
+                "confirmation": f'“{row["description"]}” now waits for “{prerequisite["description"]}”.',
+            }, ensure_ascii=False))
+            return
         if args.operation == "done":
             if before["status"] == "completed":
                 print_verified(before, "Already completed and verified after sync")

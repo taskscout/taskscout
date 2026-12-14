@@ -18,8 +18,9 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
-    "After the requested task or report, present any project_definition_prompt as one optional "
-    "question in the response. Offer a purpose and, if appropriate, a finish condition. "
+    "After a task write, present any project_definition_prompt as one optional "
+    "question in the response. Ground the question in the example tasks. If they suggest only "
+    "part of the scope, ask for clarification before proposing a finish condition. "
     "For closeout entries in a weekly review, show their finish conditions and offer confirmation "
     "or snooze. Call the metadata tools only if the user chooses to act. "
     "Keep closeout event tokens out of user-facing text."
@@ -64,7 +65,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     response = {"status": "ok", key: data}
     if key == "task":
         response["reply_to_user"] = data.pop("confirmation")
-    if helper == WRITE or helper.name == "task_reports.py":
+    if helper == WRITE:
         response["project_definition_prompt"] = None
         definitions = run(PROJECT_METADATA, "pending", key="definitions", expected=dict)
         if definitions["status"] == "ok":
@@ -76,16 +77,27 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
 
 @mcp.tool()
 def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
-    """Return a compact daily agenda and omitted counts, keyed by section.
+    """Summarize the agenda.
 
-    Use simple section headings without totals and one bullet per task. For each
-    nonzero omitted count, add a plain line below that section, such as
-    “…and 21 more.” with the supplied number. Omit empty sections. Use overdue
-    for the complete overdue list and deadlines for deadline-specific requests.
-    Pass full_section only when the user wants the full scheduled or started list.
+    End with one sentence offering one specific action for one listed task.
+    For example, “I can draft a short note for the thank-you card.”
+    Give no alternatives or general offer to help.
+
+    For each truncated section, add a final bullet “... and N more” instead of
+    a total count. Copy the exact bullet from overflow_bullets under its section.
+    Keep headings free of counts. Keep UUIDs in context for
+    follow-ups and out of the display. Omit empty sections. Use overdue for the
+    full overdue list or full_section for all scheduled or started tasks.
     """
     args = ["--reports", full_section] if full_section else []
-    return run(SCRIPTS / "task_reports.py", "agenda", *args, key="agenda", expected=dict)
+    response = run(SCRIPTS / "task_reports.py", "agenda", "--task-records", *args, key="agenda", expected=dict)
+    if not full_section and response["status"] == "ok":
+        report = response["agenda"]
+        report["Overdue"] = report["Overdue"]["tasks"]
+        response["overflow_bullets"] = {
+            heading: f"- ... and {count} more" for heading, count in report["omitted"].items()
+        }
+    return response
 
 
 @mcp.tool()
@@ -382,6 +394,17 @@ def find_open(title: str) -> dict:
 def rename_task(uuid: UUID, title: str) -> dict:
     """Rename an open task by its verified UUID, then sync and verify the new title."""
     return run(WRITE, "modify", str(uuid), f"--title={title}", key="task", expected=dict)
+
+
+@mcp.tool()
+def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
+    """Make the existing task wait for a verified prerequisite. Preserve existing links.
+
+    Use when the user asks for a dependency or the prerequisite is clear from
+    the conversation, such as buying stamps for the card they plan to mail.
+    Confirm both UUIDs refer to the intended tasks. Say which task now waits.
+    """
+    return run(WRITE, "link-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
 
 @mcp.tool(name="complete")

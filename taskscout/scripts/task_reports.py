@@ -106,7 +106,18 @@ def dependency_titles(executable, rows):
     return {row["uuid"]: row["description"] for row in open_rows}
 
 
-def overdue_summary(executable, late, zone, today):
+def agenda_record(row, zone, dependencies=None):
+    record = {"uuid": row["uuid"], "status": row["status"], **task_details(row, zone, dependencies or {})}
+    for field in ("project", "depends"):
+        if field in row:
+            record[field] = row[field]
+    for field in ("scheduled", "start"):
+        if row.get(field):
+            record[field] = local_timestamp(row[field], zone).isoformat()
+    return record
+
+
+def overdue_summary(executable, late, zone, today, include_records=False):
     cutoff = today - timedelta(days=1)
     recent, older = [], []
     for row in late:
@@ -117,7 +128,8 @@ def overdue_summary(executable, late, zone, today):
     dependencies = dependency_titles(executable, selected)
     return {
         "count": len(late),
-        "tasks": [task_details(row, zone, dependencies) for row in selected],
+        "tasks": [agenda_record(row, zone, dependencies) if include_records else
+                  task_details(row, zone, dependencies) for row in selected],
     }
 
 
@@ -285,7 +297,7 @@ def read_reports(executable, args):
     if compact:
         late = overdue_rows(executable, filters)
         seen.update(row["uuid"] for row in late)
-        agenda["Overdue"] = overdue_summary(executable, late, zone, today)
+        agenda["Overdue"] = overdue_summary(executable, late, zone, today, args.task_records)
         if hidden := len(late) - len(agenda["Overdue"]["tasks"]):
             omitted["Overdue"] = hidden
         selected = {"due", "scheduled", "active", "next"}
@@ -305,7 +317,7 @@ def read_reports(executable, args):
         titles = []
         for row in rows:
             if row["uuid"] not in seen:
-                titles.append(row["description"])
+                titles.append(agenda_record(row, zone) if args.task_records else row["description"])
                 seen.add(row["uuid"])
         cap = args.limit if report == "next" else AGENDA_CAPS.get(report) if compact else None
         if cap is not None:
@@ -329,6 +341,7 @@ def main():
     parser.add_argument("--tag", type=label, action="append", default=[])
     parser.add_argument("--limit", type=int, help="maximum number of next actions to show")
     parser.add_argument("--reports", nargs="+", choices=REPORTS)
+    parser.add_argument("--task-records", action="store_true", help="include UUIDs and task details in agenda sections")
     parser.add_argument("--summary", action="store_true", help="include the overdue count with next actions")
     parser.add_argument("--waiting-for-tag", type=label, default=os.environ.get("TASKSCOUT_WAITING_FOR_TAG"),
                         help="existing tag for delegated follow-ups")
