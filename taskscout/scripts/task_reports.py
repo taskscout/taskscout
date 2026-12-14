@@ -28,7 +28,7 @@ REPORTS = {
 
 OPEN_FILTER = "( +PENDING or +WAITING )"
 ROTATION_SIZE = 3
-AGENDA_CAPS = {"scheduled": 3, "active": 2, "next": 3}
+AGENDA_CAPS = {"scheduled": 3, "active": 4, "next": 3}
 ROTATION_EPOCH = date(1970, 1, 1)
 
 
@@ -117,14 +117,15 @@ def agenda_record(row, zone, dependencies=None):
     return record
 
 
-def overdue_summary(executable, late, zone, today, include_records=False):
+def overdue_summary(executable, late, zone, today, include_records=False, compact=False):
     cutoff = today - timedelta(days=1)
     recent, older = [], []
     for row in late:
         due_day = local_timestamp(row["due"], zone).date()
         (recent if due_day >= cutoff else older).append(row)
-    selected = recent[-ROTATION_SIZE:][::-1]
-    selected.extend(rotating_overdue(older, today, ROTATION_SIZE - len(selected)))
+    cap = ROTATION_SIZE + int(compact and len(late) == ROTATION_SIZE + 1)
+    selected = recent[-cap:][::-1]
+    selected.extend(rotating_overdue(older, today, cap - len(selected)))
     dependencies = dependency_titles(executable, selected)
     return {
         "count": len(late),
@@ -297,7 +298,7 @@ def read_reports(executable, args):
     if compact:
         late = overdue_rows(executable, filters)
         seen.update(row["uuid"] for row in late)
-        agenda["Overdue"] = overdue_summary(executable, late, zone, today, args.task_records)
+        agenda["Overdue"] = overdue_summary(executable, late, zone, today, args.task_records, compact=True)
         if hidden := len(late) - len(agenda["Overdue"]["tasks"]):
             omitted["Overdue"] = hidden
         selected = {"due", "scheduled", "active", "next"}
@@ -321,9 +322,11 @@ def read_reports(executable, args):
                 seen.add(row["uuid"])
         cap = args.limit if report == "next" else AGENDA_CAPS.get(report) if compact else None
         if cap is not None:
-            if compact and len(titles) > cap:
-                omitted[heading] = len(titles) - cap
-            titles = titles[:cap]
+            hidden = len(titles) - cap
+            if compact and hidden > 1:
+                omitted[heading] = hidden
+            if not compact or hidden > 1:
+                titles = titles[:cap]
         agenda[heading] = titles
     if compact:
         ordered_agenda = {heading: agenda[heading] for heading in

@@ -81,7 +81,7 @@ class ReportTests(unittest.TestCase):
         for index in range(5):
             self.add_task(f"Due {index}", "due:eod", "scheduled:today")
             self.add_task(f"Scheduled {index}", "scheduled:today")
-        for index in range(4):
+        for index in range(6):
             uuid = self.add_task(f"Started {index}")
             self.run_command("task", uuid, "modify", f"start:today-{index + 1}d")
         for index in range(9):
@@ -89,12 +89,12 @@ class ReportTests(unittest.TestCase):
         agenda = self.report("agenda")
         self.assertEqual(set(agenda["Due today"]), {f"Due {i}" for i in range(5)})
         self.assertEqual(len(agenda["Scheduled today"]), 3)
-        self.assertEqual(agenda["In progress"], ["Started 3", "Started 2"])
+        self.assertEqual(agenda["In progress"], ["Started 5", "Started 4", "Started 3", "Started 2"])
         self.assertEqual(len(agenda["Up next"]), 3)
         self.assertTrue(all(title.startswith("Ready") for title in agenda["Up next"]))
         self.assertEqual(agenda["omitted"], {"Scheduled today": 2, "In progress": 2, "Up next": 6})
         self.assertEqual(len(self.report("agenda", "--reports", "scheduled")["Scheduled today"]), 10)
-        self.assertEqual(len(self.report("agenda", "--reports", "active")["In progress"]), 4)
+        self.assertEqual(len(self.report("agenda", "--reports", "active")["In progress"]), 6)
         self.assertEqual(len(self.report("next")), 5)
         self.assertEqual(len(self.report("agenda", "--limit", "4")["Up next"]), 4)
 
@@ -112,6 +112,23 @@ class ReportTests(unittest.TestCase):
                          ["Recent 5", "Recent 4", "Recent 3"])
         self.assertEqual(agenda["omitted"]["Overdue"], 4)
         self.assertEqual(len(self.report("agenda", "--reports", "overdue")["Overdue"]), 7)
+
+    def test_compact_agenda_shows_a_single_extra_task_in_every_capped_section(self):
+        for index in range(4):
+            self.add_task(f"Overdue {index}", "due:yesterday")
+            self.add_task(f"Scheduled {index}", "scheduled:today")
+            self.add_task(f"Ready {index}")
+        for index in range(5):
+            self.add_task(f"Due {index}", "due:eod")
+            uuid = self.add_task(f"Started {index}")
+            self.run_command("task", uuid, "modify", f"start:today-{index + 1}d")
+        agenda = self.report("agenda")
+        self.assertEqual(len(agenda["Due today"]), 5)
+        self.assertEqual(len(agenda["Overdue"]["tasks"]), 4)
+        self.assertEqual(len(agenda["Scheduled today"]), 4)
+        self.assertEqual(agenda["In progress"], [f"Started {i}" for i in reversed(range(5))])
+        self.assertEqual(len(agenda["Up next"]), 4)
+        self.assertEqual(agenda["omitted"], {})
 
     def test_structured_agenda_exposes_verified_task_ids(self):
         uuid = self.add_task("Mail thank-you card", "project:family", "scheduled:today")
