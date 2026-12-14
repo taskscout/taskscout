@@ -29,7 +29,7 @@ For automatic labeling, use `taskscout_label_choices` before creating a task. Th
 
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
 
-Ask for task history or burndown to get activity totals, the convergence estimate, and a path to the PNG on the Taskwarrior host. The history tool keeps its response text-only so models without image support can finish the turn. The tool uses `uv` to load Matplotlib on first use.
+Ask for task history or burndown to get activity totals, the convergence estimate, and a path to the PNG on the Taskwarrior host. The history tool returns text by default. To show the chart inline, use an OpenCode client that renders tool attachments and set `TASKSCOUT_INLINE_CHARTS` to `1` in the TaskScout MCP server’s environment. Verify that your OpenCode version filters tool attachments from model requests based on model capabilities before enabling this. OpenCode 2.4.3 supports this filtering. Set `capabilities.input` to `["text"]` for each text-only model in the OpenCode provider configuration. The tool uses `uv` to load Matplotlib on first use.
 
 To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. A TaskScout OpenCode session can start with about 10,000 input tokens, so an 8,192-token context may fail before the first reply.
 
