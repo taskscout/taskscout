@@ -5,7 +5,7 @@
 | Where the model runs | Client and runtime | Model | Proven strengths |
 | --- | --- | --- | --- |
 | Hosted | ChatGPT Codex | [GPT-6.2 Sol](https://openai.com/index/introducing-gpt-6-2-astra-sol/) | <ul><li>TaskScout</li><li>Research</li><li>Coding</li></ul> |
-| Local, preferred | OpenCode with LM Studio | [Swift-Qwen4-35B-A3B IQ2_XXS GGUF](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF/tree/main/IQ2_XXS), MTP speculative decoding enabled, 24K-token context | <ul><li>TaskScout</li><li>Research</li></ul> |
+| Local, preferred | OpenCode with LM Studio | [Swift-Qwen4-35B-A3B IQ2_XXS GGUF](https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF/tree/main/IQ2_XXS) (23.4 GB), MTP speculative decoding enabled, 24K-token context | <ul><li>TaskScout</li><li>Research</li></ul> |
 | Local | OpenCode with LM Studio | [Gemma 4 26B A4B QAT, 4-bit MLX](https://huggingface.co/lmstudio-community/gemma-4-26B-A4B-it-QAT-MLX-4bit) (15.6 GB) | <ul><li>TaskScout (predefined queries)</li></ul> |
 
 These setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior backend for sync, or keep the database local.
