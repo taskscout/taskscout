@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 SKILL = Path(__file__).resolve().parents[1]
-TOOLS = ("agenda", "overdue", "next_tasks", "add_undated", "add_with_details", "find_open", "rename_task")
+TOOLS = ("agenda", "overdue", "next", "add", "add_with_details", "find_open", "rename")
 CASES = {
     "agenda": ("What’s on my agenda today?", [("due:today", "Pay water bill"), ("scheduled:today", "Pick up library books")]),
     "overdue": ("What tasks are due today or overdue?", [
@@ -74,7 +74,7 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         return ("pass" if listed == {"due today": ["pay water bill"], "overdue": ["renew parking permit"]}
                 else "incorrect deadline grouping")
     if case in {"agenda", "next"}:
-        expected_tool = "agenda" if case == "agenda" else "next_tasks"
+        expected_tool = "agenda" if case == "agenda" else "next"
         if calls != ["taskscout_" + expected_tool] or normalized(before) != normalized(replica):
             return "wrong report tool or unexpected write"
         return "pass" if all(row["description"].lower() in reply.lower() for row in before) else "missing task in reply"
@@ -82,14 +82,14 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
     if case == "rename":
         expected = {row["uuid"]: row["description"].replace("Putting up", "Put up") for row in before}
         actual = {row["uuid"]: row["description"] for row in replica if row["status"] == "pending"}
-        return "pass" if calls == ["taskscout_find_open", "taskscout_rename_task"] and actual == expected else "wrong rename"
+        return "pass" if calls == ["taskscout_find_open", "taskscout_rename"] and actual == expected else "wrong rename"
     if case == "chain":
         writes = [tool for tool in calls if tool != "taskscout_find_open"]
         paint = by_title.get("buy paint", {})
         fence = by_title.get("paint the fence", {})
         return ("pass" if len(replica) == 2 and paint and fence and not paint.get("depends")
                 and fence.get("depends") == [paint["uuid"]] and all(r["status"] == "pending" for r in replica)
-                and len(writes) == 2 and all(c in ("taskscout_add_undated", "taskscout_add_with_details") for c in writes)
+                and len(writes) == 2 and all(c in ("taskscout_add", "taskscout_add_with_details") for c in writes)
                 else "incorrect dependency chain")
     title, due_hour, wait_hour = {
         "undated": ("buy stamps", None, None),
@@ -103,7 +103,7 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         return datetime.combine(day, time(hour), zone).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     row = by_title.get(title, {})
-    expected_tool = "add_undated" if case == "undated" else "add_with_details"
+    expected_tool = "add" if case == "undated" else "add_with_details"
     return ("pass" if len(replica) == 1 and row and calls == ["taskscout_" + expected_tool]
             and (row.get("due"), row.get("wait")) == (stamp(due_hour), stamp(wait_hour))
             and not any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
@@ -154,7 +154,7 @@ def run_case(folder, case, options, zone):
             {"action": tool, "resource": "*", "effect": "deny"}
             for tool in ("shell", "bash", "write", "edit", "read", "glob", "grep", "execute", "task",
                          "webfetch", "automation_create", "automation_update", "automation_delete",
-                         "taskscout_remember_lookup_alias", "taskscout_complete_task", "taskscout_reopen_task")
+                         "taskscout_save_alias", "taskscout_complete", "taskscout_reopen")
         ] + [{"action": "taskscout_" + tool, "resource": "*", "effect": "allow"} for tool in TOOLS],
         "mcp": {"servers": {"taskscout": {
             "type": "local", "codemode": False,

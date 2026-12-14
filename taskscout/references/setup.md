@@ -72,5 +72,5 @@ The helper saves the pair under `lookup_aliases` in the same private file. It pr
 In OpenCode, require confirmation for the glossary write by adding this rule to the configuration’s `permissions` list:
 
 ```json
-{"action":"taskscout_remember_lookup_alias","resource":"*","effect":"ask"}
+{"action":"taskscout_save_alias","resource":"*","effect":"ask"}
 ```

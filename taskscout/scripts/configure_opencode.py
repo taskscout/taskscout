@@ -12,6 +12,18 @@ import tempfile
 TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*[\s\S]*?\*/|,|[}\]]')
 SPACE = re.compile(r"\s*")
 DECODE = json.JSONDecoder().raw_decode
+RENAMED_TOOLS = {
+    "taskscout_add_undated": "taskscout_add",
+    "taskscout_complete_task": "taskscout_complete",
+    "taskscout_reopen_task": "taskscout_reopen",
+    "taskscout_rename_task": "taskscout_rename",
+    "taskscout_next_tasks": "taskscout_next",
+    "taskscout_finish_tasks": "taskscout_in_progress",
+    "taskscout_label_choices": "taskscout_labels",
+    "taskscout_remember_lookup_alias": "taskscout_save_alias",
+    "taskscout_show_history_chart": "taskscout_show_chart",
+    "taskscout_weekly_review": "taskscout_review",
+}
 
 
 def mask_jsonc(source):
@@ -82,8 +94,25 @@ def register(source, route, server):
     return source[:argument.start()] + json.dumps(new_path) + source[argument.end():]
 
 
+def migrate_tool_permissions(source):
+    masked = mask_jsonc(source)
+    member = members_at(masked, masked.index("{")).get("permissions")
+    if member is None or not isinstance(member[0], list):
+        return source
+    rules, begin, end = member
+    existing = {item.get("action") for item in rules if isinstance(item, dict)
+                and isinstance(item.get("action"), str)}
+    action = re.compile(r'"action"\s*:\s*("(?:[^"\\]|\\.)*")')
+    for match in reversed(list(action.finditer(masked, begin, end))):
+        name = RENAMED_TOOLS.get(json.loads(match[1]))
+        if name is not None and name not in existing:
+            start, stop = match.span(1)
+            source = source[:start] + json.dumps(name) + source[stop:]
+    return source
+
+
 def require_alias_confirmation(source):
-    rule = {"action": "taskscout_remember_lookup_alias", "resource": "*", "effect": "ask"}
+    rule = {"action": "taskscout_save_alias", "resource": "*", "effect": "ask"}
     masked = mask_jsonc(source)
     member = members_at(masked, masked.index("{")).get("permissions")
     if member is None:
@@ -128,7 +157,7 @@ def main():
     source = config.read_text(encoding="utf-8") if config.exists() else "{}\n"
     updated = register(source, route, server)
     if int(major) >= 2:
-        updated = require_alias_confirmation(updated)
+        updated = require_alias_confirmation(migrate_tool_permissions(updated))
     if updated == source:
         return
 

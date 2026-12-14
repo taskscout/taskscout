@@ -25,13 +25,13 @@ Set `TASKSCOUT_TIMEZONE` in each instance’s TaskScout server environment to th
 
 To verify the setup, ask OpenCode for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
 
-For automatic labeling, use `taskscout_label_choices` before creating a task. The tool returns the consent setting and observed project and tag meanings when enabled. Add tools accept the chosen names as `labels`. With labeling enabled, an add that omits `labels` returns `needs_labels` before writing. Send the chosen names or an empty list if none fit.
+For automatic labeling, use `taskscout_labels` before creating a task. The tool returns the consent setting and observed project and tag meanings when enabled. Add tools accept the chosen names as `labels`. With labeling enabled, an add that omits `labels` returns `needs_labels` before writing. Send the chosen names or an empty list if none fit.
 
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
 
 Ask for task history or burndown to get one sentence of activity totals and a PNG chart with the convergence estimate. The history tool uses `uv` to load Matplotlib on first use. The result includes the chart's path on the Taskwarrior host for clients that do not render MCP images.
 
-For OpenCode clients that render tool images in timeline order, set `TASKSCOUT_SUMMARY_FIRST=1` in the TaskScout MCP server environment. In this mode the assistant gives the activity sentence, then calls `show_history_chart` to display the PNG. Configure the model’s stop sequences to include `TASKSCOUT_CHART_COMPLETE` so the final completion marker stays out of the chat. For an OpenAI-compatible model, add the marker to the model’s `body.stop` array. Keep text-only models configured with `capabilities.input: ["text"]` in OpenCode so the PNG stays out of their inputs.
+For OpenCode clients that render tool images in timeline order, set `TASKSCOUT_SUMMARY_FIRST=1` in the TaskScout MCP server environment. In this mode the assistant gives the activity sentence, then calls `show_chart` to display the PNG. Configure the model’s stop sequences to include `TASKSCOUT_CHART_COMPLETE` so the final completion marker stays out of the chat. For an OpenAI-compatible model, add the marker to the model’s `body.stop` array. Keep text-only models configured with `capabilities.input: ["text"]` in OpenCode so the PNG stays out of their inputs.
 
 To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. A TaskScout OpenCode session can start with about 10,000 input tokens, so an 8,192-token context may fail before the first reply.
 

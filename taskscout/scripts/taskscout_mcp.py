@@ -81,7 +81,7 @@ def overdue(include_due_today: bool = False) -> dict:
                key="reports", expected=dict)
 
 
-@mcp.tool()
+@mcp.tool(name="next")
 def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | None = None) -> dict:
     """Return available next actions and overdue count. If a work-in-progress limit is set and reached, lead with the finish or unblock suggestion."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
@@ -92,14 +92,14 @@ def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | None = None) -> 
     return result
 
 
-@mcp.tool()
+@mcp.tool(name="in_progress")
 def finish_tasks(wip_limit: PositiveInt | None = None) -> dict:
     """For “What should I finish?”, show started tasks, how long they've been in progress, blockers, and one suggested task to finish or unblock. Pass a limit only if the user supplied one."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
     return run(SCRIPTS / "task_reports.py", "finish", *capacity, key="work_in_progress", expected=dict)
 
 
-@mcp.tool()
+@mcp.tool(name="review")
 def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None) -> dict:
     """Review every overdue deadline, upcoming deadlines, deferred tasks, and projects with no available action. Pass existing Waiting For and Someday/Maybe tags when known."""
     args = []
@@ -123,7 +123,7 @@ def history(
     with the convergence estimate. Start and end are
     inclusive YYYY-MM-DD dates. By default show 14 days or 8 weeks through today.
     Copy the activity-summary sentence verbatim. If the result supplies a
-    chart ID, emit the visible sentence before calling show_history_chart
+    chart ID, emit the visible sentence before calling show_chart
     with that ID. End the turn after the chart without repeating the sentence.
     Otherwise, use the attached image. Add a local link labeled Task burndown
     only if the client is known to lack inline tool image display.
@@ -149,7 +149,7 @@ def history(
 
 
 if ORDERED_CHARTS:
-    @mcp.tool(structured_output=False)
+    @mcp.tool(name="show_chart", structured_output=False)
     def show_history_chart(chart_id: str) -> list[TextContent | Image]:
         """Display the PNG for a history tool result. Call after publishing the
         activity-summary sentence verbatim. After success, end the turn.
@@ -170,7 +170,7 @@ if ORDERED_CHARTS:
         ]
 
 
-@mcp.tool()
+@mcp.tool(name="labels")
 def label_choices() -> dict:
     """Read consent and existing label meanings before choosing labels for a new task."""
     try:
@@ -208,7 +208,7 @@ def pending_label_selection(labels, no_auto_labels):
     }
 
 
-@mcp.tool()
+@mcp.tool(name="add")
 def add_undated(title: str, no_auto_labels: bool = False, labels: LabelNames | None = None) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
@@ -313,13 +313,13 @@ def find_open(title: str) -> dict:
     return result
 
 
-@mcp.tool()
+@mcp.tool(name="rename")
 def rename_task(uuid: UUID, title: str) -> dict:
     """Rename an open task by its verified UUID, then sync and verify the new title."""
     return run(WRITE, "modify", str(uuid), f"--title={title}", key="task", expected=dict)
 
 
-@mcp.tool()
+@mcp.tool(name="complete")
 def complete_task(uuid: UUID) -> dict:
     """Complete the verified open record only after matching its action and any relevant date to the user’s request. Sync and return newly unblocked tasks."""
     return run(WRITE, "done", str(uuid), key="task", expected=dict)
@@ -331,7 +331,7 @@ def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
     return run(SCRIPTS / "find_open_tasks.py", "--status", status, "--", title, key="tasks", expected=list)
 
 
-@mcp.tool()
+@mcp.tool(name="reopen")
 def reopen_task(
     uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed",
 ) -> dict:
@@ -340,7 +340,7 @@ def reopen_task(
                "--from-status", from_status, key="task", expected=dict)
 
 
-@mcp.tool()
+@mcp.tool(name="save_alias")
 def remember_lookup_alias(canonical: str, alias: str) -> dict:
     """Save equivalent action phrases in the private glossary only after the user explicitly approves the alias."""
     return run(SCRIPTS / "lookup_aliases.py", "--", canonical, alias, key="alias", expected=dict)
