@@ -321,7 +321,7 @@ def add_with_details(
         str,
         Field(description=(
             'Day of the reminder. Pass a named weekday such as Monday verbatim. For “Remind me on DATE at TIME”, put DATE here and omit '
-            'all deadline fields.'
+            'all deadline fields. In “Remind me to do X by tonight”, tonight is a deadline for X, so omit the reminder fields.'
         )),
     ] = "",
     reminder_time: Annotated[
@@ -340,6 +340,8 @@ def add_with_details(
     Use only for a new task. When this tool returns needs_labels, choose fitting
     names and call it again with labels, using [] if none fit. Set no_auto_labels
     when the user asks to leave the task unlabeled.
+    “Remind me to do X by the end of the day” means deadline_day=today only.
+    Set reminder fields only for a separately requested notification time.
     Keep timing out of the title. Pass the intended day
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.

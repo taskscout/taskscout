@@ -51,7 +51,7 @@ def verified_timing(row, zone):
     }
 
 
-def confirmation(action, title, timing, zone=None, *, now=None):
+def confirmation(action, title, timing, zone=None, *, now=None, date_only=()):
     today = (now or datetime.now(zone)).astimezone(zone).date() if zone else None
     result = f'{action} “{title}”.'
     for field, label in (("due_local", "Deadline"), ("wait_local", "Reminder")):
@@ -68,5 +68,6 @@ def confirmation(action, title, timing, zone=None, *, now=None):
                 elif 2 <= days_ahead <= 6:
                     day = f"{weekday} ({day})"
             clock = f"{local:%H:%M}" if local.second == 0 else f"{local:%H:%M:%S}"
-            result += f" {label} {day} at {clock}."
+            clock_phrase = "" if field in date_only else f" at {clock}"
+            result += f" {label} {day}{clock_phrase}."
     return result

@@ -32,18 +32,19 @@ def main():
     parser.add_argument("title")
     parser.add_argument("day", help=DAY_HELP)
     parser.add_argument("--timezone", required=True, help="IANA time zone, such as Europe/London")
-    parser.add_argument("--time", type=time.fromisoformat, default=time.min)
+    parser.add_argument("--time", type=time.fromisoformat)
     parser.add_argument("--project")
     parser.add_argument("--tag", action="append", default=[])
     args = parser.parse_args()
-    if args.time.tzinfo or args.time.microsecond:
+    clock = args.time or time.min
+    if clock.tzinfo or clock.microsecond:
         parser.error("--time must be a local time with whole seconds")
     validate_write_title(args.title)
     try:
         zone = ZoneInfo(args.timezone)
     except (ValueError, ZoneInfoNotFoundError):
         parser.error("unknown IANA time zone")
-    local = local_datetime(args.day, args.time, zone)
+    local = local_datetime(args.day, clock, zone)
     expected_wait = task_timestamp(local)
     env = {**os.environ, "TZ": zone.key}
     fields = [f"wait:{expected_wait}"]
@@ -78,7 +79,8 @@ def main():
     print(json.dumps({
         "uuid": uuid, "description": record["description"],
         "wait": record["wait"], **timing,
-        "confirmation": confirmation("Added and synced", record["description"], timing, zone),
+        "confirmation": confirmation("Added and synced", record["description"], timing, zone,
+                                     date_only=("wait_local",) if args.time is None else ()),
         "project": record.get("project"), "tags": record.get("tags", []),
     }))
 

@@ -153,6 +153,21 @@ class ReportTests(unittest.TestCase):
         stored, = json.loads(self.run_command("task", card, "export"))
         self.assertEqual(set(stored["depends"]), {envelope, stamps})
 
+    def test_date_only_confirmations_skip_default_clock_times(self):
+        base = (sys.executable, str(SCRIPTS / "write_task.py"), "add", "--timezone", "America/Boise")
+        deadline = json.loads(self.run_command(*base, "--due", "today", "Reprint address labels"))
+        self.assertEqual(deadline["due_local"][11:19], "23:59:59")
+        self.assertNotIn("wait", deadline)
+        self.assertIn("Deadline today", deadline["confirmation"])
+        self.assertNotIn("23:59", deadline["confirmation"])
+        reminder = json.loads(self.run_command(*base, "--wait", "tomorrow", "Check printer"))
+        self.assertEqual(reminder["wait_local"][11:19], "00:00:00")
+        self.assertNotIn("00:00", reminder["confirmation"])
+        explicit = json.loads(self.run_command(
+            *base, "--wait", "tomorrow", "--wait-time", "00:00", "Check midnight job"
+        ))
+        self.assertIn("at 00:00", explicit["confirmation"])
+
     def test_next_actions_and_weekly_review(self):
         blocker = self.add_task("Get approval", "project:office")
         self.add_task("Blocked deadline", "project:permit", "due:yesterday", f"depends:{blocker}")

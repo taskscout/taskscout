@@ -109,9 +109,9 @@ def selected_labels(rows, requested):
     return projects, tags, unseen
 
 
-def print_verified(row, action, zone=None):
+def print_verified(row, action, zone=None, *, date_only=()):
     timing = verified_timing(row, zone)
-    message = confirmation(action, row["description"], timing, zone)
+    message = confirmation(action, row["description"], timing, zone, date_only=date_only)
     if action == "Added and synced" or action == "Found and verified after sync":
         labels = ([f'project {row["project"]}'] if row.get("project") else [])
         labels.extend(f"+{tag}" for tag in row.get("tags", ()))
@@ -161,6 +161,12 @@ def main():
     args = parser.parse_args()
 
     expected = {}
+    date_only = set()
+    if args.operation == "add":
+        if args.due and args.due_time is None:
+            date_only.add("due_local")
+        if args.wait and args.wait_time is None:
+            date_only.add("wait_local")
     if args.operation in ("add", "modify"):
         if args.title is not None:
             validate_write_title(args.title)
@@ -238,7 +244,7 @@ def main():
                 and fields(existing[0], expected)
                 and (not args.start or existing[0].get("start"))
             ):
-                print_verified({**existing[0], "created": False}, "Found and verified after sync", zone)
+                print_verified({**existing[0], "created": False}, "Found and verified after sync", zone, date_only=date_only)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
         modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait") if key in expected]
@@ -334,7 +340,7 @@ def main():
         raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     if args.operation == "add":
         row["created"] = True
-    print_verified(row, "Added and synced" if args.operation == "add" else "Updated and synced", zone)
+    print_verified(row, "Added and synced" if args.operation == "add" else "Updated and synced", zone, date_only=date_only)
 
 
 if __name__ == "__main__":
