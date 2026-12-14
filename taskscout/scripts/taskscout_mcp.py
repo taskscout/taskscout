@@ -20,6 +20,7 @@ from lookup_aliases import glossary_path, read_glossary
 mcp = FastMCP("taskscout")
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
+PROJECT_METADATA = SCRIPTS / "project_metadata.py"
 HISTORY = SCRIPTS / "task_history.py"
 ORDERED_CHARTS = os.environ.get("TASKSCOUT_SUMMARY_FIRST") == "1"
 pending_charts: dict[str, Path] = {}
@@ -33,7 +34,7 @@ LabelNames = Annotated[
 
 
 def run(helper: Path, *args: str, key: str, expected: type) -> dict:
-    if helper.name not in ("task_reports.py", "lookup_aliases.py", HISTORY.name) and os.environ.get("TASKSCOUT_SYNC") == "off":
+    if helper.name not in ("task_reports.py", "lookup_aliases.py", HISTORY.name, PROJECT_METADATA.name) and os.environ.get("TASKSCOUT_SYNC") == "off":
         return {"status": "error", "message": "This helper requires configured sync. Use the skill’s local-only CLI workflow."}
     try:
         command = [sys.executable]
@@ -168,6 +169,35 @@ if ORDERED_CHARTS:
             ),
             Image(path=path, format="png"),
         ]
+
+
+@mcp.tool()
+def confirm_project_closeout(name: str, event: str) -> dict:
+    """Record the user's confirmation that a reported finite project reached its finish condition."""
+    return run(PROJECT_METADATA, "closeout", "--", name, event, key="closeout", expected=dict)
+
+
+@mcp.tool()
+def pending_project_metadata(review: bool = False) -> dict:
+    """After sync, find one project to define, or up to three for an explicit definition review."""
+    args = ["--review"] if review else []
+    return run(PROJECT_METADATA, "pending", *args, key="definitions", expected=dict)
+
+
+@mcp.tool()
+def save_project_metadata(name: str, meaning: str, intention: Literal["finite", "perpetual"],
+                          finish_condition: str | None = None) -> dict:
+    """Save a user-confirmed project purpose and intention in the private glossary."""
+    args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
+    return run(PROJECT_METADATA, "save", *args, "--", name, meaning, intention,
+               key="definition", expected=dict)
+
+
+@mcp.tool()
+def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
+    """Defer a definition prompt for the user-requested interval."""
+    return run(PROJECT_METADATA, "snooze", f"--days={days}", "--", name,
+               key="definition", expected=dict)
 
 
 @mcp.tool(name="labels")

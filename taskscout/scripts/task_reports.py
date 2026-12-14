@@ -12,6 +12,8 @@ import subprocess
 import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from lookup_aliases import glossary_path, read_glossary
+from project_metadata import edit_glossary
 from task_dates import TASK_TIMESTAMP
 
 
@@ -141,6 +143,55 @@ def deadline_report(executable, filters, zone, today, days):
     return report
 
 
+def project_closeouts(executable, filters, zone):
+    glossary = read_glossary(glossary_path())
+    finite = {
+        name for name, entry in glossary.get("projects", {}).items()
+        if entry.get("intention") == "finite" and entry.get("finish_condition", "").strip()
+    }
+    if not finite:
+        return []
+    scoped = export_rows(executable, ["rc.hooks=off", *filters], "export")
+    finite.intersection_update(row.get("project") for row in scoped)
+    if not finite:
+        return []
+
+    # Check the whole exact project, including tasks hidden by tags or context.
+    rows = export_rows(executable, ["rc.hooks=off", "rc.context=none"], "export")
+    open_projects = set()
+    last_closed = {}
+    for row in rows:
+        name = row.get("project")
+        if name not in finite:
+            continue
+        if row["status"] in ("pending", "waiting", "iterative", "recurring"):
+            open_projects.add(name)
+        elif row["status"] in ("completed", "deleted") and row.get("end"):
+            event = (row["end"], row["uuid"])
+            if event > last_closed.get(name, ("", "")):
+                last_closed[name] = event
+
+    prompts = []
+    if last_closed.keys() <= open_projects:
+        return prompts
+    with edit_glossary() as glossary:
+        for name in sorted(last_closed.keys() - open_projects):
+            entry = glossary.get("projects", {}).get(name, {})
+            end, uuid = last_closed[name]
+            event = f"{end}/{uuid}"
+            condition = entry.get("finish_condition", "").strip()
+            if entry.get("intention") != "finite" or not condition or entry.get("closeout_prompted") == event:
+                continue
+            entry["closeout_prompted"] = event
+            prompts.append({
+                "project": name,
+                "finish_condition": condition,
+                "last_task_closed": local_timestamp(end, zone).isoformat(),
+                "event": event,
+            })
+    return prompts
+
+
 def weekly_review(executable, filters, args, zone, today):
     rows = export_rows(executable, filters, OPEN_FILTER, "export")
     late = overdue_rows(executable, filters)
@@ -166,6 +217,7 @@ def weekly_review(executable, filters, args, zone, today):
         "Waiting for": [task_details(row, zone, {}) for row in waiting_for],
         "Deferred until": [task_details(row, zone, {}) for row in waiting if row["uuid"] not in excluded],
         "Projects without an available next action": sorted(projects - available_projects),
+        "Finite projects to close out": project_closeouts(executable, filters, zone),
         "Someday/Maybe": [row["description"] for row in someday],
     }
 

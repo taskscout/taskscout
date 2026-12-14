@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Refresh an opt-in private Taskwarrior label inventory."""
 
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -28,10 +29,12 @@ def refresh(path, context):
         }
         previous = path.read_text()
         data = json.loads(previous)
+        discovered = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         for group, names in observed.items():
             labels = data.setdefault(group, {})
             for name in names:
-                labels.setdefault(name, {})
+                initial = {"first_observed": discovered} if group == "projects" else {}
+                labels.setdefault(name, initial)
             for name, entry in labels.items():
                 entry["observed"] = name in names
         content = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"

@@ -39,6 +39,10 @@ Create a private `labels.json` with `{"preferences": {}, "projects": {}, "tags":
 Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `python3 hooks/on-exit-skill-labels --refresh`. The hook refreshes the inventory after sync, or after writes in local-only mode. Your meanings and preferences stay in the private file.
 
 
+### Project definitions
+
+Under `projects`, key entries by the full Taskwarrior project name. `meaning` is the purpose or scope. `intention` is `finite` or `perpetual`, independent of the number of dots in the name. Finite entries also have a `finish_condition`. The inventory hook preserves these fields and records when it first discovers a new project. Definition prompts prioritize newer discoveries and use earliest task entry as a fallback for older inventory entries or when the hook is absent. The definition prompt inspects active tasks directly after sync and honors `prompt_after`, a Unix timestamp written by the snooze action. Existing meanings remain useful for labeling while their intentions are still undefined. Weekly review records the last terminal task event it surfaced in `closeout_prompted` and records the user’s confirmation separately in `closeout_confirmed`. Both refer to a particular closed-work cycle.
+
 ### Automatic labels
 
 During setup, offer judgment-based labeling if the user has no recorded `auto_labeling` preference. On agreement, set `"auto_labeling": true` in the private glossary. TaskScout then chooses observed labels from their meanings when creating tasks. The existing inventory refresh keeps observed names current.
