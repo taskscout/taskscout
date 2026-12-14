@@ -79,15 +79,15 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
 def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
     """Summarize the agenda.
 
-    End with one sentence offering one specific action for one listed task.
-    For example, “I can draft a short note for the thank-you card.”
-    Give no alternatives or general offer to help.
+    - Use headings without counts, including Overdue. Put one task on each bullet.
+    - For every truncated section, copy its final `... and N more` bullet
+      from overflow_bullets instead of showing a total. Include it when N is 1.
+    - End with one sentence offering one specific action for one listed task.
+      Give no alternatives or general offer.
+    - Keep task UUIDs for follow-ups and out of the reply.
 
-    For each truncated section, add a final bullet “... and N more” instead of
-    a total count. Copy the exact bullet from overflow_bullets under its section.
-    Keep headings free of counts. Keep UUIDs in context for
-    follow-ups and out of the display. Omit empty sections. Use overdue for the
-    full overdue list or full_section for all scheduled or started tasks.
+    Use overdue for the full overdue list, or full_section for all scheduled
+    or started tasks.
     """
     args = ["--reports", full_section] if full_section else []
     response = run(SCRIPTS / "task_reports.py", "agenda", "--task-records", *args, key="agenda", expected=dict)

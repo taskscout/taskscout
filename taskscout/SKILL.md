@@ -108,7 +108,14 @@ For today's agenda, use the user's local time zone. These filters match the enti
 
 Use `scheduled:` for when work is planned, `due:` for its deadline, and `wait:` for when a waiting task becomes visible. The `+SCHEDULED` tag matches any scheduled date.
 
-For routine next-task and agenda questions, use the compact report recipe below. It syncs once and returns tasks in report order. The compact agenda deduplicates by UUID across sections, shows every deadline due today, and caps scheduled work at three, started work at the two oldest, and next actions at three. Use simple nonempty headings and one bullet per task. For each truncated section, add a final bullet “... and N more” instead of a total count, using that section’s omitted count. In MCP results, copy each supplied `overflow_bullets` line under its own section, including when it says “... and 1 more”. Keep headings free of counts. End the agenda with one sentence offering one specific action for one listed task. For example, “I can draft a short note for the thank-you card.” Give no alternatives or general offer to help. Use the structured MCP records to retain UUIDs and task details for follow-ups, and keep UUIDs out of the reply. Do not append a project-definition question. For explicit requests for a full section, use its uncapped report. The agenda tool accepts `full_section="scheduled"` or `full_section="active"`; the CLI equivalents are `--reports scheduled` and `--reports active`. Use the existing direct argument-list execution tool.
+For routine next-task and agenda questions, use the compact report recipe below. It syncs once and returns tasks in report order. The compact agenda deduplicates by UUID across sections, shows every deadline due today, and caps scheduled work at three, started work at the two oldest, and next actions at three.
+
+- Use headings without counts. Put one task on each bullet.
+- For every truncated section, use its final `... and N more` bullet instead of a total count. Copy the bullet from `overflow_bullets` when supplied. Include it even when N is 1.
+- End with one sentence offering one specific action for one listed task. Give no alternatives or general offer.
+- Retain task UUIDs for follow-up tool calls. Show them only if the user asks. Leave project-definition prompts out of the agenda.
+
+For explicit requests for a full section, use its uncapped report. The agenda tool accepts `full_section="scheduled"` or `full_section="active"`; the CLI equivalents are `--reports scheduled` and `--reports active`. Use the existing direct argument-list execution tool.
 
 ```text
 Executable: python3
