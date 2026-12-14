@@ -159,7 +159,7 @@ def project_closeouts(executable, filters, zone):
     # Check the whole exact project, including tasks hidden by tags or context.
     rows = export_rows(executable, ["rc.hooks=off", "rc.context=none"], "export")
     open_projects = set()
-    last_closed = {}
+    closed_tasks = {}
     for row in rows:
         name = row.get("project")
         if name not in finite:
@@ -167,22 +167,29 @@ def project_closeouts(executable, filters, zone):
         if row["status"] in ("pending", "waiting", "iterative", "recurring"):
             open_projects.add(name)
         elif row["status"] in ("completed", "deleted") and row.get("end"):
-            event = (row["end"], row["uuid"])
-            if event > last_closed.get(name, ("", "")):
-                last_closed[name] = event
+            closed_tasks.setdefault(name, []).append((row["end"], row["uuid"]))
 
     prompts = []
-    if last_closed.keys() <= open_projects:
+    if closed_tasks.keys() <= open_projects:
         return prompts
     with edit_glossary() as glossary:
-        for name in sorted(last_closed.keys() - open_projects):
+        for name in sorted(closed_tasks.keys() - open_projects):
             entry = glossary.get("projects", {}).get(name, {})
-            end, uuid = last_closed[name]
-            event = f"{end}/{uuid}"
             condition = entry.get("finish_condition", "").strip()
-            if entry.get("intention") != "finite" or not condition or entry.get("closeout_prompted") == event:
+            if entry.get("intention") != "finite" or not condition:
+                continue
+            closed = sorted(closed_tasks[name])
+            end, uuid = closed[-1]
+            fingerprint = sha256(json.dumps(closed).encode("utf-8")).hexdigest()
+            event = f"{end}/{fingerprint}"
+            previous = entry.get("closeout_prompted")
+            if previous == event:
                 continue
             entry["closeout_prompted"] = event
+            if previous == f"{end}/{uuid}":
+                if entry.get("closeout_confirmed") == previous:
+                    entry["closeout_confirmed"] = event
+                continue
             prompts.append({
                 "project": name,
                 "finish_condition": condition,
