@@ -3,15 +3,20 @@
 
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
 import fcntl
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import glossary_path, read_glossary
+
+
+OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
 
 
 def pending(review=False):
@@ -31,7 +36,7 @@ def pending(review=False):
     candidates = {}
     for row in rows:
         name = row.get("project")
-        if not name or row["status"] not in ("pending", "waiting", "iterative", "recurring"):
+        if not name or row["status"] not in OPEN_STATUSES:
             continue
         entry = projects.get(name, {})
         intention = entry.get("intention")
@@ -113,12 +118,50 @@ def edit_glossary():
             Path(staged.name).unlink(missing_ok=True)
 
 
-def confirm_closeout(name, event):
+def closeout_cycle(rows):
+    if any(row["status"] in OPEN_STATUSES for row in rows):
+        return None
+    closed = sorted((row["end"], row["uuid"]) for row in rows
+                    if row["status"] in ("completed", "deleted") and row.get("end"))
+    if not closed:
+        return None
+    end, uuid = closed[-1]
+    fingerprint = sha256(json.dumps(closed).encode("utf-8")).hexdigest()
+    return end, f"{end}/{fingerprint}", f"{end}/{uuid}"
+
+
+def update_closeout(name, event, *, snooze=False, days=None, until=None):
+    resume = None
+    if snooze:
+        if days is not None and until is not None:
+            raise ValueError("Choose either a number of days or a date.")
+        zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
+        today = datetime.now(ZoneInfo(zone_name) if zone_name else None).date()
+        resume = date.fromisoformat(until) if until else today + timedelta(days=7 if days is None else days)
+        if resume <= today:
+            raise ValueError("Choose a future snooze date.")
+
     with edit_glossary() as glossary:
         entry = glossary.get("projects", {}).get(name, {})
-        if entry.get("intention") != "finite" or entry.get("closeout_prompted") != event:
+        if entry.get("intention") != "finite" or not entry.get("finish_condition", "").strip():
             raise ValueError("That project closeout is no longer current.")
-        entry["closeout_confirmed"] = event
+        rows = json.loads(subprocess.check_output(
+            ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "project.is:" + name, "export"],
+            text=True, stderr=subprocess.PIPE, timeout=30,
+        ))
+        cycle = closeout_cycle([row for row in rows if row.get("project") == name])
+        if cycle is None or event not in cycle[1:]:
+            raise ValueError("That project closeout is no longer current.")
+        event = cycle[1]
+        if snooze:
+            if entry.get("closeout_confirmed") in cycle[1:]:
+                raise ValueError("That project closeout is already confirmed.")
+            entry["closeout_snooze"] = {"event": event, "until": resume.isoformat()}
+        else:
+            entry["closeout_confirmed"] = event
+            entry.pop("closeout_snooze", None)
+    if resume:
+        return {"name": name, "snoozed_until": resume.isoformat()}
     return {"name": name, "confirmed": True}
 
 
@@ -135,6 +178,12 @@ def main():
     closeout = commands.add_parser("closeout")
     closeout.add_argument("name")
     closeout.add_argument("event")
+    closeout_snooze = commands.add_parser("snooze-closeout")
+    closeout_snooze.add_argument("name")
+    closeout_snooze.add_argument("event")
+    interval = closeout_snooze.add_mutually_exclusive_group()
+    interval.add_argument("--days", type=int)
+    interval.add_argument("--until")
     snooze = commands.add_parser("snooze")
     snooze.add_argument("name")
     snooze.add_argument("--days", type=int, default=7)
@@ -146,10 +195,12 @@ def main():
             result = update(args.name, meaning=args.meaning, intention=args.intention,
                             finish_condition=args.finish_condition)
         elif args.command == "closeout":
-            result = confirm_closeout(args.name, args.event)
+            result = update_closeout(args.name, args.event)
+        elif args.command == "snooze-closeout":
+            result = update_closeout(args.name, args.event, snooze=True, days=args.days, until=args.until)
         else:
             result = update(args.name, snooze_days=args.days)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, OverflowError, subprocess.SubprocessError, ZoneInfoNotFoundError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False))
 

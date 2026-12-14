@@ -35,9 +35,11 @@ For OpenCode clients that render tool images in timeline order, set `TASKSCOUT_S
 
 To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. A TaskScout OpenCode session can start with about 10,000 input tokens, so an 8,192-token context may fail before the first reply.
 
-The default agenda includes the overdue count and a daily sample. Older items rotate in batches of three in a stable order based on task UUIDs, indexed by the local date. The rotation stores no state. Use the overdue tool for the complete list or weekly review to see deadlines alongside deferred work and projects that need a next action.
+The default agenda shows every deadline due today, up to three overdue and scheduled tasks each, the two oldest started tasks, and three next actions. Overdue includes the most recent deadlines since yesterday began, then fills spare slots from the rotating older backlog. Use simple headings and append each supplied omitted count below the relevant bullets as a plain line such as “…and 21 more.” Use the overdue tool for the complete list or weekly review to see deadlines, deferred work, and projects that need a next action.
 
 If you already use tags for delegated follow-ups or Someday/Maybe, set `TASKSCOUT_WAITING_FOR_TAG` or `TASKSCOUT_SOMEDAY_TAG` in the server environment to their names. The weekly review surfaces those lists, and routine next-action results skip them.
+
+Ordinary MCP task writes and reports also return a `project_definition_prompt` when an active project needs a definition. Present it as an optional question after the task result. For an explicit definition review, call `pending_project_metadata` with `review=true`. Weekly review includes pending finite-project closeouts. Only call `confirm_project_closeout` or `snooze_project_closeout` when the user chooses to act. The default closeout snooze is seven days.
 
 Ask what’s due today or coming due soon to see deadlines with the same overdue count and rotating sample as the daily agenda. The default upcoming window runs through the next seven days.
 

@@ -17,7 +17,13 @@ from pydantic import Field, PositiveInt
 
 from lookup_aliases import glossary_path, read_glossary
 
-mcp = FastMCP("taskscout")
+mcp = FastMCP("taskscout", instructions=(
+    "After the requested task or report, present any project_definition_prompt as one optional "
+    "question in the response. Offer a purpose and, if appropriate, a finish condition. "
+    "For closeout entries in a weekly review, show their finish conditions and offer confirmation "
+    "or snooze. Call the metadata tools only if the user chooses to act. "
+    "Keep closeout event tokens out of user-facing text."
+))
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
 PROJECT_METADATA = SCRIPTS / "project_metadata.py"
@@ -55,16 +61,31 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
             raise ValueError("Unexpected TaskScout response.")
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         return {"status": "error", "message": str(error)}
+    response = {"status": "ok", key: data}
     if key == "task":
-        message = data.pop("confirmation")
-        return {"status": "ok", "reply_to_user": message, key: data}
-    return {"status": "ok", key: data}
+        response["reply_to_user"] = data.pop("confirmation")
+    if helper == WRITE or helper.name == "task_reports.py":
+        response["project_definition_prompt"] = None
+        definitions = run(PROJECT_METADATA, "pending", key="definitions", expected=dict)
+        if definitions["status"] == "ok":
+            projects = definitions["definitions"]["projects"]
+            if projects:
+                response["project_definition_prompt"] = projects[0]
+    return response
 
 
 @mcp.tool()
-def agenda() -> dict:
-    """Return today's deadlines, overdue count and rotating sample, scheduled work, in-progress work, and next actions. Use overdue for the full overdue list."""
-    return run(SCRIPTS / "task_reports.py", "agenda", key="agenda", expected=dict)
+def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
+    """Return a compact daily agenda and omitted counts, keyed by section.
+
+    Use simple section headings without totals and one bullet per task. For each
+    nonzero omitted count, add a plain line below that section, such as
+    “…and 21 more.” with the supplied number. Omit empty sections. Use overdue
+    for the complete overdue list and deadlines for deadline-specific requests.
+    Pass full_section only when the user wants the full scheduled or started list.
+    """
+    args = ["--reports", full_section] if full_section else []
+    return run(SCRIPTS / "task_reports.py", "agenda", *args, key="agenda", expected=dict)
 
 
 @mcp.tool()
@@ -89,7 +110,8 @@ def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | None = None) -> 
     result = run(SCRIPTS / "task_reports.py", "next", "--summary", "--limit", str(limit), *capacity,
                  key="report", expected=dict)
     if result["status"] == "ok":
-        return {"status": "ok", **result["report"]}
+        report = result.pop("report")
+        return {**result, **report}
     return result
 
 
@@ -102,7 +124,7 @@ def finish_tasks(wip_limit: PositiveInt | None = None) -> dict:
 
 @mcp.tool(name="review")
 def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None) -> dict:
-    """Review every overdue deadline, upcoming deadlines, deferred tasks, and projects with no available action. Pass existing Waiting For and Someday/Maybe tags when known."""
+    """Review every overdue deadline, upcoming deadlines, deferred tasks, and projects with no available action. Pass existing Waiting For and Someday/Maybe tags when known. Show any pending finite-project closeouts with their finish conditions."""
     args = []
     if waiting_for_tag:
         args.extend(["--waiting-for-tag", waiting_for_tag])
@@ -175,6 +197,19 @@ if ORDERED_CHARTS:
 def confirm_project_closeout(name: str, event: str) -> dict:
     """Record the user's confirmation that a reported finite project reached its finish condition."""
     return run(PROJECT_METADATA, "closeout", "--", name, event, key="closeout", expected=dict)
+
+
+@mcp.tool()
+def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = None,
+                            until: str | None = None) -> dict:
+    """On user request, snooze this closeout for seven days, a number of days, or until YYYY-MM-DD."""
+    args = []
+    if days is not None:
+        args.append(f"--days={days}")
+    if until is not None:
+        args.append(f"--until={until}")
+    return run(PROJECT_METADATA, "snooze-closeout", *args, "--", name, event,
+               key="closeout", expected=dict)
 
 
 @mcp.tool()
@@ -297,7 +332,7 @@ def add_with_details(
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
-    On success, return reply_to_user verbatim as the entire user-facing reply.
+    On success, return reply_to_user verbatim before any optional project definition prompt.
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """

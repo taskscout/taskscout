@@ -13,7 +13,7 @@ import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import glossary_path, read_glossary
-from project_metadata import edit_glossary
+from project_metadata import closeout_cycle
 from task_dates import TASK_TIMESTAMP
 
 
@@ -28,6 +28,7 @@ REPORTS = {
 
 OPEN_FILTER = "( +PENDING or +WAITING )"
 ROTATION_SIZE = 3
+AGENDA_CAPS = {"scheduled": 3, "active": 2, "next": 3}
 ROTATION_EPOCH = date(1970, 1, 1)
 
 
@@ -77,14 +78,14 @@ def local_timestamp(value, zone):
     return datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
 
 
-def rotating_overdue(rows, today):
+def rotating_overdue(rows, today, size=ROTATION_SIZE):
     """Pick one batch from a stable UUID shuffle using the local day as the index."""
     ordered = sorted(rows, key=lambda row: sha256(row["uuid"].encode("ascii")).digest())
-    if not ordered:
+    if not ordered or not size:
         return []
-    batches = (len(ordered) + ROTATION_SIZE - 1) // ROTATION_SIZE
-    start = ((today - ROTATION_EPOCH).days % batches) * ROTATION_SIZE
-    return ordered[start:start + ROTATION_SIZE]
+    batches = (len(ordered) + size - 1) // size
+    start = ((today - ROTATION_EPOCH).days % batches) * size
+    return ordered[start:start + size]
 
 
 def task_details(row, zone, dependencies):
@@ -111,7 +112,8 @@ def overdue_summary(executable, late, zone, today):
     for row in late:
         due_day = local_timestamp(row["due"], zone).date()
         (recent if due_day >= cutoff else older).append(row)
-    selected = recent + rotating_overdue(older, today)
+    selected = recent[-ROTATION_SIZE:][::-1]
+    selected.extend(rotating_overdue(older, today, ROTATION_SIZE - len(selected)))
     dependencies = dependency_titles(executable, selected)
     return {
         "count": len(late),
@@ -143,7 +145,7 @@ def deadline_report(executable, filters, zone, today, days):
     return report
 
 
-def project_closeouts(executable, filters, zone):
+def project_closeouts(executable, filters, zone, today):
     glossary = read_glossary(glossary_path())
     finite = {
         name for name, entry in glossary.get("projects", {}).items()
@@ -158,44 +160,30 @@ def project_closeouts(executable, filters, zone):
 
     # Check the whole exact project, including tasks hidden by tags or context.
     rows = export_rows(executable, ["rc.hooks=off", "rc.context=none"], "export")
-    open_projects = set()
-    closed_tasks = {}
+    projects = {}
     for row in rows:
         name = row.get("project")
-        if name not in finite:
-            continue
-        if row["status"] in ("pending", "waiting", "iterative", "recurring"):
-            open_projects.add(name)
-        elif row["status"] in ("completed", "deleted") and row.get("end"):
-            closed_tasks.setdefault(name, []).append((row["end"], row["uuid"]))
+        if name in finite:
+            projects.setdefault(name, []).append(row)
 
     prompts = []
-    if closed_tasks.keys() <= open_projects:
-        return prompts
-    with edit_glossary() as glossary:
-        for name in sorted(closed_tasks.keys() - open_projects):
-            entry = glossary.get("projects", {}).get(name, {})
-            condition = entry.get("finish_condition", "").strip()
-            if entry.get("intention") != "finite" or not condition:
-                continue
-            closed = sorted(closed_tasks[name])
-            end, uuid = closed[-1]
-            fingerprint = sha256(json.dumps(closed).encode("utf-8")).hexdigest()
-            event = f"{end}/{fingerprint}"
-            previous = entry.get("closeout_prompted")
-            if previous == event:
-                continue
-            entry["closeout_prompted"] = event
-            if previous == f"{end}/{uuid}":
-                if entry.get("closeout_confirmed") == previous:
-                    entry["closeout_confirmed"] = event
-                continue
-            prompts.append({
-                "project": name,
-                "finish_condition": condition,
-                "last_task_closed": local_timestamp(end, zone).isoformat(),
-                "event": event,
-            })
+    for name, tasks in sorted(projects.items()):
+        cycle = closeout_cycle(tasks)
+        if cycle is None:
+            continue
+        end, event, legacy_event = cycle
+        entry = glossary["projects"][name]
+        if entry.get("closeout_confirmed") in (event, legacy_event):
+            continue
+        snooze = entry.get("closeout_snooze", {})
+        if snooze.get("event") == event and snooze.get("until", "") > today.isoformat():
+            continue
+        prompts.append({
+            "project": name,
+            "finish_condition": entry["finish_condition"].strip(),
+            "last_task_closed": local_timestamp(end, zone).isoformat(),
+            "event": event,
+        })
     return prompts
 
 
@@ -224,7 +212,7 @@ def weekly_review(executable, filters, args, zone, today):
         "Waiting for": [task_details(row, zone, {}) for row in waiting_for],
         "Deferred until": [task_details(row, zone, {}) for row in waiting if row["uuid"] not in excluded],
         "Projects without an available next action": sorted(projects - available_projects),
-        "Finite projects to close out": project_closeouts(executable, filters, zone),
+        "Finite projects to close out": project_closeouts(executable, filters, zone, today),
         "Someday/Maybe": [row["description"] for row in someday],
     }
 
@@ -291,11 +279,15 @@ def read_reports(executable, args):
         return titles
 
     agenda = {}
+    omitted = {}
     seen = set()
-    if args.reports is None:
+    compact = args.reports is None
+    if compact:
         late = overdue_rows(executable, filters)
         seen.update(row["uuid"] for row in late)
         agenda["Overdue"] = overdue_summary(executable, late, zone, today)
+        if hidden := len(late) - len(agenda["Overdue"]["tasks"]):
+            omitted["Overdue"] = hidden
         selected = {"due", "scheduled", "active", "next"}
     else:
         selected = set(args.reports)
@@ -303,21 +295,29 @@ def read_reports(executable, args):
     for report, (heading, command) in REPORTS.items():
         if report not in selected:
             continue
-        default_next = report == "next" and args.reports is None
-        size = args.limit + len(seen) if default_next else args.limit
-        limit = [f"limit:{size}"] if report == "next" else []
+        default_next = report == "next" and compact
+        limit = [f"limit:{0 if default_next else args.limit}"] if report == "next" else []
         ready = ["+READY", *action_filters] if default_next else []
         rows = (overdue_rows(executable, filters) if report == "overdue" else
                 export_rows(executable, filters, *ready, *limit, *command))
+        if compact and report == "active":
+            rows.sort(key=lambda row: (row["start"], row["uuid"]))
         titles = []
         for row in rows:
             if row["uuid"] not in seen:
                 titles.append(row["description"])
                 seen.add(row["uuid"])
-        agenda[heading] = titles[:args.limit] if report == "next" else titles
-    if args.reports is None:
-        return {heading: agenda[heading] for heading in
-                ("Due today", "Overdue", "Scheduled today", "In progress", "Up next")}
+        cap = args.limit if report == "next" else AGENDA_CAPS.get(report) if compact else None
+        if cap is not None:
+            if compact and len(titles) > cap:
+                omitted[heading] = len(titles) - cap
+            titles = titles[:cap]
+        agenda[heading] = titles
+    if compact:
+        ordered_agenda = {heading: agenda[heading] for heading in
+                          ("Due today", "Overdue", "Scheduled today", "In progress", "Up next")}
+        ordered_agenda["omitted"] = omitted
+        return ordered_agenda
     return agenda
 
 
@@ -327,7 +327,7 @@ def main():
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")
     parser.add_argument("--project", type=label)
     parser.add_argument("--tag", type=label, action="append", default=[])
-    parser.add_argument("--limit", type=int, default=5, help="maximum size of the next report")
+    parser.add_argument("--limit", type=int, help="maximum number of next actions to show")
     parser.add_argument("--reports", nargs="+", choices=REPORTS)
     parser.add_argument("--summary", action="store_true", help="include the overdue count with next actions")
     parser.add_argument("--waiting-for-tag", type=label, default=os.environ.get("TASKSCOUT_WAITING_FOR_TAG"),
@@ -339,6 +339,8 @@ def main():
     parser.add_argument("--wip-limit", type=int, default=os.environ.get("TASKSCOUT_WIP_LIMIT"),
                         help="optional work-in-progress limit")
     args = parser.parse_args()
+    if args.limit is None:
+        args.limit = AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None else 5
     if args.limit < 1:
         parser.error("--limit must be positive")
     if args.wip_limit is not None and args.wip_limit < 1:

@@ -69,12 +69,49 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(late["count"], 10)
         self.assertIn("Recently overdue", [row["description"] for row in late["tasks"]])
         self.assertIn("Due earlier today", [row["description"] for row in late["tasks"]])
-        self.assertTrue(4 <= len(late["tasks"]) <= 5)
+        self.assertEqual(len(late["tasks"]), 3)
+        self.assertEqual(agenda["omitted"]["Overdue"], 7)
         self.assertTrue(all("due" in row for row in late["tasks"]))
         self.assertFalse(any(title.startswith("Older") for title in agenda["Up next"]))
         explicit = self.report("agenda", "--reports", "due", "overdue")
         self.assertEqual(explicit["Due today"], ["Due tonight"])
         self.assertEqual(len(explicit["Overdue"]), 10)
+
+    def test_compact_agenda_caps_preserve_deduplication_and_omitted_counts(self):
+        for index in range(5):
+            self.add_task(f"Due {index}", "due:eod", "scheduled:today")
+            self.add_task(f"Scheduled {index}", "scheduled:today")
+        for index in range(4):
+            uuid = self.add_task(f"Started {index}")
+            self.run_command("task", uuid, "modify", f"start:today-{index + 1}d")
+        for index in range(9):
+            self.add_task(f"Ready {index}")
+        agenda = self.report("agenda")
+        self.assertEqual(set(agenda["Due today"]), {f"Due {i}" for i in range(5)})
+        self.assertEqual(len(agenda["Scheduled today"]), 3)
+        self.assertEqual(agenda["In progress"], ["Started 3", "Started 2"])
+        self.assertEqual(len(agenda["Up next"]), 3)
+        self.assertTrue(all(title.startswith("Ready") for title in agenda["Up next"]))
+        self.assertEqual(agenda["omitted"], {"Scheduled today": 2, "In progress": 2, "Up next": 6})
+        self.assertEqual(len(self.report("agenda", "--reports", "scheduled")["Scheduled today"]), 10)
+        self.assertEqual(len(self.report("agenda", "--reports", "active")["In progress"]), 4)
+        self.assertEqual(len(self.report("next")), 5)
+        self.assertEqual(len(self.report("agenda", "--limit", "4")["Up next"]), 4)
+
+    def test_agenda_gives_limited_slots_to_latest_recent_deadlines(self):
+        from datetime import datetime, time, timezone
+        from zoneinfo import ZoneInfo
+        local = ZoneInfo("America/Boise")
+        yesterday = datetime.now(local).date() - timedelta(days=1)
+        for hour in range(6):
+            timestamp = datetime.combine(yesterday, time(hour), local).astimezone(timezone.utc)
+            self.add_task(f"Recent {hour}", "due:" + timestamp.strftime("%Y%m%dT%H%M%SZ"))
+        self.add_task("Old", "due:today-7d")
+        agenda = self.report("agenda")
+        self.assertEqual([r["description"] for r in agenda["Overdue"]["tasks"]],
+                         ["Recent 5", "Recent 4", "Recent 3"])
+        self.assertEqual(agenda["omitted"]["Overdue"], 4)
+        self.assertEqual(len(self.report("agenda", "--reports", "overdue")["Overdue"]), 7)
 
     def test_next_actions_and_weekly_review(self):
         blocker = self.add_task("Get approval", "project:office")
