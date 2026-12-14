@@ -120,8 +120,9 @@ def history(
     doing on my home tasks?” Return one sentence with the reporting period, counts, and filters, and a PNG chart
     with the convergence estimate. Start and end are
     inclusive YYYY-MM-DD dates. By default show 14 days or 8 weeks through today.
-    Reply with the sentence followed by the chart. Use the PNG path as a
-    fallback for clients that cannot display attachments.
+    Copy the activity-summary sentence verbatim. The image is already attached
+    to the tool result. Add a local link labeled Task burndown only if the
+    client is known to lack inline tool image display.
     """
     args = [f"--group={group}"]
     args.extend(f"--{key}={value}" for key, value in
