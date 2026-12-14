@@ -16,7 +16,7 @@ These setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior
 
 ## Running TaskScout locally
 
-Start with a **24K-token context** in LM Studio and set the OpenCode model limit to match. One TaskScout session started with about **10K input tokens** after OpenCode included its instructions and tool definitions. An 8K-token window was too small for that setup. Other clients and configurations have different prompt sizes. Leave room for conversation history, tool results, and the answer.
+Start with a **24K token context** in LM Studio and set the OpenCode model limit to match. One TaskScout session started with about **10K input tokens** after OpenCode included its instructions and tool definitions. An 8K token window was too small for that setup. Other clients and configurations have different prompt sizes. Leave room for conversation history, tool results, and the answer.
 
 Swift-Qwen4 is the preferred setup for the project maintainer. The tested configuration used LM Studio’s llama.cpp runtime, IQ2_XXS GGUF, and MTP speculative decoding with up to three draft tokens. For a smaller download, Gemma remains an option. In eight isolated OpenCode tests, the 15.6 GB Gemma build with dedicated TaskScout tools and the reply filter answered in **2.6–6.9 seconds**. The inference budget was 24 GB. Peak memory use was unmeasured.
 
