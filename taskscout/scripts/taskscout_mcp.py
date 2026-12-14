@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -21,6 +21,8 @@ mcp = FastMCP("taskscout")
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
 HISTORY = SCRIPTS / "task_history.py"
+ORDERED_CHARTS = os.environ.get("TASKSCOUT_SUMMARY_FIRST") == "1"
+pending_charts: dict[str, Path] = {}
 LabelNames = Annotated[
     list[str],
     Field(description=(
@@ -120,9 +122,11 @@ def history(
     doing on my home tasks?” Return one sentence with the reporting period, counts, and filters, and a PNG chart
     with the convergence estimate. Start and end are
     inclusive YYYY-MM-DD dates. By default show 14 days or 8 weeks through today.
-    Copy the activity-summary sentence verbatim. The image is already attached
-    to the tool result. Add a local link labeled Task burndown only if the
-    client is known to lack inline tool image display.
+    Copy the activity-summary sentence verbatim. If the result supplies a
+    chart ID, emit the visible sentence before calling show_history_chart
+    with that ID. End the turn after the chart without repeating the sentence.
+    Otherwise, use the attached image. Add a local link labeled Task burndown
+    only if the client is known to lack inline tool image display.
     """
     args = [f"--group={group}"]
     args.extend(f"--{key}={value}" for key, value in
@@ -132,10 +136,38 @@ def history(
     if result["status"] == "error":
         raise ToolError(result["message"])
     report = result["report"]
+    if ORDERED_CHARTS:
+        chart_id = uuid4().hex
+        pending_charts[chart_id] = Path(report["chart_path"])
+        if len(pending_charts) > 64:
+            del pending_charts[next(iter(pending_charts))]
+        return [TextContent(type="text", text=f'{report["summary"]}\n\nChart ID: {chart_id}\nChart path: {report["chart_path"]}')]
     return [
         TextContent(type="text", text=f'{report["summary"]}\n\nChart: {report["chart_path"]}'),
         Image(path=report["chart_path"], format="png"),
     ]
+
+
+if ORDERED_CHARTS:
+    @mcp.tool(structured_output=False)
+    def show_history_chart(chart_id: str) -> list[TextContent | Image]:
+        """Display the PNG for a history tool result. Call after publishing the
+        activity-summary sentence verbatim. After success, end the turn.
+        """
+        path = pending_charts.get(chart_id)
+        if path is None or not path.is_file():
+            raise ToolError("The chart is unavailable. Run the history tool again.")
+        return [
+            TextContent(
+                type="text",
+                text=(
+                    "The chart has been attached for the user. Any image-input notice applies "
+                    "only to the model. The user already has the summary and chart. If the "
+                    "client requires a final response, emit only TASKSCOUT_CHART_COMPLETE."
+                ),
+            ),
+            Image(path=path, format="png"),
+        ]
 
 
 @mcp.tool()
