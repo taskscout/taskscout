@@ -320,7 +320,11 @@ def main():
         except BaseException:
             path.unlink(missing_ok=True)
             raise
-        print(json.dumps({"summary": message, "chart_path": str(path)}))
+        print(json.dumps({
+            "summary": message,
+            "convergence": convergence,
+            "chart_path": str(path),
+        }))
     except (ImportError, RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"{error}\n")
 

@@ -11,7 +11,6 @@ from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
@@ -115,13 +114,12 @@ def history(
     group: Literal["daily", "weekly"] = "daily",
     project: str = "",
     tags: tuple[str, ...] = (),
-) -> list[TextContent | Image]:
-    """Use for task history, burndown, and progress questions such as “How am I
-    doing on my home tasks?” Return one sentence with the reporting period, counts, and filters, and a PNG chart
-    with the convergence estimate. Start and end are
+) -> list[TextContent]:
+    """Return activity totals, filters, a convergence estimate, and a PNG path
+    for task history, burndown, and progress questions. Start and end are
     inclusive YYYY-MM-DD dates. By default show 14 days or 8 weeks through today.
-    Reply with the sentence followed by the chart. Use the PNG path as a
-    fallback for clients that cannot display attachments.
+    Reply with the summary, estimate, and a link or plain path to the chart on
+    the Taskwarrior host. Keep the chart out of model inputs.
     """
     args = [f"--group={group}"]
     args.extend(f"--{key}={value}" for key, value in
@@ -131,10 +129,10 @@ def history(
     if result["status"] == "error":
         raise ToolError(result["message"])
     report = result["report"]
-    return [
-        TextContent(type="text", text=f'{report["summary"]}\n\nChart: {report["chart_path"]}'),
-        Image(path=report["chart_path"], format="png"),
-    ]
+    return [TextContent(
+        type="text",
+        text=f'{report["summary"]}\n\n{report["convergence"]}\n\nChart: {report["chart_path"]}',
+    )]
 
 
 @mcp.tool()

@@ -29,7 +29,7 @@ For automatic labeling, use `taskscout_label_choices` before creating a task. Th
 
 For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
 
-Ask for task history or burndown to get one sentence of activity totals and a PNG chart with the convergence estimate. The history tool uses `uv` to load Matplotlib on first use. The result includes the chart's path on the Taskwarrior host for clients that do not render MCP images.
+Ask for task history or burndown to get activity totals, the convergence estimate, and a path to the PNG on the Taskwarrior host. The history tool keeps its response text-only so models without image support can finish the turn. The tool uses `uv` to load Matplotlib on first use.
 
 To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. A TaskScout OpenCode session can start with about 10,000 input tokens, so an 8,192-token context may fail before the first reply.
 
