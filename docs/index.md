@@ -70,12 +70,13 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 
 ## TaskScout features
 
-- **Plan the day.** See scheduled tasks, deadlines, active work, and next tasks. The daily agenda shows newly due tasks and a rotating sample of overdue ones, if any. Ask for a weekly review to see the full overdue list, upcoming deadlines, and projects that need a next action.
-- **Finish what’s started.** See how long work has been in progress and what’s blocking it. Set an optional limit to surface work to finish before starting more.
-- **Make changes.** Add tasks and set reminders.
-- **Repeat tasks.** Use a fixed schedule or restart the interval when you finish, like watering plants three days after you last watered them.
-- **Manage subtasks.** Optionally, parent tasks can finish automatically when all subtasks are complete.
-- **Track progress.** Ask for a task history or burndown chart to see two weeks of activity and when a shrinking backlog may clear.
+- **Capture and update tasks.** Add a task or turn a brain dump into a list. Set reminders and deadlines separately. Rename tasks, mark them complete, or restore tasks you completed or deleted.
+- **Plan the day.** See what’s due, scheduled, in progress, and up next. The agenda and deadline reports sample overdue work on a rotating basis. Ask for the full overdue list when you need it.
+- **Finish what you’ve started.** See how long each task has been in progress and what it depends on. Set a work-in-progress limit to surface something to finish or unblock before starting more.
+- **Sequence and repeat work.** Link prerequisites so each step unlocks the next. Repeat tasks on a fixed schedule or count from when you last finished. With the optional hook, a parent can finish when its last subtask is complete.
+- **Organize projects.** Use your own projects and tags, with automatic labeling if you enable it. Record what a project is for and how you’ll know it’s done.
+- **Review the week.** See overdue and upcoming deadlines, deferred tasks, and projects without a next action. Review finite projects that may be ready to close.
+- **See your progress.** Get activity totals and a daily or weekly burndown, filtered by project or tag. The chart distinguishes completed work from changes to the backlog and estimates when a shrinking backlog may clear.
 
 ## Methodologies
 
