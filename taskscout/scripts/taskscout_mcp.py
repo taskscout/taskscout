@@ -25,7 +25,9 @@ mcp = FastMCP("taskscout", instructions=(
     "Start with the requested report. Use compact fields when the user requests details or a dedicated report requires them. "
     "Omit fields without applicable values. Separate inline-code tags with spaces. "
     "Label blocked_by as depends on and show its open prerequisite titles. "
-    "Put follow-up questions and offers in a short standalone paragraph without an Optional prefix. "
+    "Use report headings without counts and copy any supplied overflow_bullets at the end of the section. "
+    "For a report follow-up, emit the complete report as visible text and call report_delivered in "
+    "that same step. After it returns, send only the brief follow-up, without an Optional prefix. "
     "For weekly review closeouts, show the finish conditions in the report and ask about them in the aside. "
     "Call the metadata tools only if the user chooses to act. "
     "Use inline code for project names in metadata replies. Keep closeout event tokens out of user-facing text."
@@ -87,8 +89,8 @@ def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
     - Use headings without counts, including Overdue. Put only the plain task description on each bullet.
     - For every truncated section, copy its final `... and N more` bullet
       from overflow_bullets instead of showing a total. A single extra task is shown directly.
-    - After the list, offer one specific action for one listed task in a standalone paragraph.
-      Give no alternatives or general offer.
+    - In a subsequent message, offer one specific action for one listed task.
+      Choose from Due today when it has tasks. Give no alternatives or general offer.
     - Keep task UUIDs for follow-ups and out of the reply.
 
     Use overdue for the full overdue list, or full_section for all scheduled
@@ -107,9 +109,34 @@ def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
 
 @mcp.tool()
 def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0) -> dict:
-    """For what's due today or coming due soon, show deadlines plus the agenda's overdue count and rotating sample. Use 0 for today or 7 for soon unless the user gives a different horizon. For the full overdue list, use overdue."""
-    return run(SCRIPTS / "task_reports.py", "deadlines", "--days", str(days_ahead),
-               key="reports", expected=dict)
+    """Use for what's due today (0 days) or coming due soon (7 days by default).
+
+    Use an Overdue heading without a count. List every task in its rotating sample
+    of up to three, even if the due list is empty. Copy the returned Overdue
+    overflow bullet at the end of the section when present. For due today, if there
+    is a task under Due today, emit the full report as visible text and call
+    report_delivered in that same step. Then send only one offer about a task under
+    Due today as a subsequent message. For the full overdue list, use overdue.
+    """
+    response = run(SCRIPTS / "task_reports.py", "deadlines", "--days", str(days_ahead),
+                   key="reports", expected=dict)
+    if response["status"] == "ok":
+        sample = response["reports"]["Overdue"]
+        omitted = sample["count"] - len(sample["tasks"])
+        if omitted > 0:
+            response["overflow_bullets"] = {"Overdue": f"- ... and {omitted} more"}
+    return response
+
+
+@mcp.tool()
+def report_delivered() -> dict:
+    """Split the report and its follow-up into separate assistant messages.
+
+    Call in the same step as the complete visible report, with the report first.
+    The next message contains only the brief follow-up. This tool does not read or
+    modify tasks.
+    """
+    return {"status": "ok"}
 
 
 @mcp.tool()
