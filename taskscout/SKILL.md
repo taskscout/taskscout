@@ -1,6 +1,6 @@
 ---
 name: taskscout
-description: Manage personal tasks, reminders, goals, and WingTask with the Taskwarrior CLI.
+description: Manage personal tasks, reminders, goals, and WingTask. Use for everyday agenda and next-action questions such as “What’s going on today?” and “What should I do next?”.
 metadata:
   short-description: Manage Taskwarrior tasks
 ---
@@ -26,7 +26,7 @@ When the user names an existing task that needs the new task, the request includ
 
    If you have only the completion and add confirmations, the dependency step is still pending. Draft the note below the verified confirmations.
 
-Use the `task` CLI for personal tasks, reminders, and goals unless the user requests another service. Treat vague next-step or agenda questions as likely Taskwarrior requests unless the context points elsewhere. Choose the report or reports that answer the question. Execute `task` directly with an executable path and argument array. Use the host’s direct execution tool, or Node’s `execFile` where available. If direct execution is unavailable, report that limitation.
+Use the `task` CLI for personal tasks, reminders, and goals unless the user requests another service. Treat “What’s going on today?”, “What’s happening today?”, and similar unscoped questions about the user’s day as requests for the TaskScout agenda. Use the next-action report for unscoped questions such as “What should I do next?” Apply these defaults in a fresh chat. The current directory or repository name alone provides insufficient scope for a workspace status report. Follow any different scope made clear by the wording or prior conversation. Execute `task` directly with an executable path and argument array. Use the host’s direct execution tool, or Node’s `execFile` where available. If direct execution is unavailable, report that limitation.
 
 Create the task with the information the user supplies. Leave omitted dates, times, deadlines, and priority unset. Apply only established project and tag conventions or user-approved automatic label rules. Ask only if missing or ambiguous information is necessary to perform the requested action. For “Remind me to call the dentist” with no timing, add the undated task “Call the dentist” and confirm it as a task.
 
