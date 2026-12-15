@@ -279,8 +279,8 @@ def main():
             print(json.dumps({
                 **row,
                 "confirmation": (
-                    f'{task_title_in_prose(row["description"])} '
-                    f'depends on {task_title_in_prose(prerequisite["description"])}.'
+                    f'{task_title_in_prose(row["description"])} — '
+                    f'depends on: {task_title_in_prose(prerequisite["description"])}.'
                 ),
             }, ensure_ascii=False))
             return

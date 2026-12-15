@@ -191,6 +191,9 @@ class ReportTests(unittest.TestCase):
         for prerequisite in (envelope, stamps, stamps):
             row = json.loads(self.run_command(*base, card, prerequisite))
         self.assertEqual(set(row["depends"]), {envelope, stamps})
+        self.assertEqual(
+            row["confirmation"], "*Mail thank-you card* — depends on: *Buy stamps*."
+        )
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_command(*base, stamps, card)
         with self.assertRaises(subprocess.CalledProcessError):

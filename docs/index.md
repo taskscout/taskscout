@@ -40,7 +40,9 @@ Yes, please. It’s for Aunt June. She sent me a tiny ceramic frog, which now li
 <div class="example-turn" markdown="1">
 <button type="button" class="example-portrait example-zoom-trigger" data-caption="TaskScout" aria-label="Enlarge TaskScout profile picture"><img src="assets/taskscout-icon.svg" alt="" width="36" height="36"></button>
 <div class="example-message" markdown="1">
-Marked **Pay electricity bill** complete and added **Buy stamps**. I set **Mail thank-you card** to wait until you’ve bought the stamps.
+- Completed and synced *Pay electricity bill*.
+- Added and synced *Buy stamps*.
+- *Mail thank-you card* — depends on: *Buy stamps*.
 
 > Dear Aunt June,
 >

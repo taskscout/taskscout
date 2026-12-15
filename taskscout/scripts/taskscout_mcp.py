@@ -458,7 +458,8 @@ def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
 
     Use when the user asks for a dependency or the prerequisite is clear from
     the conversation, such as buying stamps for the card they plan to mail.
-    Confirm both UUIDs refer to the intended tasks. Say which task now waits.
+    Confirm both UUIDs refer to the intended tasks. Use the returned reply_to_user
+    verbatim, including when listing this action alongside other writes.
     """
     return run(WRITE, "link-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
