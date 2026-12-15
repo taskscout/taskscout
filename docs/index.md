@@ -75,6 +75,7 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 - **Turn a brain dump into a plan.** Add tasks in natural language, set reminders and deadlines, and link steps so each unlocks the next. TaskScout can infer the right project and tags from your definitions.
 - **Repeat work on your terms.** Use a fixed schedule or chained recurrence, like getting a haircut three weeks after your last one.
 - **See what needs attention.** Get today’s agenda with a rotating sample of overdue tasks. Use the weekly review to catch deferred work and projects that need a next action.
+- **Unicode-aware task lookup.** TaskScout extends Taskwarrior’s search to match across accents and capitalization. Search for “résumé” or “resume” to find tasks written either way.
 - **Browse projects and tags.** See task counts and project completion criteria.
 - **Find out if you’re catching up.** A burndown chart shows whether your backlog is shrinking and when it might clear.
 
