@@ -203,15 +203,34 @@ class ReportTests(unittest.TestCase):
         deadline = json.loads(self.run_command(*base, "--due", "today", "Reprint address labels"))
         self.assertEqual(deadline["due_local"][11:19], "23:59:59")
         self.assertNotIn("wait", deadline)
-        self.assertIn("Deadline today", deadline["confirmation"])
+        self.assertIn(" — due: ", deadline["confirmation"])
         self.assertNotIn("23:59", deadline["confirmation"])
         reminder = json.loads(self.run_command(*base, "--wait", "tomorrow", "Check printer"))
         self.assertEqual(reminder["wait_local"][11:19], "00:00:00")
+        self.assertIn(" — wait: ", reminder["confirmation"])
         self.assertNotIn("00:00", reminder["confirmation"])
         explicit = json.loads(self.run_command(
             *base, "--wait", "tomorrow", "--wait-time", "00:00", "Check midnight job"
         ))
         self.assertIn("at 00:00", explicit["confirmation"])
+
+    def test_confirmation_formats_labels_and_timing_in_one_list(self):
+        glossary = Path(self.env["TASKRC"]).with_name("labels.json")
+        glossary.write_text('{"auto_labeling": true}')
+        self.env["TASKSCOUT_LABELS"] = str(glossary)
+        self.add_task("Seed labels", "project:print3d", "+printing3d")
+        command = (sys.executable, str(SCRIPTS / "write_task.py"), "add")
+        row = json.loads(self.run_command(
+            *command, "--timezone", "America/Boise", "--project", "print3d",
+            "--labels", "printing3d", "--wait", "2030-01-01", "--wait-time", "09:00",
+            "--scheduled", "2030-01-02", "--due", "2030-01-04", "Print a dice tower",
+        ))
+        self.assertEqual(
+            row["confirmation"],
+            "Added and synced *Print a dice tower* — project: `print3d`; tags: `+printing3d`; "
+            "wait: Tuesday, 2030-01-01 at 09:00; scheduled: Wednesday, 2030-01-02; "
+            "due: Friday, 2030-01-04.",
+        )
 
     def test_next_actions_and_weekly_review(self):
         blocker = self.add_task("Get approval", "project:office")

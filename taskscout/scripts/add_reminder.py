@@ -76,10 +76,15 @@ def main():
     ):
         raise RuntimeError(f"Reminder {uuid} differs from the requested fields.")
     timing = {"wait_local": local.isoformat()}
+    labels = []
+    if project := record.get("project"):
+        labels.append(f"project: `{project}`")
+    if tags := record.get("tags"):
+        labels.append("tags: " + " ".join(f"`+{tag}`" for tag in tags))
     print(json.dumps({
         "uuid": uuid, "description": record["description"],
         "wait": record["wait"], **timing,
-        "confirmation": confirmation("Added and synced", record["description"], timing, zone,
+        "confirmation": confirmation("Added and synced", record["description"], timing, labels=labels,
                                      date_only=("wait_local",) if args.time is None else ()),
         "project": record.get("project"), "tags": record.get("tags", []),
     }))

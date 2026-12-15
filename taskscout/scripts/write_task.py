@@ -120,7 +120,7 @@ def print_verified(row, action, zone=None, *, date_only=()):
         if tags := row.get("tags"):
             formatted_tags = " ".join(f"`+{tag}`" for tag in tags)
             labels.append(f"tags: {formatted_tags}")
-    message = confirmation(action, row["description"], timing, zone, date_only=date_only, labels=labels)
+    message = confirmation(action, row["description"], timing, date_only=date_only, labels=labels)
     if row.get("unblocked"):
         unblocked = ", ".join(task_title_in_prose(title) for title in row["unblocked"])
         message += f" Newly unblocked {unblocked}."
@@ -140,10 +140,12 @@ def main():
     add.add_argument("--due-time", type=time.fromisoformat)
     add.add_argument("--wait", help=DAY_HELP)
     add.add_argument("--wait-time", type=time.fromisoformat)
+    add.add_argument("--scheduled", help=DAY_HELP)
+    add.add_argument("--scheduled-time", type=time.fromisoformat)
     add.add_argument("--no-auto-labels", action="store_true", help="skip private automatic label rules")
     add.add_argument("--labels", action="append", default=[], metavar="LABEL",
                      help="judgment-selected project name or tag, repeatable")
-    add.add_argument("--timezone", help="IANA time zone, required with --due or --wait")
+    add.add_argument("--timezone", help="IANA time zone, required with --due, --wait, or --scheduled")
     add.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
     update = commands.add_parser("modify")
     update.add_argument("uuid", type=UUID)
@@ -167,11 +169,6 @@ def main():
 
     expected = {}
     date_only = set()
-    if args.operation == "add":
-        if args.due and args.due_time is None:
-            date_only.add("due_local")
-        if args.wait and args.wait_time is None:
-            date_only.add("wait_local")
     if args.operation in ("add", "modify"):
         if args.title is not None:
             validate_write_title(args.title)
@@ -185,21 +182,23 @@ def main():
 
     zone = None
     if args.operation == "add":
-        if (args.due_time and not args.due) or (args.wait_time and not args.wait):
-            parser.error("--due-time requires --due and --wait-time requires --wait")
-        if (args.due or args.wait) and not args.timezone:
-            parser.error("--timezone is required with --due or --wait")
+        date_fields = (
+            ("due", args.due, args.due_time, time(23, 59, 59)),
+            ("wait", args.wait, args.wait_time, time.min),
+            ("scheduled", args.scheduled, args.scheduled_time, time.min),
+        )
         if args.timezone:
             zone = ZoneInfo(args.timezone)
-            now = datetime.now(zone)
-            if args.due:
-                expected["due"] = task_timestamp(local_datetime(
-                    args.due, args.due_time or time(23, 59, 59), zone, now,
-                ))
-            if args.wait:
-                expected["wait"] = task_timestamp(local_datetime(
-                    args.wait, args.wait_time or time.min, zone, now,
-                ))
+        now = datetime.now(zone) if zone else None
+        for field, day, clock, default in date_fields:
+            if clock is not None and not day:
+                parser.error(f"--{field}-time requires --{field}")
+            if day:
+                if zone is None:
+                    parser.error(f"--timezone is required with --{field}")
+                if clock is None:
+                    date_only.add(f"{field}_local")
+                expected[field] = task_timestamp(local_datetime(day, clock or default, zone, now))
         if args.depends:
             expected["depends"] = list(dict.fromkeys(map(str, args.depends)))
 
@@ -252,7 +251,7 @@ def main():
                 print_verified({**existing[0], "created": False}, "Found and verified after sync", zone, date_only=date_only)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
-        modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait") if key in expected]
+        modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait", "scheduled") if key in expected]
         modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
         if args.depends:
             modifiers.append("depends:" + ",".join(expected["depends"]))

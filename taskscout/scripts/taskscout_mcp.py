@@ -383,8 +383,10 @@ def add_with_details(
     prerequisite_uuid: UUID | None = None,
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
+    scheduled_day: Annotated[str, Field(description="Day the work is planned.")] = "",
+    scheduled_time: Annotated[str, Field(description="Planned local start time in 24-hour format.")] = "",
 ) -> dict:
-    """Add, sync, and verify a task with a deadline, reminder, or prerequisite.
+    """Add, sync, and verify a task with a deadline, reminder, planned start, or prerequisite.
 
     Use only for a new task. When this tool returns needs_labels, choose fitting
     names and call it again with labels, using [] if none fit. Set no_auto_labels
@@ -399,12 +401,14 @@ def add_with_details(
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
-    if (deadline_time and not deadline_day) or (reminder_time and not reminder_day):
+    if any(clock and not day for day, clock in (
+        (deadline_day, deadline_time), (reminder_day, reminder_time), (scheduled_day, scheduled_time),
+    )):
         return {"status": "error", "message": "A clock time needs a corresponding day."}
     args = ["add"]
     if no_auto_labels:
         args.append("--no-auto-labels")
-    if deadline_day or reminder_day:
+    if deadline_day or reminder_day or scheduled_day:
         zone = os.environ.get("TASKSCOUT_TIMEZONE")
         if not zone:
             return {
@@ -417,6 +421,7 @@ def add_with_details(
     for flag, value in (
         ("--due", deadline_day), ("--due-time", deadline_time),
         ("--wait", reminder_day), ("--wait-time", reminder_time),
+        ("--scheduled", scheduled_day), ("--scheduled-time", scheduled_time),
     ):
         if value:
             args.extend([flag, value])

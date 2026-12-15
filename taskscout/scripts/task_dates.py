@@ -48,7 +48,7 @@ def verified_timing(row, zone):
             .astimezone(zone)
             .isoformat()
         )
-        for field in ("due", "wait") if row.get(field)
+        for field in ("wait", "scheduled", "due") if row.get(field)
     }
 
 
@@ -57,27 +57,15 @@ def task_title_in_prose(title):
     return f"*{escaped}*"
 
 
-def confirmation(action, title, timing, zone=None, *, now=None, date_only=(), labels=()):
-    today = (now or datetime.now(zone)).astimezone(zone).date() if zone else None
-    result = f"{action} {task_title_in_prose(title)}"
-    if labels:
-        result += " — " + "; ".join(labels)
-    if not labels or timing.get("due_local") or timing.get("wait_local"):
-        result += "."
-    for field, label in (("due_local", "Deadline"), ("wait_local", "Reminder")):
+def confirmation(action, title, timing, *, date_only=(), labels=()):
+    fields = list(labels)
+    for name in ("wait", "scheduled", "due"):
+        field = f"{name}_local"
         if value := timing.get(field):
             local = datetime.fromisoformat(value)
-            day = local.date().isoformat()
-            if today is not None:
-                days_ahead = (local.date() - today).days
-                weekday = WEEKDAYS[local.weekday()]
-                if days_ahead == 0:
-                    day = f"today ({weekday})"
-                elif days_ahead == 1:
-                    day = f"tomorrow ({weekday})"
-                elif 2 <= days_ahead <= 6:
-                    day = f"{weekday} ({day})"
+            day = f"{WEEKDAYS[local.weekday()]}, {local.date().isoformat()}"
             clock = f"{local:%H:%M}" if local.second == 0 else f"{local:%H:%M:%S}"
             clock_phrase = "" if field in date_only else f" at {clock}"
-            result += f" {label} {day}{clock_phrase}."
-    return result
+            fields.append(f"{name}: {day}{clock_phrase}")
+    metadata = " — " + "; ".join(fields) if fields else ""
+    return f"{action} {task_title_in_prose(title)}{metadata}."
