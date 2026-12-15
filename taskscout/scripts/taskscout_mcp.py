@@ -116,8 +116,11 @@ def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0) -> dict:
 
     Use an Overdue heading without a count. List every task in its rotating sample
     of up to three, even if the due list is empty. Copy the returned Overdue
-    overflow bullet at the end of the section when present. For due today, add a Markdown divider and offer one
-    concrete step toward doing a task from Due today if feasible. For the full overdue list, use overdue.
+    overflow bullet at the end of the section when present. For due today, if you
+    can offer a concrete step toward doing a task from Due today, copy aside_prefix
+    exactly between the report and the offer. The three hyphens must appear on a
+    line by themselves with a blank line on each side. If no concrete offer is
+    feasible, return the report alone. For the full overdue list, use overdue.
     """
     response = run(SCRIPTS / "task_reports.py", "deadlines", "--days", str(days_ahead),
                    key="reports", expected=dict)
@@ -126,6 +129,8 @@ def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0) -> dict:
         omitted = sample["count"] - len(sample["tasks"])
         if omitted > 0:
             response["overflow_bullets"] = {"Overdue": f"- ... and {omitted} more"}
+        if days_ahead == 0 and response["reports"]["Due today"]:
+            response["aside_prefix"] = "\n\n---\n\n"
     return response
 
 
