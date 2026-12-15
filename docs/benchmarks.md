@@ -6,7 +6,7 @@ One session started at about 10K input tokens with instructions and tools loaded
 
 ## Swift-Qwen4 with MTP
 
-Swift-Qwen4-35B-A3B IQ2_XXS used LM Studio’s llama.cpp runtime, a 24,576-token context, and up to three MTP draft tokens. OpenCode used default reasoning settings.
+Swift-Qwen4-35B-A3B IQ2_XXS used LM Studio’s llama.cpp runtime, a 24K token context, and up to three MTP draft tokens. OpenCode used default reasoning settings.
 
 The 21 ordinary requests took a median of **12.8 seconds** (5.9–43.6 seconds). All 24 replica checks passed, and the model stopped on all three simulated sync failures. Four of six timed confirmations named the wrong weekday despite correct stored dates and times.
 
