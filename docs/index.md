@@ -70,13 +70,11 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 
 ## TaskScout features
 
-- **Capture and update tasks.** Add a task or turn a brain dump into a list. Set reminders and deadlines separately. Rename tasks, mark them complete, or restore tasks you completed or deleted.
-- **Plan the day.** See what’s due, scheduled, in progress, and up next. The agenda and deadline reports sample overdue work on a rotating basis. Ask for the full overdue list when you need it.
-- **Finish what you’ve started.** See how long each task has been in progress and what it depends on. Set a work-in-progress limit to surface something to finish or unblock before starting more.
-- **Sequence and repeat work.** Link prerequisites so each step unlocks the next. Repeat tasks on a fixed schedule or count from when you last finished. With the optional hook, a parent can finish when its last subtask is complete.
-- **Organize projects.** List projects and tags with pending-task counts and saved definitions, or filter the tasks counted. Enable automatic labeling if you want it. Record what a project is for and how you’ll know it’s done.
-- **Review the week.** See overdue and upcoming deadlines, deferred tasks, and projects without a next action. Review finite projects that may be ready to close.
-- **See your progress.** Get activity totals and a daily or weekly burndown, filtered by project or tag. The chart distinguishes completed work from changes to the backlog and estimates when a shrinking backlog may clear.
+- **Turn a brain dump into a plan.** Add tasks in natural language, set reminders and deadlines, and link steps so each unlocks the next. TaskScout can infer the right project and tags from your definitions.
+- **Repeat work on your terms.** Use a fixed schedule or chained recurrence, like getting a haircut three weeks after your last one.
+- **See what needs attention.** Get today’s agenda with a rotating sample of overdue tasks. Use the weekly review to catch deferred work and projects that need a next action.
+- **Browse projects and tags.** See task counts and project completion criteria.
+- **Find out if you’re catching up.** A burndown chart shows whether your backlog is shrinking and when it might clear.
 
 ## Methodologies
 
