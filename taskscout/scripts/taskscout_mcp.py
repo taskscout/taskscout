@@ -21,8 +21,8 @@ mcp = FastMCP("taskscout", instructions=(
     "After the verified task confirmation, present any project_definition_prompt as one short "
     "question in a separate paragraph without an Optional prefix. Ground it in the example tasks. If they suggest only "
     "part of the scope, ask for clarification before proposing a finish condition. "
-    "Use plain task descriptions in ordinary lists. Italicize task titles in prose and dependency references. "
-    "Start with the requested report. Keep required details in compact fields with each task. "
+    "Use only plain, unitalicized task descriptions in ordinary lists, including agenda and next. Italicize task titles in prose and dependency references. "
+    "Start with the requested report. Use compact fields when the user requests details or a dedicated report requires them. "
     "Omit fields without applicable values. Separate inline-code tags with spaces. "
     "Label blocked_by as depends on and show its open prerequisite titles. "
     "Put follow-up questions and offers in a short standalone paragraph without an Optional prefix. "
@@ -84,7 +84,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
 def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
     """Summarize the agenda.
 
-    - Use headings without counts, including Overdue. Put one task on each bullet.
+    - Use headings without counts, including Overdue. Put only the plain task description on each bullet.
     - For every truncated section, copy its final `... and N more` bullet
       from overflow_bullets instead of showing a total. A single extra task is shown directly.
     - After the list, offer one specific action for one listed task in a standalone paragraph.

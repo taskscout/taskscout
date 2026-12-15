@@ -60,9 +60,9 @@ Use `stop` to clear a task's start time and `done` to record completion. A clear
 
 ## Filters and reports
 
-Use plain text for task descriptions in ordinary task lists. Italicize task titles when referring to them in prose or as prerequisite titles after “depends on”. Keep field labels plain and project names and tags in inline code. Preserve stored titles and escape Markdown characters as needed.
+In ordinary task listings, including the agenda and next-action lists, use one plain, unitalicized task description per bullet. Leave task metadata out unless the user asks for it. Italicize task titles when referring to them in prose or as prerequisite titles after “depends on”. Keep field labels plain and project names and tags in inline code. Preserve stored titles and escape Markdown characters as needed.
 
-Start with the report or the answer the user asked for. Use short headings and one task per bullet. Keep the task title first and attach relevant details as compact fields, such as “due: Dec 18”, “depends on: *Get approval*”, or “started: 3 days ago”. Keep dates, blockers, counts, and other details required by the report. Format project names and tags as inline code, with each tag’s leading `+`. Separate multiple tags with spaces. Omit fields that have no applicable value. Use “depends on” for the titles of direct prerequisites reported as still open. When nothing matches, say so in one sentence.
+Start with the report or the answer the user asked for. Use short headings and one task per bullet. When the user requests task details or a dedicated report calls for them, keep the title first and attach those details as compact fields, such as “due: Dec 18”, “depends on: *Get approval*”, or “started: 3 days ago”. Keep dates, blockers, counts, and other details required by the report. Format project names and tags as inline code, with each tag’s leading `+`. Separate multiple tags with spaces. Omit fields that have no applicable value. Use “depends on” for the titles of direct prerequisites reported as still open. When nothing matches, say so in one sentence.
 
 Put any follow-up question, offer, or suggestion beyond the requested result in a short standalone paragraph after the report. Ask directly, with no heading or “Optional” prefix. When the user asks what to do, lead with the recommendation as the answer.
 
@@ -94,7 +94,7 @@ task sync
 task '( +PENDING or +WAITING )' +ACTIVE export
 ```
 
-Choose agenda reports by context. Use `next` for what to tackle next, `active` for work in progress, the scheduled-today filter for work planned for today, and the due-today filter for deadlines today. For a broad daily agenda, use the default agenda and keep its heading order. Show original dates for the selected overdue tasks and any reported blockers or wait dates. Overdue shows up to three tasks, starting with the most recent deadlines that passed since yesterday began in the user’s time zone. Older tasks rotate into any remaining slots. Use a full overdue report when asked for every overdue task. Sync once before running the selected reports. Use `task export active` for the active report in JSON.
+Choose agenda reports by context. Use `next` for what to tackle next, `active` for work in progress, the scheduled-today filter for work planned for today, and the due-today filter for deadlines today. For a broad daily agenda, use the default agenda and keep its heading order. Overdue shows up to three tasks, starting with the most recent deadlines that passed since yesterday began in the user’s time zone. Older tasks rotate into any remaining slots. Use a full overdue report when asked for every overdue task. Sync once before running the selected reports. Use `task export active` for the active report in JSON.
 
 For “what’s due today?” or “what’s coming due soon?”, use `deadlines`. Use `days_ahead: 0` for today and `days_ahead: 7` for soon unless the user specifies a horizon. Include the overdue total and the agenda’s sample when there are overdue tasks, even when the due list is empty. Show the dates and any blockers returned. Without MCP, use `task_reports.py deadlines` or `task_reports.py deadlines --days 7`.
 
@@ -124,7 +124,7 @@ Use the `agenda` or `next` MCP tool when available. The agenda includes every ta
 
 For the agenda reply:
 
-- Use headings without counts. List each returned task on its own bullet, in report order.
+- Use headings without counts. List only the plain task description on each bullet, in report order.
 - Under each section, copy its omission bullet from `overflow_bullets` if supplied. For CLI output, use the count in `omitted` to write `- ... and N more`.
 - After the list, offer one specific action for one listed task in a standalone paragraph. Give no alternatives or general offer.
 - Retain task UUIDs for follow-up tool calls. Show them only if the user asks. Leave project-definition prompts out of the agenda.
