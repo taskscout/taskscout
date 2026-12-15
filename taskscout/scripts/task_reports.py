@@ -323,7 +323,7 @@ def read_reports(executable, args):
         cap = args.limit if report == "next" else AGENDA_CAPS.get(report) if compact else None
         if cap is not None:
             hidden = len(titles) - cap
-            if compact and hidden > 1:
+            if compact and not default_next and hidden > 1:
                 omitted[heading] = hidden
             if not compact or hidden > 1:
                 titles = titles[:cap]

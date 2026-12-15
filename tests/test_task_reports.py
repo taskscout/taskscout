@@ -92,7 +92,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(agenda["In progress"], ["Started 5", "Started 4", "Started 3", "Started 2"])
         self.assertEqual(len(agenda["Up next"]), 3)
         self.assertTrue(all(title.startswith("Ready") for title in agenda["Up next"]))
-        self.assertEqual(agenda["omitted"], {"Scheduled today": 2, "In progress": 2, "Up next": 6})
+        self.assertEqual(agenda["omitted"], {"Scheduled today": 2, "In progress": 2})
         self.assertEqual(len(self.report("agenda", "--reports", "scheduled")["Scheduled today"]), 10)
         self.assertEqual(len(self.report("agenda", "--reports", "active")["In progress"]), 6)
         self.assertEqual(len(self.report("next")), 5)

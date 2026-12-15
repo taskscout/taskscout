@@ -64,7 +64,7 @@ In ordinary task listings, including the agenda and next-action lists, use one p
 
 Start with the report or the answer the user asked for. Use short headings and one task per bullet. When the user requests task details or a dedicated report calls for them, keep the title first and attach those details as compact fields, such as “due: Dec 18”, “depends on: *Get approval*”, or “started: 3 days ago”. Keep dates, blockers, counts, and other details required by the report. Format project names and tags as inline code, with each tag’s leading `+`. Separate multiple tags with spaces. Omit fields that have no applicable value. Use “depends on” for the titles of direct prerequisites reported as still open. When nothing matches, say so in one sentence.
 
-Use headings without counts. End each truncated section with its supplied omission bullet, or write `- ... and N more` if the number omitted is known. When a report has a follow-up, put it in the same assistant message after a Markdown horizontal rule (`---` on its own line with a blank line on each side). Give the aside no heading or “Optional” prefix. Omit the rule when there is no follow-up. When the user asks what to do, lead with the recommendation as the answer.
+Use headings without counts. End each truncated section with its supplied omission bullet, or write `- ... and N more` if the number omitted is known. Up next is a shortlist and has no omission bullet. When a report has a follow-up, put it in the same assistant message after a Markdown horizontal rule (`---` on its own line with a blank line on each side). Give the aside no heading or “Optional” prefix. Omit the rule when there is no follow-up. When the user asks what to do, lead with the recommendation as the answer.
 
 Offer help only when you can name a concrete step that advances the task itself, such as researching options, comparing quotes, or drafting a message. Skip the aside if you cannot identify a feasible step from the report. Leave list management out of report offers, including marking tasks done, rescheduling, or editing them. Carry out list management when the user requests it.
 
@@ -127,7 +127,7 @@ Use the `agenda` or `next` MCP tool when available. The agenda includes every ta
 For the agenda reply:
 
 - Use headings without counts. List only the plain task description on each bullet, in report order.
-- Under each section, copy its omission bullet from `overflow_bullets` if supplied. For CLI output, use the count in `omitted` to write `- ... and N more`.
+- Under each section, copy its omission bullet from `overflow_bullets` if supplied. For CLI output, use the count in `omitted` to write `- ... and N more`. Up next has no omission bullet.
 - After the list, add an aside only if you can offer a concrete step toward doing one listed task. Choose from Due today when that section has tasks. Give no alternatives or general offer.
 - Retain task UUIDs for follow-up tool calls. Show them only if the user asks. Leave project-definition prompts out of the agenda.
 

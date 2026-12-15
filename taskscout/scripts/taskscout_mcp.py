@@ -92,6 +92,7 @@ def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
     - Use headings without counts, including Overdue. Put only the plain task description on each bullet.
     - For every truncated section, copy its final `... and N more` bullet
       from overflow_bullets instead of showing a total. A single extra task is shown directly.
+      Up next is a shortlist. Give it no omission bullet.
     - After the Markdown divider, offer a concrete step toward doing one listed task if feasible.
       Choose from Due today when it has tasks. Give no alternatives or general offer.
     - Keep task UUIDs for follow-ups and out of the reply.
