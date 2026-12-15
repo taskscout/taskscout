@@ -281,6 +281,21 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
                key="definition", expected=dict)
 
 
+@mcp.tool()
+def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
+    """List projects or tags on tasks matching a Taskwarrior filter.
+
+    Default to +PENDING. For an explicitly scoped request, use tags or field:value
+    filters, for example +COMPLETED end.after:sow. Copy reply_to_user as Markdown.
+    Use this regardless of automatic labeling. Pass projects or tags when requested.
+    """
+    response = run(SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={filter}",
+                   key="inventory", expected=dict)
+    if response["status"] == "ok":
+        response["reply_to_user"] = response["inventory"].pop("reply_to_user")
+    return response
+
+
 @mcp.tool(name="labels")
 def label_choices() -> dict:
     """Read consent and existing label meanings before choosing labels for a new task."""

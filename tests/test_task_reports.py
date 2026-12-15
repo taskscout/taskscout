@@ -53,6 +53,51 @@ class ReportTests(unittest.TestCase):
     def report(self, *args):
         return json.loads(self.run_command(sys.executable, str(SCRIPTS / "task_reports.py"), *args))
 
+    def test_label_inventory_combines_saved_metadata_and_filtered_counts(self):
+        glossary = Path(self.env["TASKRC"]).with_name("labels.json")
+        definitions = {
+            "auto_labeling": False,
+            "projects": {
+                "sec": {"meaning": "Coordinate assessment", "intention": "finite",
+                        "finish_condition": "Deliver findings"},
+                "study": {"meaning": "Ongoing learning", "intention": "perpetual"},
+                "unused": {"meaning": "Saved definition without matching tasks"},
+            },
+            "tags": {"code": {"meaning": "Review code"}},
+        }
+        glossary.write_text(json.dumps(definitions))
+        self.env["TASKSCOUT_LABELS"] = str(glossary)
+        self.add_task("Review report", "project:sec", "+code")
+        self.add_task("Wait for feedback", "project:sec", "+code", "wait:tomorrow")
+        child = self.add_task("Review past assessment", "project:sec.archive", "+archive", "+code")
+        self.run_command("task", child, "done")
+        self.add_task("Read textbook", "project:study")
+        self.add_task("Buy groceries", "project:home", "+errand")
+
+        result = self.report("labels")
+        self.assertEqual(result["reply_to_user"], (
+            "**Projects**\n\n- `home` — 1 pending\n"
+            "- `sec` — 1 pending · finite · Coordinate assessment · done when: Deliver findings\n"
+            "- `study` — 1 pending · perpetual · Ongoing learning\n\n"
+            "**Tags**\n\n- `+code` — 1 pending · Review code\n"
+            "- `+errand` — 1 pending"
+        ))
+        completed = self.report("labels", "--kind", "tags", "--filter", "+COMPLETED end.after:yesterday", "--no-sync")
+        self.assertNotIn("projects", completed)
+        self.assertEqual(completed["reply_to_user"], (
+            "Filter: `+COMPLETED end.after:yesterday`\n\n**Tags**\n\n"
+            "- `+archive` — 1 matching\n- `+code` — 1 matching · Review code"
+        ))
+        waiting = self.report("labels", "--kind", "projects", "--filter", "( +WAITING or +DELETED )")
+        self.assertEqual([p["name"] for p in waiting["projects"]], ["sec"])
+        self.assertNotIn("tags", waiting)
+        empty = self.report("labels", "--kind", "tags", "--filter", "project:missing")
+        self.assertEqual(empty["tags"], [])
+        self.assertIn("No matching tags.", empty["reply_to_user"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.report("labels", "--filter", "rc.hooks=off")
+        self.assertEqual(json.loads(glossary.read_text()), definitions)
+
     def test_daily_deadlines_show_recent_and_rotate_older_without_duplicates(self):
         for index in range(8):
             self.add_task(f"Older {index}", "due:today-5d", "scheduled:today")

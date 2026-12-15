@@ -169,6 +169,8 @@ During a review, surface old planning dates for the user’s decision before cle
 
 ## Titles and labels
 
+When asked to list projects or tags, use `list_labels` with `kind` set to `projects`, `tags`, or `both`. Default to `+PENDING` and pass a Taskwarrior `filter` for explicitly scoped requests. Without MCP, run `scripts/task_reports.py labels --kind KIND --filter FILTER` with Python. Render the returned `reply_to_user` as Markdown. Show exact project names, matched-task counts, and any saved meaning, project status, and completion criteria. Omit labels with no matching tasks. This report is independent of automatic labeling.
+
 In a task-add confirmation, put verified labels after an em dash, as in “Added and synced *Study chess* — project: `study`; tags: `+code` `+review`”. Omit fields with no value and omit the dash if neither field applies.
 
 Give the requested result first, including any verification details. Put any post-action follow-up question, offer, or suggestion in a brief standalone paragraph after the result, with no heading or “Optional” prefix. Ask a project-definition question only when the project-definition workflow calls for one. When the project’s purpose is clear and its finish condition is missing, ask “What are the `sec` project’s completion criteria?” Use the actual project name.

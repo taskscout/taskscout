@@ -74,7 +74,7 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 - **Plan the day.** See what’s due, scheduled, in progress, and up next. The agenda and deadline reports sample overdue work on a rotating basis. Ask for the full overdue list when you need it.
 - **Finish what you’ve started.** See how long each task has been in progress and what it depends on. Set a work-in-progress limit to surface something to finish or unblock before starting more.
 - **Sequence and repeat work.** Link prerequisites so each step unlocks the next. Repeat tasks on a fixed schedule or count from when you last finished. With the optional hook, a parent can finish when its last subtask is complete.
-- **Organize projects.** Use your own projects and tags, with automatic labeling if you enable it. Record what a project is for and how you’ll know it’s done.
+- **Organize projects.** List projects and tags with pending-task counts and saved definitions, or filter the tasks counted. Enable automatic labeling if you want it. Record what a project is for and how you’ll know it’s done.
 - **Review the week.** See overdue and upcoming deadlines, deferred tasks, and projects without a next action. Review finite projects that may be ready to close.
 - **See your progress.** Get activity totals and a daily or weekly burndown, filtered by project or tag. The chart distinguishes completed work from changes to the backlog and estimates when a shrinking backlog may clear.
 

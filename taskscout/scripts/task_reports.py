@@ -2,11 +2,13 @@
 """Project synced Taskwarrior reports into compact JSON for chat."""
 
 import argparse
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -67,6 +69,75 @@ def sync_before_report(executable, no_sync):
 
 def export_rows(executable, filters, *command):
     return json.loads(run_task(executable, "rc.json.array=on", *filters, *command))
+
+
+def label_filter(expression):
+    tokens = shlex.split(expression)
+    if not tokens:
+        raise ValueError("Provide a Taskwarrior filter, such as +PENDING or +COMPLETED end.after:sow.")
+    for token in tokens:
+        if token in {"(", ")", "and", "or", "xor"}:
+            continue
+        if re.fullmatch(r"[+-][\w.-]+", token):
+            continue
+        field = token.partition(":")[0].casefold()
+        if (re.fullmatch(r"[a-zA-Z][\w.-]*:[^\r\n]*", token)
+                and field not in {"rc", "limit"} and not field.startswith("rc.")):
+            continue
+        raise ValueError(f"Unsupported filter term {token!r}. Use tags or field:value filters.")
+    return tokens
+
+
+def inline_code(value):
+    ticks = max((len(match) for match in re.findall(r"`+", value)), default=0)
+    fence = "`" * (ticks + 1)
+    padding = " " if ticks else ""
+    return f"{fence}{padding}{value}{padding}{fence}"
+
+
+def label_inventory(executable, kind, expression):
+    filters = label_filter(expression)
+    pending = filters == ["+PENDING"]
+    glossary = read_glossary(glossary_path())
+    rows = export_rows(executable, ["rc.context=none", *filters], "export")
+    counts = {"projects": Counter(), "tags": Counter()}
+    for row in rows:
+        if name := row.get("project"):
+            counts["projects"][name] += 1
+        counts["tags"].update(set(row.get("tags", ())))
+
+    inventory = {}
+    sections = [] if pending else [f"Filter: {inline_code(expression)}"]
+    count_label = "pending" if pending else "matching"
+    for group in ("projects", "tags") if kind == "both" else (kind,):
+        entries = glossary.get(group, {})
+        if not isinstance(entries, dict):
+            entries = {}
+        labels = []
+        bullets = []
+        for name in sorted(counts[group], key=lambda name: (name.casefold(), name)):
+            entry = entries.get(name)
+            entry = entry if isinstance(entry, dict) else {}
+            count = counts[group][name]
+            data = {"name": name, "count": count}
+            fields = [f"{count} {count_label}"]
+            intention = entry.get("intention")
+            if group == "projects" and intention in ("finite", "perpetual"):
+                data["intention"] = intention
+                fields.append(intention)
+            metadata_fields = ("meaning", "finish_condition") if data.get("intention") == "finite" else ("meaning",)
+            for field in metadata_fields:
+                value = entry.get(field)
+                if isinstance(value, str) and (value := " ".join(value.split())):
+                    data[field] = value
+                    escaped = re.sub(r"([\\*_`\[\]~<>&])", r"\\\1", value)
+                    fields.append(f"done when: {escaped}" if field == "finish_condition" else escaped)
+            labels.append(data)
+            display_name = f"+{name}" if group == "tags" else name
+            bullets.append(f"- {inline_code(display_name)} — " + " · ".join(fields))
+        inventory[group] = labels
+        sections.append(f"**{group.title()}**\n\n" + ("\n".join(bullets) or f"No matching {group}."))
+    return {"filter": expression, **inventory, "reply_to_user": "\n\n".join(sections)}
 
 
 def overdue_rows(executable, filters):
@@ -267,6 +338,8 @@ def read_reports(executable, args):
     now = datetime.now(zone)
     today = now.date()
     sync_before_report(executable, args.no_sync)
+    if args.mode == "labels":
+        return label_inventory(executable, args.kind, args.filter)
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days)
     if args.mode == "weekly":
@@ -338,7 +411,10 @@ def read_reports(executable, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels"))
+    parser.add_argument("--filter", default="+PENDING", help="Taskwarrior filter for the labels report")
+    parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
+                        help="which labels to list in the labels report")
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")
     parser.add_argument("--project", type=label)
     parser.add_argument("--tag", type=label, action="append", default=[])
