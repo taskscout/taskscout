@@ -63,36 +63,6 @@ def fields(row, expected):
     return True
 
 
-def automatic_labels(title, rows, glossary, project):
-    """Apply only user-configured phrases for labels already used in Taskwarrior."""
-    rules = glossary.get("auto_labels", {})
-    if not isinstance(rules, dict):
-        return {}
-    tokens = words(title)
-    labels = {}
-    for group, known in (
-        ("projects", {row.get("project") for row in rows}),
-        ("tags", {tag for row in rows for tag in row.get("tags", ())}),
-    ):
-        entries = rules.get(group, {})
-        if not isinstance(entries, dict):
-            continue
-        matched = set()
-        for name, phrases in entries.items():
-            if name not in known or not re.fullmatch(r"[\w][\w.-]*", name) or not isinstance(phrases, list):
-                continue
-            for phrase in phrases:
-                pattern = words(phrase) if isinstance(phrase, str) else ()
-                if pattern and any(tokens[i:i + len(pattern)] == pattern for i in range(len(tokens))):
-                    matched.add(name)
-                    break
-        if group == "projects" and project is None and len(matched) == 1:
-            labels["project"] = matched.pop()
-        if group == "tags" and matched:
-            labels["tags"] = sorted(matched)
-    return labels
-
-
 def selected_labels(rows, requested):
     """Split judge-selected labels into existing projects, tags, and never-seen names."""
     invalid = [tag for tag in requested if not re.fullmatch(r"[\w][\w.-]*", tag)]
@@ -142,7 +112,7 @@ def main():
     add.add_argument("--wait-time", type=time.fromisoformat)
     add.add_argument("--scheduled", help=DAY_HELP)
     add.add_argument("--scheduled-time", type=time.fromisoformat)
-    add.add_argument("--no-auto-labels", action="store_true", help="skip private automatic label rules")
+    add.add_argument("--no-auto-labels", action="store_true", help="skip judgment-based labeling for this task")
     add.add_argument("--labels", action="append", default=[], metavar="LABEL",
                      help="judgment-selected project name or tag, repeatable")
     add.add_argument("--timezone", help="IANA time zone, required with --due, --wait, or --scheduled")
@@ -213,29 +183,20 @@ def main():
         rows = export()
         if args.labels and args.no_auto_labels:
             raise ValueError("Choose labels or disable automatic labeling.")
-        if not args.no_auto_labels:
-            try:
-                glossary = read_glossary(glossary_path())
-            except (OSError, ValueError):
-                if args.labels:
-                    raise
-                print("Could not read private automatic label rules. Saving without them.", file=sys.stderr)
-            else:
-                if args.labels:
-                    if glossary.get("auto_labeling") is not True:
-                        raise ValueError("Judgment-based labeling is disabled in the private glossary.")
-                    projects, tags, unseen = selected_labels(rows, args.labels)
-                    if unseen:
-                        raise ValueError("Label(s) never seen before: " + ", ".join(unseen) + ".")
-                    if "project" not in expected:
-                        if len(projects) > 1:
-                            raise ValueError("Multiple projects selected. Choose one project label.")
-                        if projects:
-                            expected["project"] = projects[0]
-                    if tags:
-                        expected["tags"] = tags
-                elif glossary.get("auto_labeling") is not True:
-                    expected.update(automatic_labels(args.title, rows, glossary, args.project))
+        if args.labels:
+            glossary = read_glossary(glossary_path())
+            if glossary.get("auto_labeling") is not True:
+                raise ValueError("Judgment-based labeling is disabled in the private glossary.")
+            projects, tags, unseen = selected_labels(rows, args.labels)
+            if unseen:
+                raise ValueError("Label(s) never seen before: " + ", ".join(unseen) + ".")
+            if "project" not in expected:
+                if len(projects) > 1:
+                    raise ValueError("Multiple projects selected. Choose one project label.")
+                if projects:
+                    expected["project"] = projects[0]
+            if tags:
+                expected["tags"] = tags
         open_tasks = [row for row in rows if row["status"] in OPEN]
         existing = [row for row in open_tasks if row["description"].casefold() == args.title.casefold()]
         aliases = alias_map({})

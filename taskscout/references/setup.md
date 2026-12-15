@@ -57,20 +57,7 @@ Under `projects`, key entries by the full Taskwarrior project name. `meaning` is
 
 During setup, offer judgment-based labeling if the user has no recorded `auto_labeling` preference. On agreement, set `"auto_labeling": true` in the private glossary. TaskScout then chooses observed labels from their meanings when creating tasks. The existing inventory refresh keeps observed names current.
 
-Existing phrase rules still apply when judgment-based labeling is disabled.
-
-For phrase rules, add an `auto_labels` object to your private `labels.json` to apply your own project and tag conventions when TaskScout creates a task with a verified add tool.
-
-```json
-{
-  "auto_labels": {
-    "projects": {"home.maintenance": ["water heater", "furnace filter"]},
-    "tags": {"errands": ["hardware store"]}
-  }
-}
-```
-
-The helper matches whole phrases in the task title, ignoring case and punctuation. It uses labels already present in Taskwarrior, including historical records. An explicit project takes precedence. If rules match multiple projects, the helper leaves the project unset. Multiple known tags can match one title. The helper includes saved labels in its confirmation. Existing tasks retain their labels. To skip these rules for a new task, request an unlabeled task or pass `--no-auto-labels` to the verified add helper.
+Set the top-level `"auto_labeling": false` to opt out. To skip judgment-based labeling for one new task, request an unlabeled task or pass `--no-auto-labels` to the verified add helper.
 
 ### Lookup aliases
 
