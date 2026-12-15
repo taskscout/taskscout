@@ -24,7 +24,7 @@ The model has a focused job. It interprets the request, chooses a named tool, an
 
 The test system had a 15-core ARM64 CPU, a 16-core integrated GPU, and 48 GB of shared RAM rated at 307 GB/s.
 
-If raw tags appear in a reply, ask TaskScout to check your local model. It can offer a filter for a recognized marker. [Reply filter setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)
+If raw tags appear in a reply, ask TaskScout to check your local model. It can offer a filter for a recognized marker. If you reach LM Studio through an SSH tunnel, point the filter at the tunnel’s local port. [Reply filter setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)
 
 ## Enhanced burndown charts
 

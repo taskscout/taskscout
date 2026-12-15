@@ -2,7 +2,7 @@
 
 Use this check when setting up a new model for TaskScout in OpenCode with LM Studio, or when you see stray control tags in a reply. It sends a short prompt and a fabricated tool result to LM Studio on the local loopback connection. It does not read or update your tasks.
 
-Run `scripts/reply_filter.py` with Python 3.9 or later. Use the underlying LM Studio URL and its model ID, without the `lmstudio/` prefix.
+Run `scripts/reply_filter.py` with Python 3.9 or later. Use the model ID without the `lmstudio/` prefix. Set `--upstream` to the loopback URL that reaches LM Studio directly, before routing through the filter. If LM Studio runs on another machine, use the local port of its SSH tunnel. The examples use port 1234 for a direct local connection.
 
 ```sh
 python3 scripts/reply_filter.py probe --upstream http://127.0.0.1:1234/v1 --model MODEL_ID
@@ -25,6 +25,8 @@ Reuse an existing local filter for this upstream if one is already running. Othe
 ```sh
 python3 scripts/reply_filter.py serve --upstream http://127.0.0.1:1234/v1 --port 1236 --rules /path/to/reply-filter-rules.json
 ```
+
+Use the same upstream URL for `probe` and `serve`. For example, if your SSH tunnel listens on port 1235, pass `--upstream http://127.0.0.1:1235/v1` to both commands and keep the filter listener on port 1236. If an existing filter returns HTTP 502, check its configured upstream and restart the filter service after correcting it.
 
 Before changing OpenCode, probe the listener at `http://127.0.0.1:1236/v1` and verify a clean reply. Back up the OpenCode configuration, then merge `"settings": {"baseURL": "http://127.0.0.1:1236/v1"}` into the matching `providers.lmstudio.models.MODEL_ID` entry. Keep the provider’s default URL and other model settings. Reload OpenCode and verify the selected model with a disposable TaskScout fixture. Restore the previous model URL if validation fails.
 
