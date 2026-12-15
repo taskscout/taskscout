@@ -209,6 +209,14 @@ def main():
         elif args.command == "save":
             result = update(args.name, meaning=args.meaning, intention=args.intention,
                             finish_condition=args.finish_condition)
+            confirmation = [
+                f"Saved `{result['name']}` as a {result['intention']} project.",
+                f"- **Meaning** — {result['meaning']}",
+            ]
+            if finish_condition := result.get("finish_condition"):
+                confirmation.append(f"- **Finish condition** — {finish_condition}")
+            confirmation.insert(1, "")
+            result["reply_to_user"] = "\n".join(confirmation)
         elif args.command == "closeout":
             result = update_closeout(args.name, args.event)
         elif args.command == "snooze-closeout":

@@ -216,7 +216,7 @@ For an explicit project-definition review, pass `review=true` to the tool or add
 
 Save only the definitions the user confirms. Use `save_project_metadata` or `scripts/project_metadata.py save NAME MEANING finite --finish-condition=CONDITION`. For an ongoing project at any depth, pass `perpetual` with no finish condition. For a finite project at any depth, store an observable finish condition. Resolve relative dates to explicit local ISO dates before saving. Preserve any date or timestamp the user supplies. Project metadata is advisory and never gates adding or updating tasks.
 
-After a definition save, give only the tool’s brief acknowledgment unless the user asks to see what was stored.
+After a definition save, render the returned `reply_to_user` as Markdown. It shows the saved meaning, the official intention (`finite` or `perpetual`), and the finish condition when present.
 
 If the user defers a prompt, use `snooze_project_metadata` or `scripts/project_metadata.py snooze NAME --days DAYS` for the affected projects. Use seven days if the user gives no interval. A snoozed project becomes eligible again after the interval if it remains active and still needs a definition.
 

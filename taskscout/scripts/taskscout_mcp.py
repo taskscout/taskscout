@@ -277,13 +277,13 @@ def save_project_metadata(name: str, meaning: str, intention: Literal["finite", 
                           finish_condition: str | None = None) -> dict:
     """Save confirmed project metadata. Use local ISO dates for relative finish dates.
 
-    On success, use reply_to_user alone unless the user asked to see what was stored.
+    On success, render reply_to_user as Markdown. It includes the saved metadata.
     """
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
     response = run(PROJECT_METADATA, "save", *args, "--", name, meaning, intention,
                    key="definition", expected=dict)
     if response["status"] == "ok":
-        response["reply_to_user"] = f"Saved the definition for `{name}`."
+        response["reply_to_user"] = response["definition"].pop("reply_to_user")
     return response
 
 
