@@ -5,6 +5,7 @@ import argparse
 import json
 import subprocess
 import sys
+import unicodedata
 
 from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
 
@@ -15,12 +16,18 @@ def contains(tokens, phrase):
     return any(tokens[i:i + len(phrase)] == phrase for i in range(len(tokens)))
 
 
+def accent_folded_words(text):
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return words("".join(char for char in decomposed if not unicodedata.combining(char)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phrase", help="A title or distinctive phrase")
     parser.add_argument("--status", choices=("completed", "deleted"), help="search closed tasks in this status")
     args = parser.parse_args()
-    phrase = words(args.phrase)
+    query = unicodedata.normalize("NFC", args.phrase)
+    phrase = words(query)
     if not phrase:
         parser.error("phrase must contain at least one word or number")
 
@@ -34,7 +41,8 @@ def main():
         timeout=30,
     )
     tasks = json.loads(result.stdout)
-    matches = [task for task in tasks if contains(words(task["description"]), phrase)]
+    titles = [(task, unicodedata.normalize("NFC", task["description"])) for task in tasks]
+    matches = [task for task, title in titles if contains(words(title), phrase)]
     if not matches:
         try:
             aliases = alias_map(read_glossary(glossary_path()))
@@ -43,9 +51,13 @@ def main():
             aliases = alias_map({})
         if key := alias_key(phrase, aliases):
             matches = [
-                task for task in tasks
-                if (title := alias_key(words(task["description"]), aliases)) and contains(title, key)
+                task for task, title in titles
+                if (alias := alias_key(words(title), aliases)) and contains(alias, key)
             ]
+    if not matches and (folded_phrase := accent_folded_words(query)):
+        matches = [
+            task for task, title in titles if contains(accent_folded_words(title), folded_phrase)
+        ]
     fields = ("uuid", "description", "status", "due", "scheduled", "wait", "end")
     matches = [{key: task[key] for key in fields if key in task} for task in matches]
     print(json.dumps(matches, ensure_ascii=False))

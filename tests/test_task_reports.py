@@ -217,6 +217,30 @@ class ReportTests(unittest.TestCase):
         ))
         self.assertIn("at 00:00", explicit["confirmation"])
 
+    def test_title_lookup_falls_back_to_accent_variants(self):
+        lookup = (sys.executable, str(SCRIPTS / "find_open_tasks.py"))
+        accented = "Update re\u0301sume\u0301"
+        self.add_task(accented)
+        self.assertEqual(
+            [row["description"] for row in json.loads(self.run_command(*lookup, "UPDATE RESUME"))],
+            [accented],
+        )
+        self.add_task("Update resume")
+        self.assertEqual(
+            [row["description"] for row in json.loads(self.run_command(*lookup, "update resume"))],
+            ["Update resume"],
+        )
+        self.assertEqual(
+            [row["description"] for row in json.loads(self.run_command(*lookup, "update résumé"))],
+            [accented],
+        )
+        self.add_task("Review coöperate")
+        self.add_task("Review coóperate")
+        self.assertCountEqual(
+            [row["description"] for row in json.loads(self.run_command(*lookup, "review cooperate"))],
+            ["Review coöperate", "Review coóperate"],
+        )
+
     def test_confirmation_formats_labels_and_timing_in_one_list(self):
         glossary = Path(self.env["TASKRC"]).with_name("labels.json")
         glossary.write_text('{"auto_labeling": true}')
