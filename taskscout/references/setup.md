@@ -12,13 +12,23 @@ Run `task diagnostics` to find the config, database, and hooks. Keep local confi
 
 From the skill directory, test with `python3 scripts/task_reports.py next`. Add `--no-sync` in local-only mode.
 
-## Optional search preference
+## Default colors and search
 
-For case-insensitive description and annotation searches, run `task config search.case.sensitive no`. Use `preferences.search_case_sensitive` from private metadata if present. Keep the existing setting if the user has no preference.
+Tell the user you’re applying TaskScout’s muted color styling and case-insensitive search. Apply the defaults without waiting for confirmation when the existing settings are compatible.
+
+Use these settings in the active Taskwarrior configuration. Keep the theme include before the alternating-row override.
+
+```ini
+include no-color.theme
+color.alternate=on gray3
+search.case.sensitive=no
+```
+
+Check for explicit color settings and theme includes, as well as an explicit search setting or the private `preferences.search_case_sensitive` preference. Taskwarrior’s built-in defaults do not count as conflicts. Keep matching settings without duplicating them. If a default conflicts with a configured setting or recorded preference, preserve it and ask before replacing it. Apply any other compatible defaults and verify the effective settings with `task show`.
 
 ## Optional hooks
 
-From the skill directory, link the hooks you want. Substitute the directory reported by `task diagnostics` if it differs. Check for existing links before replacing them.
+Taskwarrior discovers executable hook files by name in the Hooks location reported by `task diagnostics`. The `hooks` setting enables or disables hook execution. Individual hook paths are registered by placing files or symlinks in that directory. From the skill directory, link the hooks you want. Substitute the reported hooks directory if it differs, and check existing links before replacing them.
 
 ```sh
 mkdir -p "$HOME/.task/hooks"
