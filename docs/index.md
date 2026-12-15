@@ -82,6 +82,6 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 
 ## Methodologies
 
-TaskScout draws on Getting Things Done for next actions and the weekly review, and on personal Kanban for tracking and limiting work in progress.
+TaskScout draws on [Getting Things Done](https://gettingthingsdone.com/what-is-gtd/) for next actions and the weekly review, and on [Personal Kanban](https://personalkanban.com/learn/personal-kanban/) for tracking and limiting work in progress.
 
-The enhanced burndown chart uses Mike Cohn’s approach to show completed work and changes in scope separately. [Mike Cohn’s release burndown bar chart](https://www.stat.cmu.edu/~brian/nynke/726-2021/612%20materials/36-612_Agile%20Estimating%20and%20Planning%20by%20Mike%20Cohn.pdf#page=219)
+TaskScout’s enhanced burndown chart follows [Mike Cohn’s release burndown method](https://www.stat.cmu.edu/~brian/nynke/726-2021/612%20materials/36-612_Agile%20Estimating%20and%20Planning%20by%20Mike%20Cohn.pdf#page=219), showing how much work was completed and how the scope changed.
