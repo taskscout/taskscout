@@ -18,6 +18,14 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
+    "Handle all requested task actions before replying. Use find_open then complete with "
+    "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
+    "For one successful task write, copy reply_to_user as a plain paragraph. "
+    "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
+    "Put any requested draft after the confirmations. "
+    "When a new action is needed for a known existing task, create the new action first, then "
+    "link the existing task to it using link_dependency. For stamps for a card that is already "
+    "on the agenda, Buy stamps is the new action and Mail thank-you card depends on it. "
     "After the verified task confirmation, present any project_definition_prompt as one short "
     "question in a separate paragraph without an Optional prefix. Ground it in the example tasks. If they suggest only "
     "part of the scope, ask for clarification before proposing a finish condition. "
@@ -74,7 +82,9 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         return {"status": "error", "message": str(error)}
     response = {"status": "ok", key: data}
     if key == "task":
-        response["reply_to_user"] = data.pop("confirmation")
+        confirmation = data.pop("confirmation")
+        response["reply_to_user"] = confirmation
+        response["reply_to_user_bullet"] = f"- {confirmation}"
     if helper == WRITE:
         response["project_definition_prompt"] = None
         definitions = run(PROJECT_METADATA, "pending", key="definitions", expected=dict)
@@ -87,7 +97,10 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
 
 @mcp.tool()
 def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
-    """Summarize the agenda.
+    """Summarize the agenda. For a general agenda request, call with no arguments.
+
+    Set full_section only when the user explicitly asks for the complete
+    scheduled or active section.
 
     - Use headings without counts, including Overdue. Put only the plain task description on each bullet.
     - For every truncated section, copy its final `... and N more` bullet
@@ -335,9 +348,18 @@ def pending_label_selection(labels, no_auto_labels):
 
 
 @mcp.tool(name="add")
-def add_undated(title: str, no_auto_labels: bool = False, labels: LabelNames | None = None) -> dict:
+def add_undated(
+    title: Annotated[str, Field(description=(
+        "Concise action. When linking to another task, omit a purpose phrase that only "
+        "names that task. For 'buy stamps for the card', pass 'Buy stamps'."
+    ))],
+    no_auto_labels: bool = False,
+    labels: LabelNames | None = None,
+) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
+    When a new action is needed for a known existing task, follow this add with
+    link_dependency using the newly added task's UUID as prerequisite_uuid.
     A report of completed work never creates a task. When this tool returns
     needs_labels, choose fitting names and call it again with labels, using []
     if none fit. Set no_auto_labels when the user asks to leave the task unlabeled.
@@ -434,7 +456,7 @@ def add_with_details(
 
 @mcp.tool()
 def find_open(title: str) -> dict:
-    """Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
+    """Look up an existing task before completing, renaming, or linking it. Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
     result = run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {
@@ -458,8 +480,10 @@ def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
 
     Use when the user asks for a dependency or the prerequisite is clear from
     the conversation, such as buying stamps for the card they plan to mail.
-    Confirm both UUIDs refer to the intended tasks. Use the returned reply_to_user
-    verbatim, including when listing this action alongside other writes.
+    Wait for the add or lookup results before calling this tool. Pass the task being
+    blocked as uuid and the task it depends on as prerequisite_uuid. Both UUIDs must
+    come from tool results. Copy reply_to_user for a single write. When this is one
+    of multiple writes, copy reply_to_user_bullet into the list of confirmations.
     """
     return run(WRITE, "link-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
@@ -472,7 +496,7 @@ def complete_task(uuid: UUID) -> dict:
 
 @mcp.tool()
 def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
-    """Find completed or deleted tasks for an explicit undo request. Verify the description, status, and date when selecting a UUID. Ask if multiple plausible matches remain."""
+    """Look up a previously completed or deleted task only when the user asks to undo that change. Use find_open for a task the user has just reported finishing. Verify the description, status, and date when selecting a UUID. Ask if multiple plausible matches remain."""
     return run(SCRIPTS / "find_open_tasks.py", "--status", status, "--", title, key="tasks", expected=list)
 
 

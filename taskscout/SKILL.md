@@ -7,6 +7,25 @@ metadata:
 
 # TaskScout
 
+## Mixed requests and write confirmations
+
+For one successful task write, copy its `reply_to_user` as a plain paragraph. For two or more successful task writes in the same turn, copy each `reply_to_user_bullet` verbatim into one Markdown list in action order. If the tool only supplies `reply_to_user`, prefix it with `- `. Use consecutive list items with no blank lines between them. Count only writes that succeeded. Put requested material such as a draft after the confirmations, separated by a blank line.
+
+In a mixed request, identify each action before calling any tools. Carry out the writes in order and wait for each result before using its UUID in another call. For a new dependency, leave the purpose clause out of the new title when it only names the task being linked. For example, “Remind me to buy stamps for the card” creates `Buy stamps` and links it to the existing card task.
+
+When the user names an existing task that needs the new task, the request includes a dependency even without the words “link” or “depends on.” For “I paid that bill. Remind me to buy stamps for the card. Please draft the note,” expect three successful write confirmations before the draft.
+
+1. Call `find_open` for “Pay electricity bill” and complete the verified match using its UUID. Use `find_closed` only for undo.
+2. Call `add` with `{"title":"Buy stamps"}`. Save the new stamp UUID from the successful result.
+3. Look up “Mail thank-you card” with `find_open`. With both verified UUIDs in hand, call `link_dependency` with the card UUID as `uuid` and the stamp UUID as `prerequisite_uuid`. Never pass a placeholder UUID.
+4. Use the three tool confirmations as bullets. For these task titles the result would be:
+
+   - Completed and synced *Pay electricity bill*.
+   - Added and synced *Buy stamps*.
+   - *Mail thank-you card* — depends on: *Buy stamps*.
+
+   If you have only the completion and add confirmations, the dependency step is still pending. Draft the note below the verified confirmations.
+
 Use the `task` CLI for personal tasks, reminders, and goals unless the user requests another service. Treat vague next-step or agenda questions as likely Taskwarrior requests unless the context points elsewhere. Choose the report or reports that answer the question. Execute `task` directly with an executable path and argument array. Use the host’s direct execution tool, or Node’s `execFile` where available. If direct execution is unavailable, report that limitation.
 
 Create the task with the information the user supplies. Leave omitted dates, times, deadlines, and priority unset. Apply only established project and tag conventions or user-approved automatic label rules. Ask only if missing or ambiguous information is necessary to perform the requested action. For “Remind me to call the dentist” with no timing, add the undated task “Call the dentist” and confirm it as a task.
@@ -15,7 +34,7 @@ When asked to set up Taskwarrior or TaskScout, use the [setup reference](referen
 
 During OpenCode and LM Studio model setup, or when the user reports raw control markers, run the [local reply check](references/local-model-replies.md). Probe the selected model with synthetic data. If a known empty marker appears, offer to configure a filter for that model. Apply it only after approval. Leave unknown markers available for diagnosis.
 
-When the dedicated TaskScout MCP tools are available, prefer them for agenda, next tasks, ordinary adds, rename, and completion. Use TaskScout’s `add` tool when the user gives no timing, even for “remind me.” Use `add_with_details` for dates or prerequisites. For a rename, get the verified UUID from `find_open` and pass it to `rename`. For completion, pass the verified UUID to `complete`. Clients may prefix tool names with the server name. For a single successful write, reply with the returned `reply_to_user` text verbatim. Stop on sync failure. For other operations, use the workflows below.
+When the dedicated TaskScout MCP tools are available, prefer them for agenda, next tasks, ordinary adds, rename, and completion. Use TaskScout’s `add` tool when the user gives no timing, even for “remind me.” Use `add_with_details` for dates or prerequisites. For a rename, get the verified UUID from `find_open` and pass it to `rename`. For completion, pass the verified UUID to `complete`. Clients may prefix tool names with the server name. Stop on sync failure. For other operations, use the workflows below.
 
 Create a task only when the user asks for a new entry or the context clearly implies one. “I finished,” “I played,” and “I’ve now registered” report past work. For these, find the existing task first and mark it complete by its verified UUID. Search by action and subject when known. A single match on a topic word is insufficient if the stored action could differ from what the user did. Ask a short clarifying question if the action or occurrence remains unclear. When the user says “today’s,” check the due or scheduled date in their time zone. If the only active occurrence is dated differently, surface that date before completing it. Never add a task or rename it with “(done)” to record completion. If the first lookup is empty, use the exact title from the conversation or try one distinctive phrase. If that also returns no match, say so and stop. If several records could match, ask which one.
 
