@@ -76,9 +76,9 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 - **Repeat work on your terms.** Use a fixed schedule or chained recurrence, like getting a haircut three weeks after your last one.
 - **See what needs attention.** Get today’s agenda with a rotating sample of overdue tasks. Use the weekly review to catch deferred work and projects that need a next action.
 - **Unicode-aware task lookup.** TaskScout extends Taskwarrior’s search to match across accents and capitalization. Search for “résumé” or “resume” to find tasks written either way.
-- **Works alongside the Taskwarrior CLI.** TaskScout and the CLI share the same task database, so changes you make in either are visible in both. I often use the CLI at my desk. TaskScout is especially handy when I’m on the go or when a task comes up in a conversation I’m already having with an AI assistant.
 - **Browse projects and tags.** See task counts and project completion criteria.
 - **Find out if you’re catching up.** A burndown chart shows whether your backlog is shrinking and when it might clear.
+- **Works alongside the Taskwarrior CLI.** Both share the same task database. I often use the CLI at my desk and TaskScout on the go or mid-conversation.
 
 ## Methodologies
 
