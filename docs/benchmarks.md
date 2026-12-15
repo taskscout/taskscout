@@ -1,6 +1,8 @@
 # Local benchmarks
 
-OpenCode tests ran one model at a time on a 15-core ARM64 CPU with a 16-core GPU and 48 GB of shared RAM. The inference budget was 24 GB. Writes used disposable Taskwarrior databases and a separate sync replica. Peak memory was unmeasured.
+TaskScout includes a model evaluation script for OpenCode. It runs sample requests against a disposable Taskwarrior database and checks task changes against a separate sync replica. The results below cover Swift-Qwen4 and Gemma 4 26B.
+
+Tests ran one model at a time on a 15-core ARM64 CPU with a 16-core GPU and 48 GB of shared RAM. The inference budget was 24 GB. Peak memory was unmeasured.
 
 One session started at about 10K input tokens with instructions and tools loaded, so an 8K context was too small for that setup.
 
@@ -25,4 +27,6 @@ The 21 ordinary requests took a median of **12.8 seconds** (5.9–43.6 seconds).
 
 In a separate run, Gemma 4 26B A4B QAT (4-bit MLX) with the packaged tools and reply filter took **2.6–6.9 seconds** per request. All eight requests used the intended tools. Replica checks verified dates, a rename, and a dependency chain. Gemma stopped on simulated sync failure.
 
-[Run the model evaluation](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/model-evaluation.md)
+## Run your own evaluation
+
+Use the evaluation script bundled with TaskScout to test a model of your choice in OpenCode. [Model evaluation guide](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/model-evaluation.md)
