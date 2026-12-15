@@ -133,6 +133,22 @@ def edit_glossary():
             Path(staged.name).unlink(missing_ok=True)
 
 
+def save_tag_meaning(name, meaning, *, inferred=False):
+    meaning = meaning.strip()
+    if not name.strip() or not meaning:
+        raise ValueError("Provide a tag name and a meaning.")
+    with edit_glossary() as glossary:
+        entry = glossary.get("tags", {}).get(name)
+        if not isinstance(entry, dict) or entry.get("observed") is not True:
+            raise ValueError("Choose an observed tag from the private glossary.")
+        if inferred and glossary.get("auto_labeling") is not True:
+            raise ValueError("Automatic labeling is disabled in the private glossary.")
+        if inferred and (entry.get("meaning") or "").strip():
+            return {"name": name, "meaning": entry["meaning"], "saved": False}
+        entry["meaning"] = meaning
+    return {"name": name, "meaning": meaning, "saved": True}
+
+
 def closeout_cycle(rows):
     if any(row["status"] in OPEN_STATUSES for row in rows):
         return None
@@ -190,6 +206,10 @@ def main():
     save.add_argument("meaning")
     save.add_argument("intention", choices=("finite", "perpetual"))
     save.add_argument("--finish-condition")
+    tag = commands.add_parser("save-tag")
+    tag.add_argument("name")
+    tag.add_argument("meaning")
+    tag.add_argument("--inferred", action="store_true")
     closeout = commands.add_parser("closeout")
     closeout.add_argument("name")
     closeout.add_argument("event")
@@ -217,6 +237,8 @@ def main():
                 confirmation.append(f"- **Finish condition** — {finish_condition}")
             confirmation.insert(1, "")
             result["reply_to_user"] = "\n".join(confirmation)
+        elif args.command == "save-tag":
+            result = save_tag_meaning(args.name, args.meaning, inferred=args.inferred)
         elif args.command == "closeout":
             result = update_closeout(args.name, args.event)
         elif args.command == "snooze-closeout":

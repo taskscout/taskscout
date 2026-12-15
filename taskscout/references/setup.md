@@ -59,6 +59,10 @@ During setup, offer judgment-based labeling if the user has no recorded `auto_la
 
 Set the top-level `"auto_labeling": false` to opt out. To skip judgment-based labeling for one new task, request an unlabeled task or pass `--no-auto-labels` to the verified add helper.
 
+### Tag meanings
+
+When judgment-based labeling is enabled, TaskScout can save a missing tag meaning in the private glossary when observed usage supports a definition that will help with future labeling. Tags with unclear or self-explanatory meanings can stay undefined. To supply or correct one, tell TaskScout what the tag means. Inferred definitions fill empty meanings and preserve any saved definition.
+
 ### Lookup aliases
 
 After you approve a wording match, TaskScout can remember the equivalent action in the private glossary. For example, to associate “put away” with “file”:

@@ -41,6 +41,9 @@ mcp = FastMCP("taskscout", instructions=(
     "a blank line on each side) before a brief report follow-up. Omit the rule if there is no follow-up. "
     "For weekly review closeouts, show the finish conditions in the report and ask about them in the aside. "
     "Call the metadata tools only if the user chooses to act. "
+    "When automatic labeling is enabled, save a missing tag meaning with save_tag_meaning and inferred=true "
+    "if observed usage already available supports a useful definition. For an add, wait for a successful task write. "
+    "Skip guesses, redundant definitions, and prompts for tag meanings. "
     "Use inline code for project names in metadata replies. Keep closeout event tokens out of user-facing text."
 ))
 SCRIPTS = Path(__file__).resolve().parent
@@ -306,6 +309,23 @@ def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str 
                    key="inventory", expected=dict)
     if response["status"] == "ok":
         response["reply_to_user"] = response["inventory"].pop("reply_to_user")
+    return response
+
+
+@mcp.tool()
+def save_tag_meaning(name: str, meaning: str, inferred: bool) -> dict:
+    """Save a plain-language meaning for an observed tag in the private glossary.
+
+    Use inferred=true when automatic labeling is enabled and actual tag usage
+    supports a meaning that helps choose the tag in future. Skip ambiguous tags
+    and meanings that only restate the tag name. Inference fills empty meanings.
+    Use inferred=false only when the user explicitly supplies or corrects a meaning.
+    """
+    args = ["--inferred"] if inferred else []
+    response = run(PROJECT_METADATA, "save-tag", *args, "--", name, meaning,
+                   key="tag", expected=dict)
+    if response["status"] == "ok" and response["tag"]["saved"]:
+        response["reply_to_user"] = f"Saved the meaning for `+{name}` — {response['tag']['meaning']}"
     return response
 
 
