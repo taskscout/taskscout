@@ -11,7 +11,9 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
-from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp, verified_timing
+from task_dates import (
+    DAY_HELP, confirmation, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
+)
 from task_titles import validate_write_title
 
 TASK = "task"
@@ -111,14 +113,17 @@ def selected_labels(rows, requested):
 
 def print_verified(row, action, zone=None, *, date_only=()):
     timing = verified_timing(row, zone)
-    message = confirmation(action, row["description"], timing, zone, date_only=date_only)
-    if action == "Added and synced" or action == "Found and verified after sync":
-        labels = ([f'project {row["project"]}'] if row.get("project") else [])
-        labels.extend(f"+{tag}" for tag in row.get("tags", ()))
-        if labels:
-            message += " Labels applied or already present: " + ", ".join(labels) + "."
+    labels = []
+    if action in {"Added and synced", "Found and verified after sync"}:
+        if project := row.get("project"):
+            labels.append(f"project: `{project}`")
+        if tags := row.get("tags"):
+            formatted_tags = " ".join(f"`+{tag}`" for tag in tags)
+            labels.append(f"tags: {formatted_tags}")
+    message = confirmation(action, row["description"], timing, zone, date_only=date_only, labels=labels)
     if row.get("unblocked"):
-        message += " Newly unblocked " + ", ".join(f'“{title}”' for title in row["unblocked"]) + "."
+        unblocked = ", ".join(task_title_in_prose(title) for title in row["unblocked"])
+        message += f" Newly unblocked {unblocked}."
     print(json.dumps({
         **row,
         **timing,
@@ -274,7 +279,10 @@ def main():
                 raise ValueError("The prerequisite link could not be verified after sync.")
             print(json.dumps({
                 **row,
-                "confirmation": f'“{row["description"]}” now waits for “{prerequisite["description"]}”.',
+                "confirmation": (
+                    f'{task_title_in_prose(row["description"])} '
+                    f'depends on {task_title_in_prose(prerequisite["description"])}.'
+                ),
             }, ensure_ascii=False))
             return
         if args.operation == "done":

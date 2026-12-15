@@ -18,12 +18,17 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
-    "After a task write, present any project_definition_prompt as one optional "
-    "question in the response. Ground the question in the example tasks. If they suggest only "
+    "After the verified task confirmation, present any project_definition_prompt as one short "
+    "question in a separate paragraph without an Optional prefix. Ground it in the example tasks. If they suggest only "
     "part of the scope, ask for clarification before proposing a finish condition. "
-    "For closeout entries in a weekly review, show their finish conditions and offer confirmation "
-    "or snooze. Call the metadata tools only if the user chooses to act. "
-    "Keep closeout event tokens out of user-facing text."
+    "Use plain task descriptions in ordinary lists. Italicize task titles in prose and dependency references. "
+    "Start with the requested report. Keep required details in compact fields with each task. "
+    "Omit fields without applicable values. Separate inline-code tags with spaces. "
+    "Label blocked_by as depends on and show its open prerequisite titles. "
+    "Put follow-up questions and offers in a short standalone paragraph without an Optional prefix. "
+    "For weekly review closeouts, show the finish conditions in the report and ask about them in the aside. "
+    "Call the metadata tools only if the user chooses to act. "
+    "Use inline code for project names in metadata replies. Keep closeout event tokens out of user-facing text."
 ))
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
@@ -82,7 +87,7 @@ def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
     - Use headings without counts, including Overdue. Put one task on each bullet.
     - For every truncated section, copy its final `... and N more` bullet
       from overflow_bullets instead of showing a total. A single extra task is shown directly.
-    - End with one sentence offering one specific action for one listed task.
+    - After the list, offer one specific action for one listed task in a standalone paragraph.
       Give no alternatives or general offer.
     - Keep task UUIDs for follow-ups and out of the reply.
 
@@ -234,10 +239,16 @@ def pending_project_metadata(review: bool = False) -> dict:
 @mcp.tool()
 def save_project_metadata(name: str, meaning: str, intention: Literal["finite", "perpetual"],
                           finish_condition: str | None = None) -> dict:
-    """Save a user-confirmed project purpose and intention in the private glossary."""
+    """Save confirmed project metadata. Use local ISO dates for relative finish dates.
+
+    On success, use reply_to_user alone unless the user asked to see what was stored.
+    """
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
-    return run(PROJECT_METADATA, "save", *args, "--", name, meaning, intention,
-               key="definition", expected=dict)
+    response = run(PROJECT_METADATA, "save", *args, "--", name, meaning, intention,
+                   key="definition", expected=dict)
+    if response["status"] == "ok":
+        response["reply_to_user"] = f"Saved the definition for `{name}`."
+    return response
 
 
 @mcp.tool()
@@ -346,7 +357,7 @@ def add_with_details(
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
-    On success, return reply_to_user verbatim before any optional project definition prompt.
+    On success, return reply_to_user verbatim before any separate project definition question.
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """

@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -70,6 +71,20 @@ def pending(review=False):
     }
 
 
+def resolve_finish_condition(condition, today=None):
+    ambiguous_year_end = re.fullmatch(
+        r"(?:by |at )?(?:eoy|(?:the )?end of (?:the |this )?(?:calendar )?year(?: \(eoy\))?)\.?",
+        condition,
+        flags=re.IGNORECASE,
+    )
+    if not ambiguous_year_end:
+        return condition
+    if today is None:
+        zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
+        today = datetime.now(ZoneInfo(zone_name) if zone_name else None).date()
+    return f"End of day on {date(today.year, 12, 31).isoformat()}"
+
+
 def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_days=None):
     if not name.strip():
         raise ValueError("Provide a project name.")
@@ -78,7 +93,7 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
             raise ValueError("Snooze for at least one day.")
     else:
         meaning = (meaning or "").strip()
-        finish_condition = (finish_condition or "").strip()
+        finish_condition = resolve_finish_condition((finish_condition or "").strip())
         if not meaning or intention not in ("finite", "perpetual"):
             raise ValueError("Provide a purpose and a finite or perpetual intention.")
         if (intention == "finite") != bool(finish_condition):

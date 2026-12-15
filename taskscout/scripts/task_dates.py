@@ -1,6 +1,7 @@
 """Resolve date-only Taskwarrior fields and format verified local times."""
 
 from datetime import date, datetime, time, timedelta, timezone
+import re
 
 TASK_TIMESTAMP = "%Y%m%dT%H%M%SZ"
 DAY_HELP = "today, tomorrow, a weekday name, eoy, or YYYY-MM-DD"
@@ -51,9 +52,18 @@ def verified_timing(row, zone):
     }
 
 
-def confirmation(action, title, timing, zone=None, *, now=None, date_only=()):
+def task_title_in_prose(title):
+    escaped = re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", title)
+    return f"*{escaped}*"
+
+
+def confirmation(action, title, timing, zone=None, *, now=None, date_only=(), labels=()):
     today = (now or datetime.now(zone)).astimezone(zone).date() if zone else None
-    result = f'{action} “{title}”.'
+    result = f"{action} {task_title_in_prose(title)}"
+    if labels:
+        result += " — " + "; ".join(labels)
+    if not labels or timing.get("due_local") or timing.get("wait_local"):
+        result += "."
     for field, label in (("due_local", "Deadline"), ("wait_local", "Reminder")):
         if value := timing.get(field):
             local = datetime.fromisoformat(value)
