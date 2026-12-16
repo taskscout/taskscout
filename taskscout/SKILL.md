@@ -30,7 +30,7 @@ Use the `task` CLI for personal tasks, reminders, and goals unless the user requ
 
 Create the task with the information the user supplies. Leave omitted dates, times, deadlines, and priority unset. Apply only established project and tag conventions or user-approved automatic label rules. Ask only if missing or ambiguous information is necessary to perform the requested action. For “Remind me to call the dentist” with no timing, add the undated task “Call the dentist” and confirm it as a task.
 
-When asked to set up Taskwarrior or TaskScout, use the [setup reference](references/setup.md). Check what is installed and preserve working configuration. Tell the user before applying the standard color and case-insensitive search defaults. Apply compatible defaults without pausing. Ask before replacing conflicting settings. Apply other optional settings only when the user requests them or has recorded a preference for them. Install missing prerequisites where authorized. Use the requested sync backend or ask which to use if none is configured, offering WingTask first and local-only as an option. Have the user enter credentials privately. Verify the setup with a read-only report and explain any steps the user needs to complete.
+When asked to set up Taskwarrior or TaskScout, use the [setup reference](references/setup.md). Check what is installed and preserve working configuration. Tell the user before applying the standard color and case-insensitive search defaults. Apply compatible defaults without pausing. Ask before replacing conflicting settings. Apply other optional settings only when the user requests them. Install missing prerequisites where authorized. Use the requested sync backend or ask which to use if none is configured, offering WingTask first and local-only as an option. Have the user enter credentials privately. Verify the setup with a read-only report and explain any steps the user needs to complete.
 
 During OpenCode and LM Studio model setup, or when the user reports raw control markers, run the [local reply check](references/local-model-replies.md). Probe the selected model with synthetic data. If a known empty marker appears, offer to configure a filter for that model. Apply it only after approval. Leave unknown markers available for diagnosis.
 
@@ -43,6 +43,8 @@ Title lookup tries the entered spelling and lookup aliases before matching witho
 When the user confirms that two action phrases refer to the same task, offer to remember the wording as a [private lookup alias](references/setup.md#private-label-metadata). Save it only after the user approves that alias. Use `save_alias` or run `scripts/lookup_aliases.py PREFERRED ALIAS`. Store action phrases only. Use aliases to find candidates and verify the person, subject, and UUID before acting.
 
 ## Reply conventions
+
+Use the presentation conventions in this skill by default. Follow any formatting the user requests for the current reply.
 
 Format project names as inline code in user-facing text, for example `school.grade5.sem1`.
 
@@ -200,7 +202,7 @@ Give the requested result first, including any verification details. Put any pos
 
 Keep subtask titles short and understandable on their own. Include enough parent context to identify the work, using a compact format such as “Portfolio: Math.” Preserve exact titles supplied by the user.
 
-Preserve exact titles supplied by the user. Follow the user's [private style and label metadata](references/setup.md#private-label-metadata) when configured. By default, write concise imperative titles with an initial capital. Prefer `&` where natural.
+Preserve exact titles supplied by the user. Follow the user's [private task naming and labeling conventions](references/setup.md#private-label-metadata) when configured. By default, write concise imperative titles with an initial capital. Prefer `&` where natural.
 
 Reuse an existing project when the match is clear. Before choosing automatic labels for a new task, call `labels` if available or consult the [private glossary](references/setup.md#automatic-labels). When enabled, use the meanings to choose one fitting project and any fitting tags. Pass their names as `labels` to the add tool or repeated `--labels` to the helper. When the add tool returns `needs_labels`, it has made no write. Call it again with the same task details and the chosen `labels`. Pass `labels: []` if none fit. If label choices are unavailable, continue with the requested task details. For an explicitly unlabeled task, pass `no_auto_labels` to the add tool or `--no-auto-labels` to the helper. Ask before introducing a label and include assigned labels when confirming a new task.
 
@@ -212,7 +214,7 @@ With automatic labeling enabled, save a missing meaning when tag usage already a
 
 When advising on a taxonomy, offer two levels as a starting point: top-level domains for ongoing responsibilities and dotted subprojects for work with a finish condition. Follow the user’s own conventions and intended lifetime at every level. Use tags for topics or activities across projects. Favor short, readable, consistent names. Use the user's preferred language, abbreviations, and number style. Check proposed names against existing projects and tags, including historical records. When proposing a new subproject, offer a finish condition if it fits the user’s conventions.
 
-Before a recategorization, show the old-to-new mapping and which tasks it affects. Keep task details, dependencies, and recurrence intact. Leave historical tasks as they are unless the user asks to migrate them. Keep personal vocabulary and style preferences in private metadata. Inventory refreshes can record observed labels and preserve existing meanings. Leave unknown meanings unset.
+Before a recategorization, show the old-to-new mapping and which tasks it affects. Keep task details, dependencies, and recurrence intact. Leave historical tasks as they are unless the user asks to migrate them. Store the user's naming and labeling conventions in private metadata. Inventory refreshes can record observed labels and preserve existing meanings. Leave unknown meanings unset.
 
 ## Project definition prompts
 

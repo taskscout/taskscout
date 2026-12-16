@@ -24,7 +24,7 @@ color.alternate=on gray3
 search.case.sensitive=no
 ```
 
-Check for explicit color settings and theme includes, as well as an explicit search setting or the private `preferences.search_case_sensitive` preference. Taskwarrior’s built-in defaults do not count as conflicts. Keep matching settings without duplicating them. If a default conflicts with a configured setting or recorded preference, preserve it and ask before replacing it. Apply any other compatible defaults and verify the effective settings with `task show`.
+Check the active Taskwarrior configuration for explicit color settings, theme includes, and a search setting. Taskwarrior’s built-in defaults do not count as conflicts. Keep matching settings without duplicating them. If a default conflicts with an explicit setting, preserve the setting and ask before replacing it. Apply any other compatible defaults and verify the effective settings with `task show`.
 
 ## Optional hooks
 
@@ -44,7 +44,7 @@ For [automatic completion](auto-completion.md), also run `task config uda.autodo
 
 ## Private label metadata
 
-Create a private `labels.json` with `{"preferences": {}, "projects": {}, "tags": {}}`. Use `$XDG_CONFIG_HOME/taskscout/` or `~/.config/taskscout/`, or set `TASKSCOUT_LABELS` to the file path.
+Create a private `labels.json` with `{"preferences": {}, "projects": {}, "tags": {}}`. Use `$XDG_CONFIG_HOME/taskscout/` or `~/.config/taskscout/`, or set `TASKSCOUT_LABELS` to the file path. Use `preferences` only for the user's conventions for naming tasks, projects, and tags and assigning labels. Examples include capitalization, abbreviations, and when to use a project or a tag.
 
 Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `python3 hooks/on-exit-skill-labels --refresh`. The hook refreshes the inventory after sync, or after writes in local-only mode. Your meanings and preferences stay in the private file.
 
