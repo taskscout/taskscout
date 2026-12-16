@@ -166,7 +166,7 @@ python3 scripts/task_reports.py weekly
 
 Resolve the script path relative to this skill and pass its absolute path to Python. Append `--no-sync` for local-only use. For a focused agenda, pass `--reports` with the requested sections, such as `--reports scheduled due`. Pass `--project`, `--tag`, or `--limit` when requested. The limit applies to next actions. Resolve project and tag names using the user’s adopted vocabulary. If the command fails, report the error.
 
-For the standalone next-action report, show the overdue count above the returned tasks. If there is no capacity warning and you can offer a concrete step toward doing a listed task, send that offer after the divider.
+For the standalone next-action report, show the overdue count above the returned tasks. If there is no capacity warning and you can offer a concrete step toward doing a listed task, make one offer for one task after the divider.
 
 ### Task history and burndown
 
@@ -200,7 +200,9 @@ Give the requested result first, including any verification details. Put any pos
 
 Keep subtask titles short and understandable on their own. Include enough parent context to identify the work, using a compact format such as “Portfolio: Math.” Preserve exact titles supplied by the user.
 
-Use concise imperative titles and preserve exact titles supplied by the user. Follow the user's [private style and label metadata](references/setup.md#private-label-metadata) when configured. Reuse an existing project when the match is clear. Before choosing automatic labels for a new task, call `labels` if available or consult the [private glossary](references/setup.md#automatic-labels). When enabled, use the meanings to choose one fitting project and any fitting tags. Pass their names as `labels` to the add tool or repeated `--labels` to the helper. When the add tool returns `needs_labels`, it has made no write. Call it again with the same task details and the chosen `labels`. Pass `labels: []` if none fit. If label choices are unavailable, continue with the requested task details. For an explicitly unlabeled task, pass `no_auto_labels` to the add tool or `--no-auto-labels` to the helper. Ask before introducing a label and include assigned labels when confirming a new task.
+Preserve exact titles supplied by the user. Follow the user's [private style and label metadata](references/setup.md#private-label-metadata) when configured. By default, write concise imperative titles with an initial capital. Prefer `&` where natural.
+
+Reuse an existing project when the match is clear. Before choosing automatic labels for a new task, call `labels` if available or consult the [private glossary](references/setup.md#automatic-labels). When enabled, use the meanings to choose one fitting project and any fitting tags. Pass their names as `labels` to the add tool or repeated `--labels` to the helper. When the add tool returns `needs_labels`, it has made no write. Call it again with the same task details and the chosen `labels`. Pass `labels: []` if none fit. If label choices are unavailable, continue with the requested task details. For an explicitly unlabeled task, pass `no_auto_labels` to the add tool or `--no-auto-labels` to the helper. Ask before introducing a label and include assigned labels when confirming a new task.
 
 ### Tag meanings
 
