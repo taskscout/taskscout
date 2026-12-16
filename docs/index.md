@@ -82,13 +82,13 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 
 ### Deadlines
 
-TaskScout improves on [Taskwarrior’s naïve interpretation](https://taskwarrior.org/docs/dates/) of date-only deadlines. Taskwarrior’s `due:friday` means `00:00` Friday. TaskScout’s “due Friday” gives you **all of Friday to finish**, setting the deadline to `23:59:59` local time and showing just the date.
+TaskScout improves how date-only deadlines are interpreted. Whereas Taskwarrior’s `due:friday` sets a deadline at the *start* of Friday, TaskScout’s “due Friday” gives you until the *end* of Friday to finish. It saves the deadline as `23:59:59` local time but shows only the date.
 
-Date-only reminders and scheduled starts use `00:00` (Taskwarrior-style, because here it makes sense). If you specify a time, TaskScout saves and shows it.
+A date-only *reminder* or *scheduled start*, on the other hand, takes effect at the start of the day.
 
 ## Methodologies
 
-TaskScout draws on [Getting Things Done](https://gettingthingsdone.com/what-is-gtd/) for next actions and the weekly review, and on [Personal Kanban](https://personalkanban.com/learn/personal-kanban/) for tracking and limiting work in progress.
+TaskScout draws on Getting Things Done for next actions and the weekly review, and on Personal Kanban for tracking and limiting work in progress.
 
 When you ask what to work on next, TaskScout uses [Taskwarrior’s urgency scoring](https://taskwarrior.org/docs/urgency/) to weigh factors such as approaching deadlines, priority, and whether finishing a task would unblock other work.
 
