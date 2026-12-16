@@ -42,6 +42,9 @@ mcp = FastMCP("taskscout", instructions=(
     "a blank line on each side) before a brief report follow-up. Omit the rule if there is no follow-up. "
     "For weekly review closeouts, show the finish conditions in the report and ask about them in the aside. "
     "Call the metadata tools only if the user chooses to act. "
+    "For a metadata correction, resolve the exact existing project or tag using the prior exchange "
+    "and list_labels when needed. Apply a short correction to the preceding label or field when "
+    "the match is unique, and preserve the other confirmed fields. "
     "When automatic labeling is enabled, save a missing tag meaning with save_tag_meaning and inferred=true "
     "if observed usage already available supports a useful definition. For an add, wait for a successful task write. "
     "Skip guesses, redundant definitions, and prompts for tag meanings. "
@@ -277,14 +280,23 @@ def pending_project_metadata(review: bool = False) -> dict:
 
 
 @mcp.tool()
-def save_project_metadata(name: str, meaning: str, intention: Literal["finite", "perpetual"],
+def save_project_metadata(name: str, meaning: str | None = None,
+                          intention: Literal["finite", "perpetual"] | None = None,
                           finish_condition: str | None = None) -> dict:
-    """Save confirmed project metadata. Use local ISO dates for relative finish dates.
+    """Save metadata for an exact existing Taskwarrior project.
+
+    For corrections, pass only the changed fields. If the user corrects the project
+    name from the previous turn, pass the verified existing name and carry forward
+    the user's previous metadata change. Ask only if the target or change is still
+    ambiguous after checking. Use local ISO dates for relative finish dates.
 
     On success, render reply_to_user as Markdown. It includes the saved metadata.
     """
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
-    response = run(PROJECT_METADATA, "save", *args, "--", name, meaning, intention,
+    if intention is not None:
+        args.append(f"--intention={intention}")
+    fields = [] if meaning is None else [meaning]
+    response = run(PROJECT_METADATA, "save", *args, "--", name, *fields,
                    key="definition", expected=dict)
     if response["status"] == "ok":
         response["reply_to_user"] = response["definition"].pop("reply_to_user")
@@ -315,7 +327,7 @@ def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str 
 
 @mcp.tool()
 def save_tag_meaning(name: str, meaning: str, inferred: bool) -> dict:
-    """Save a plain-language meaning for an observed tag in the private glossary.
+    """Save a plain-language meaning for an exact tag used on a Taskwarrior task.
 
     Use inferred=true when automatic labeling is enabled and actual tag usage
     supports a meaning that helps choose the tag in future. Skip ambiguous tags

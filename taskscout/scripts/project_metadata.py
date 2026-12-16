@@ -20,13 +20,17 @@ from lookup_aliases import glossary_path, read_glossary
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
 
 
+def task_rows(*filters):
+    return json.loads(subprocess.check_output(
+        ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", *filters, "export"],
+        text=True, stderr=subprocess.PIPE, timeout=30,
+    ))
+
+
 def pending(review=False):
     limit = 3 if review else 1
     projects = read_glossary(glossary_path()).get("projects", {})
-    rows = json.loads(subprocess.check_output(
-        ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "export"],
-        text=True, stderr=subprocess.PIPE, timeout=30,
-    ))
+    rows = task_rows()
     now = datetime.now(timezone.utc).timestamp()
     first_entries = {}
     for row in rows:
@@ -88,20 +92,28 @@ def resolve_finish_condition(condition, today=None):
 def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_days=None):
     if not name.strip():
         raise ValueError("Provide a project name.")
-    if snooze_days is not None:
-        if snooze_days < 1:
-            raise ValueError("Snooze for at least one day.")
-    else:
-        meaning = (meaning or "").strip()
-        finish_condition = resolve_finish_condition((finish_condition or "").strip())
-        if not meaning or intention not in ("finite", "perpetual"):
-            raise ValueError("Provide a purpose and a finite or perpetual intention.")
-        if (intention == "finite") != bool(finish_condition):
-            raise ValueError("Supply a finish condition only for a finite project.")
+    if snooze_days is not None and snooze_days < 1:
+        raise ValueError("Snooze for at least one day.")
+    if snooze_days is None and all(value is None for value in (meaning, intention, finish_condition)):
+        raise ValueError("Provide at least one project metadata field to update.")
+    if not any(row.get("project") == name for row in task_rows("project.is:" + name)):
+        raise ValueError(f"No task uses project {name!r}. Look up the exact existing project name.")
 
     with edit_glossary() as glossary:
         entry = glossary.setdefault("projects", {}).setdefault(name, {})
+        entry["observed"] = True
         if snooze_days is None:
+            meaning = entry.get("meaning", "") if meaning is None else meaning.strip()
+            previous_intention = entry.get("intention")
+            if finish_condition is not None:
+                finish_condition = resolve_finish_condition(finish_condition.strip())
+            elif intention is None or intention == previous_intention:
+                finish_condition = entry.get("finish_condition", "")
+            intention = previous_intention if intention is None else intention
+            if not meaning or intention not in ("finite", "perpetual"):
+                raise ValueError("Provide a purpose and a finite or perpetual intention.")
+            if (intention == "finite") != bool(finish_condition):
+                raise ValueError("Supply a finish condition only for a finite project.")
             entry.update(meaning=meaning, intention=intention)
             entry.pop("prompt_after", None)
             entry.pop("finish_condition", None)
@@ -137,15 +149,15 @@ def save_tag_meaning(name, meaning, *, inferred=False):
     meaning = meaning.strip()
     if not name.strip() or not meaning:
         raise ValueError("Provide a tag name and a meaning.")
+    if not any(name in row.get("tags", ()) for row in task_rows()):
+        raise ValueError(f"No task uses tag {name!r}. Look up the exact existing tag name.")
     with edit_glossary() as glossary:
-        entry = glossary.get("tags", {}).get(name)
-        if not isinstance(entry, dict) or entry.get("observed") is not True:
-            raise ValueError("Choose an observed tag from the private glossary.")
         if inferred and glossary.get("auto_labeling") is not True:
             raise ValueError("Automatic labeling is disabled in the private glossary.")
+        entry = glossary.setdefault("tags", {}).setdefault(name, {})
         if inferred and (entry.get("meaning") or "").strip():
             return {"name": name, "meaning": entry["meaning"], "saved": False}
-        entry["meaning"] = meaning
+        entry.update(meaning=meaning, observed=True)
     return {"name": name, "meaning": meaning, "saved": True}
 
 
@@ -176,10 +188,7 @@ def update_closeout(name, event, *, snooze=False, days=None, until=None):
         entry = glossary.get("projects", {}).get(name, {})
         if entry.get("intention") != "finite" or not entry.get("finish_condition", "").strip():
             raise ValueError("That project closeout is no longer current.")
-        rows = json.loads(subprocess.check_output(
-            ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "project.is:" + name, "export"],
-            text=True, stderr=subprocess.PIPE, timeout=30,
-        ))
+        rows = task_rows("project.is:" + name)
         cycle = closeout_cycle([row for row in rows if row.get("project") == name])
         if cycle is None or event not in cycle[1:]:
             raise ValueError("That project closeout is no longer current.")
@@ -203,8 +212,9 @@ def main():
     pending_parser.add_argument("--review", action="store_true", help="show up to three definitions")
     save = commands.add_parser("save")
     save.add_argument("name")
-    save.add_argument("meaning")
-    save.add_argument("intention", choices=("finite", "perpetual"))
+    save.add_argument("meaning", nargs="?")
+    save.add_argument("intention", nargs="?", choices=("finite", "perpetual"))
+    save.add_argument("--intention", dest="intention_override", choices=("finite", "perpetual"))
     save.add_argument("--finish-condition")
     tag = commands.add_parser("save-tag")
     tag.add_argument("name")
@@ -227,7 +237,8 @@ def main():
         if args.command == "pending":
             result = pending(review=args.review)
         elif args.command == "save":
-            result = update(args.name, meaning=args.meaning, intention=args.intention,
+            result = update(args.name, meaning=args.meaning,
+                            intention=args.intention_override or args.intention,
                             finish_condition=args.finish_condition)
             confirmation = [
                 f"Saved `{result['name']}` as a {result['intention']} project.",
