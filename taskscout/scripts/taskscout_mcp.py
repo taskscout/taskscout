@@ -431,7 +431,7 @@ def ensure_recurring_reminder(
     "three days after I finish" mean chained. "Every three days" means fixed.
     "Every three days, skip missed dates" means fixed+. Use these defaults
     without asking about the type. Fixed uses classic recur. Chained and fixed+
-    use iter. For corrections to an iterative series, call change_recurrence_type.
+    use iter. For corrections to an existing series, call change_recurrence_type.
     An existing matching series keeps its deadline. A conflict stops before
     writing. The first deadline for a new series defaults to local end of day
     today. If needs_labels is returned, retry with fitting labels or [].
@@ -471,13 +471,14 @@ def ensure_recurring_reminder(
 def change_recurrence_type(
     uuid: UUID, expected_title: str, recurrence_type: Literal["chained", "fixed", "fixed+"],
 ) -> dict:
-    """Correct the type of an existing iterative series in place.
+    """Correct the type of an existing recurring series.
 
     Use the current occurrence's verified UUID and exact stored title. Reuse
     them from the last result when available, or call find_open first. A wording
     correction such as "I meant fixed" is sufficient authorization. Preserve
-    the interval and current deadline. If several occurrences could match,
-    ask which one. On conflict or error, stop without creating another task.
+    the interval and current deadline. Classic-to-iterative conversion can
+    return a new UUID. Use the returned UUID for follow-ups. If several series
+    could match, ask which one. On error, report it without retrying as a new add.
     """
     return run(WRITE, "change-recurrence-type", f"--expect-title={expected_title}",
                str(uuid), recurrence_type, key="task", expected=dict)

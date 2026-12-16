@@ -9,7 +9,7 @@ import json
 import re
 import subprocess
 import sys
-from uuid import UUID
+from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
@@ -22,11 +22,12 @@ TASK = "task"
 OPEN = {"pending", "waiting", "iterative"}
 
 
-def task(*args, capture=False):
+def task(*args, capture=False, input_data=None):
     result = subprocess.run(
         [TASK, "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
         stdout=subprocess.PIPE if capture else sys.stderr,
         text=True,
+        input=input_data,
         timeout=30,
     )
     return result
@@ -45,9 +46,9 @@ def record(task_uuid):
     return matches[0]
 
 
-def write(*args):
+def write(*args, input_data=None):
     try:
-        result = task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", *args, capture=True)
+        result = task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", *args, capture=True, input_data=input_data)
         print(result.stdout, file=sys.stderr, end="")
     finally:
         task("sync").check_returncode()
@@ -63,6 +64,59 @@ def fields(row, expected):
         elif actual != value:
             return False
     return True
+
+
+def classic_to_iterative(before, recurrence_type):
+    rows = export()
+    template_uuid = before.get("parent", before["uuid"])
+    template = next((row for row in rows if row["uuid"] == template_uuid), None)
+    if not template or template["status"] not in {"recurring", "deleted"} or template.get("rtype", "periodic") != "periodic":
+        raise ValueError("The selected task does not belong to a classic fixed series.")
+    frequency = template["recur"]
+    interval = {"daily": "1d", "weekly": "7d", "biweekly": "14d", "fortnight": "14d"}.get(frequency, frequency)
+    if not re.fullmatch(r"[1-9][0-9]*d", interval):
+        raise ValueError(f"Cannot safely convert the classic interval {frequency!r} to a whole-day interval.")
+    children = [row for row in rows if row.get("parent") == template_uuid and row["status"] in OPEN]
+    replacement_uuid = str(uuid5(UUID(template_uuid), "taskscout-iterative-replacement"))
+    replacements = [row for row in rows if row["uuid"] == replacement_uuid]
+    retired = {template_uuid, *(row["uuid"] for row in children)}
+    if any(retired.intersection(row.get("depends", ())) for row in rows if row["status"] in OPEN):
+        raise ValueError("This series has open dependents. Resolve their task links before converting it.")
+
+    expected = {"status": "iterative", "iter": interval, "iter_type": recurrence_type}
+    if replacements:
+        replacement = replacements[0]
+        if replacement["description"] != before["description"] or not fields(replacement, expected):
+            raise ValueError("The existing replacement differs from the requested conversion.")
+    else:
+        if not children or template["status"] != "recurring":
+            raise ValueError("Could not identify the current occurrence of the classic series.")
+        current = min(children, key=lambda row: row["due"])
+        # Generated future occurrences can carry edits of their own. Avoid dropping them.
+        occurrence_fields = {"uuid", "id", "urgency", "entry", "modified", "due", "wait",
+                             "scheduled", "imask", "status"}
+        current_details = {key: value for key, value in current.items() if key not in occurrence_fields}
+        if any({key: value for key, value in row.items() if key not in occurrence_fields} != current_details
+               for row in children):
+            raise ValueError("Open occurrences have different task details. Inspect them before converting.")
+        recurrence_fields = {"id", "urgency", "modified", "recur", "rtype", "parent", "imask", "mask"}
+        clone = {key: value for key, value in current.items() if key not in recurrence_fields}
+        clone.update(expected, uuid=replacement_uuid, iter_count=1)
+        write("rc.recurrence.confirmation=0", "import", "-", input_data=json.dumps([clone])).check_returncode()
+        replacement = record(replacement_uuid)
+        if not fields(replacement, clone) or replacement.get("recur") or replacement.get("parent"):
+            raise ValueError("Could not verify the replacement. The classic series was kept.")
+
+    if template["status"] == "recurring":
+        write("rc.recurrence.confirmation=0", template_uuid, "delete").check_returncode()
+        if record(template_uuid)["status"] != "deleted":
+            raise ValueError("The replacement exists, but the classic template could not be retired.")
+    for child in export("parent:" + template_uuid):
+        if child["status"] in OPEN:
+            write("rc.recurrence.confirmation=0", child["uuid"], "delete").check_returncode()
+    if any(row["status"] in OPEN for row in export("parent:" + template_uuid)):
+        raise ValueError("The replacement exists, but some classic occurrences are still open.")
+    return record(replacement_uuid)
 
 
 def selected_labels(rows, requested):
@@ -279,21 +333,47 @@ def main(stack):
         if args.operation == "change-recurrence-type":
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")
-            if before.get("recur") and (before.get("parent") or before["status"] == "recurring"):
-                if args.recurrence_type != "fixed":
-                    raise ValueError("Classic recurrence uses a template and generated occurrences. Inspect the series before converting it to iterative recurrence.")
-                print_verified(before, "Existing fixed reminder verified after sync")
-                return
-            if before["status"] != "iterative" or not before.get("iter"):
-                raise ValueError("The selected task is not an active iterative occurrence.")
-            if before.get("iter_type") != args.recurrence_type:
-                write(task_uuid, "modify", f"iter_type:{args.recurrence_type}").check_returncode()
-            row = record(task_uuid)
-            preserved = ("description", "status", "iter", "iter_count", "due", "wait",
-                         "scheduled", "project", "tags", "depends")
-            if (row.get("iter_type") != args.recurrence_type
-                    or any(row.get(key) != before.get(key) for key in preserved)):
-                raise ValueError("Could not verify the type change and preserved task details.")
+            mode = args.recurrence_type
+            if before.get("recur") and (before.get("parent") or before["status"] in {"recurring", "deleted"}):
+                if mode == "fixed":
+                    template = record(before.get("parent", task_uuid))
+                    if template["status"] != "recurring" or template.get("rtype", "periodic") != "periodic":
+                        raise ValueError("The selected record is not part of an active classic fixed series.")
+                    occurrences = [child for child in export("parent:" + template["uuid"])
+                                   if child["status"] in OPEN]
+                    current = min(occurrences, key=lambda row: row["due"], default=template)
+                    print_verified(current, "Existing fixed reminder verified after sync")
+                    return
+                row = classic_to_iterative(before, mode)
+            elif before["status"] != "iterative" or not before.get("iter"):
+                raise ValueError("The selected task is not an active recurrence.")
+            elif mode == "fixed":
+                if any(task_uuid in row.get("depends", ()) for row in export()
+                       if row["status"] in OPEN):
+                    raise ValueError("This reminder has open dependents. Resolve their links before converting it.")
+                write("rc.recurrence.confirmation=0", task_uuid, "modify", "iter:", "iter_type:",
+                      f"recur:{before['iter']}").check_returncode()
+                template = record(task_uuid)
+                if (template["status"] != "recurring" or template.get("recur") != before["iter"]
+                        or template.get("iter")):
+                    raise ValueError("Could not verify the converted classic template.")
+                preserved = {key: value for key, value in before.items()
+                             if key not in {"id", "urgency", "modified", "status", "iter", "iter_type", "iter_count"}}
+                if not fields(template, preserved):
+                    raise ValueError("The converted template did not preserve the task details.")
+                occurrences = [child for child in export("parent:" + task_uuid)
+                               if child["status"] in OPEN and child.get("due") == before.get("due")]
+                if len(occurrences) != 1:
+                    raise ValueError("Could not verify the converted first occurrence.")
+                row = occurrences[0]
+            else:
+                if before.get("iter_type") != mode:
+                    write(task_uuid, "modify", f"iter_type:{mode}").check_returncode()
+                row = record(task_uuid)
+                preserved = ("description", "status", "iter", "iter_count", "due", "wait",
+                             "scheduled", "project", "tags", "depends")
+                if row.get("iter_type") != mode or any(row.get(key) != before.get(key) for key in preserved):
+                    raise ValueError("Could not verify the type change and preserved task details.")
             print(json.dumps({
                 **row,
                 "confirmation": (
