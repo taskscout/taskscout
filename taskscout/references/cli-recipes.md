@@ -33,12 +33,12 @@ task sync
 task 0d5a9074-b812-4b1e-8260-6aea15d9aeb7 export
 ```
 
-**Daily recurrence.** Check for an existing matching task or series first. Read [Recurring tasks](recurrence.md). This example uses midnight for the wait time and 23:59 for the first deadline, both in the user's time zone.
+**Daily recurrence.** Check for an existing matching task or series first. Read [Recurring tasks](recurrence.md). This example uses local midnight for the wait time and local end of day (23:59:59) for the first deadline.
 
 ```text
 task sync
 task project:recreation description.contains:Chess export
-task rc.verbose=new-uuid,footnote add project:recreation wait:2026-12-03T00:00:00 due:2026-12-03T23:59:00 recur:1d -- "Play a game of Chess"
+task rc.verbose=new-uuid,footnote add project:recreation wait:2026-12-03T00:00:00 due:2026-12-03T23:59:59 recur:1d -- "Play a game of Chess"
 task sync
 task project:recreation description.contains:Chess export
 ```

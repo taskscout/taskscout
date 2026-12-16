@@ -434,7 +434,9 @@ def ensure_recurring_reminder(
     use iter. For corrections to an existing series, call change_recurrence_type.
     An existing matching series keeps its deadline. A conflict stops before
     writing. The first deadline for a new series defaults to local end of day
-    today. If needs_labels is returned, retry with fitting labels or [].
+    today (23:59:59). Leave first_due_time unset for date-only or end-of-day
+    deadlines. Use it only for an explicit clock time. If needs_labels is
+    returned, retry with fitting labels or [].
     """
     if selection := pending_label_selection(labels, no_auto_labels):
         return selection
