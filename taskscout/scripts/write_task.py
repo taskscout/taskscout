@@ -108,7 +108,8 @@ def main(stack):
     commands = parser.add_subparsers(dest="operation", required=True)
     add = commands.add_parser("add")
     add.add_argument("title")
-    add.add_argument("--repeat-days", type=int, help="Maximum days between completions")
+    add.add_argument("--repeat-days", type=int, help="Recurrence interval in days")
+    add.add_argument("--repeat-type", choices=("chained", "fixed", "fixed+"), default="chained")
     add.add_argument("--due", help=DAY_HELP)
     add.add_argument("--due-time", type=time.fromisoformat)
     add.add_argument("--wait", help=DAY_HELP)
@@ -126,6 +127,10 @@ def main(stack):
     for command in (add, update):
         command.add_argument("--project")
         command.add_argument("--start", action="store_true")
+    correction = commands.add_parser("change-recurrence-type")
+    correction.add_argument("uuid", type=UUID)
+    correction.add_argument("recurrence_type", choices=("chained", "fixed", "fixed+"))
+    correction.add_argument("--expect-title", required=True)
     link = commands.add_parser("link-dependency")
     link.add_argument("uuid", type=UUID)
     link.add_argument("prerequisite_uuid", type=UUID)
@@ -179,8 +184,9 @@ def main(stack):
     if args.operation == "add" and args.repeat_days is not None:
         if args.repeat_days < 1 or "due" not in expected:
             parser.error("--repeat-days requires a positive interval and a first deadline")
-        cadence = {"iter": f"{args.repeat_days}d", "iter_type": "chained"}
+        cadence = {"iter": f"{args.repeat_days}d", "iter_type": args.repeat_type}
         expected.update(cadence)
+    if cadence or args.operation == "change-recurrence-type":
         lock_path = glossary_path().with_suffix(".recurrence.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = stack.enter_context(lock_path.open("a"))
@@ -205,7 +211,7 @@ def main(stack):
                 if (len(matches) == 1 and matches[0]["status"] == "iterative"
                         and fields(matches[0], cadence)):
                     print_verified({**matches[0], "created": False},
-                                   "Existing rolling reminder verified after sync", zone)
+                                   "Existing recurring reminder verified after sync", zone)
                     return
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
         if args.labels and args.no_auto_labels:
@@ -252,6 +258,26 @@ def main(stack):
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
+        if args.operation == "change-recurrence-type":
+            if before["description"] != args.expect_title:
+                raise ValueError("Title does not match the supplied UUID.")
+            if before["status"] != "iterative" or not before.get("iter"):
+                raise ValueError("The selected task is not an active iterative occurrence.")
+            if before.get("iter_type") != args.recurrence_type:
+                write(task_uuid, "modify", f"iter_type:{args.recurrence_type}").check_returncode()
+            row = record(task_uuid)
+            preserved = ("description", "status", "iter", "iter_count", "due", "wait",
+                         "scheduled", "project", "tags", "depends")
+            if (row.get("iter_type") != args.recurrence_type
+                    or any(row.get(key) != before.get(key) for key in preserved)):
+                raise ValueError("Could not verify the type change and preserved task details.")
+            print(json.dumps({
+                **row,
+                "confirmation": (
+                    f'{task_title_in_prose(row["description"])} now uses `{args.recurrence_type}` recurrence.'
+                ),
+            }, ensure_ascii=False))
+            return
         if args.operation == "link-dependency":
             prerequisite_uuid = str(args.prerequisite_uuid)
             if task_uuid == prerequisite_uuid:

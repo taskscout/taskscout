@@ -1,8 +1,18 @@
 # Recurring tasks
 
-For rolling habits with an interval in whole days, use `ensure_rolling_reminder` when available. It checks for an active series, creates only when needed, and verifies the cadence. Pass any requested first deadline. A new series otherwise starts with a deadline at local end of day today. If the tool reports a conflict, inspect the existing series before making changes.
+For iterative reminders with whole-day intervals, use `ensure_recurring_reminder` when available. Choose `chained` for a maximum gap measured from completion, `fixed` to advance one slot along the original schedule, or `fixed+` to advance to the next slot on or after completion. Pass any requested first deadline. A new series otherwise starts with a deadline at local end of day today. If the tool reports a conflict, inspect the existing series before making changes.
 
-**Recurring tasks:** While `iter` is experimental, default to `recur` for compatibility whenever it can express the requested schedule. Use `iter` only when the requested behavior requires it. For rolling habits such as bathing or shaving “at least once every three days,” treat the interval as the maximum time between completions. With Taskwarrior 3.6.0 or later, use `iter:3d iter_type:chained` for those habits. Use chained recurrence whenever the next deadline should be measured from completion, including when the intended maximum gap is implicit in the habit. Set the first deadline independently from the repeat interval, for example `task add 'Get haircut' due:now+7days iter:3wk iter_type:chained`. Marking the current iteration `done` creates one successor due three weeks after completion. Use `+PENDING` to find ordinary and iterative tasks, or `+ITERATIVE` to find just iterative tasks. Legacy `recur` follows its original schedule and cannot be combined with `iter` on the same task. Verify the current iteration and its settings after syncing.
+Honor an explicitly named type. Otherwise, use the nature of the timing and how the user wants missed dates handled.
+
+| Wording | Type |
+| --- | --- |
+| “At least every other day” or “two days after I finish” | `chained` |
+| “Every three days” | `fixed` |
+| “Every three days, skip missed dates” | `fixed+` |
+
+Use these defaults without asking about the type. If the user corrects an earlier choice, call `change_recurrence_type` with the verified current occurrence UUID and exact title, or use `write_task.py change-recurrence-type UUID TYPE --expect-title TITLE`. The correction preserves the interval and current deadline. Ask only if the series itself cannot be identified.
+
+**Recurring tasks:** Use iterative recurrence for the three types above when supported. Use legacy `recur` for compatible fixed schedules when iterative recurrence is unavailable. For rolling habits such as bathing or shaving “at least once every three days,” treat the interval as the maximum time between completions. With Taskwarrior 3.6.0 or later, use `iter:3d iter_type:chained` for those habits. Use chained recurrence whenever the next deadline should be measured from completion, including when the intended maximum gap is implicit in the habit. Set the first deadline independently from the repeat interval, for example `task add 'Get haircut' due:now+7days iter:3wk iter_type:chained`. Marking the current iteration `done` creates one successor due three weeks after completion. Use `+PENDING` to find ordinary and iterative tasks, or `+ITERATIVE` to find just iterative tasks. Legacy `recur` follows its original schedule and cannot be combined with `iter` on the same task. Verify the current iteration and its settings after syncing.
 
 **Daily reminder.** Honor a start date and time already supplied. “Daily” supplies the interval, so there is no need to ask for a weekday. With legacy `recur`, use `due:` as the recurrence anchor. For a daily reminder starting at midnight, set both `wait:` and `due:` to the first local midnight. For example:
 

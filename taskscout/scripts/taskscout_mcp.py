@@ -18,7 +18,7 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
-    "For rolling reminders measured from completion, call ensure_rolling_reminder first. "
+    "For iterative reminders in whole days, call ensure_recurring_reminder first. "
     "Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
     "For one successful task write, copy reply_to_user as a plain paragraph. "
@@ -89,7 +89,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         confirmation = data.pop("confirmation")
         response["reply_to_user"] = confirmation
         response["reply_to_user_bullet"] = f"- {confirmation}"
-    if helper == WRITE:
+    if helper == WRITE and args[0] != "change-recurrence-type":
         response["project_definition_prompt"] = None
         definitions = run(PROJECT_METADATA, "pending", key="definitions", expected=dict)
         if definitions["status"] == "ok":
@@ -410,12 +410,40 @@ def ensure_rolling_reminder(
     The first deadline defaults to local end of day today for a new series.
     When needs_labels is returned, retry with fitting labels or [].
     """
+    return ensure_recurring_reminder(
+        title, interval_days, "chained", first_due_day, first_due_time, no_auto_labels, labels,
+    )
+
+
+@mcp.tool()
+def ensure_recurring_reminder(
+    title: str,
+    interval_days: PositiveInt,
+    recurrence_type: Literal["chained", "fixed", "fixed+"],
+    first_due_day: str = "today",
+    first_due_time: str = "",
+    no_auto_labels: bool = False,
+    labels: LabelNames | None = None,
+) -> dict:
+    """Check for an active recurring reminder, then create and verify it if missing.
+
+    Honor an explicitly requested type. "At least every three days" and
+    "three days after I finish" mean chained. "Every three days" means fixed.
+    "Every three days, skip missed dates" means fixed+. Use these defaults
+    without asking about the type. For corrections, call change_recurrence_type.
+    An existing matching series keeps its deadline. A conflict stops before
+    writing. The first deadline for a new series defaults to local end of day
+    today. If needs_labels is returned, retry with fitting labels or [].
+    """
     if selection := pending_label_selection(labels, no_auto_labels):
         return selection
     zone = os.environ.get("TASKSCOUT_TIMEZONE")
     if not zone:
         return {"status": "error", "message": "TASKSCOUT_TIMEZONE is required for the first deadline."}
-    args = ["--repeat-days", str(interval_days), "--due", first_due_day, "--timezone", zone]
+    args = [
+        "--repeat-days", str(interval_days), "--repeat-type", recurrence_type,
+        "--due", first_due_day, "--timezone", zone,
+    ]
     if first_due_time:
         args.extend(["--due-time", first_due_time])
     if no_auto_labels:
@@ -424,12 +452,34 @@ def ensure_rolling_reminder(
         args.extend(["--labels", label])
     response = run(WRITE, "add", *args, "--", title, key="task", expected=dict)
     if response["status"] == "ok":
-        suffix = f" Repeats every {interval_days} {'day' if interval_days == 1 else 'days'} from completion."
+        cadence = {
+            "chained": "from completion",
+            "fixed": "on the original schedule",
+            "fixed+": "on the original schedule, skipping past slots",
+        }
+        unit = "day" if interval_days == 1 else "days"
+        suffix = f" Repeats every {interval_days} {unit} {cadence[recurrence_type]}."
         response["reply_to_user"] += suffix
         response["reply_to_user_bullet"] += suffix
         if not response["task"]["created"]:
             response["project_definition_prompt"] = None
     return response
+
+
+@mcp.tool()
+def change_recurrence_type(
+    uuid: UUID, expected_title: str, recurrence_type: Literal["chained", "fixed", "fixed+"],
+) -> dict:
+    """Correct the type of an existing iterative series in place.
+
+    Use the current occurrence's verified UUID and exact stored title. Reuse
+    them from the last result when available, or call find_open first. A wording
+    correction such as "I meant fixed" is sufficient authorization. Preserve
+    the interval and current deadline. If several occurrences could match,
+    ask which one. On conflict or error, stop without creating another task.
+    """
+    return run(WRITE, "change-recurrence-type", f"--expect-title={expected_title}",
+               str(uuid), recurrence_type, key="task", expected=dict)
 
 
 @mcp.tool()
