@@ -82,9 +82,9 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 
 ### Deadlines
 
-TaskScout improves on Taskwarrior’s naïve interpretation of date-only deadlines. In Taskwarrior, `due:friday` means `00:00` at the start of Friday. In TaskScout, “due Friday” gives you **all of Friday to finish**. TaskScout saves the deadline at `23:59:59` local time and shows just the date. [Taskwarrior date handling](https://taskwarrior.org/docs/dates/)
+TaskScout improves on [Taskwarrior’s naïve interpretation](https://taskwarrior.org/docs/dates/) of date-only deadlines. In Taskwarrior, `due:friday` means `00:00` at the start of Friday. In TaskScout, “due Friday” gives you **all of Friday to finish**. TaskScout sets the deadline to `23:59:59` local time and shows just the date.
 
-Date-only reminders and scheduled starts use `00:00`, so the task is available from the start of the day. If you specify a time, TaskScout saves and shows it.
+Date-only reminders and scheduled starts use `00:00` (Taskwarrior-style, because here it makes sense), so the task is available from the start of the day. If you specify a time, TaskScout saves and shows it.
 
 ## Methodologies
 
