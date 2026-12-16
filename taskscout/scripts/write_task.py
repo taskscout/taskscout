@@ -184,7 +184,9 @@ def main(stack):
     if args.operation == "add" and args.repeat_days is not None:
         if args.repeat_days < 1 or "due" not in expected:
             parser.error("--repeat-days requires a positive interval and a first deadline")
-        cadence = {"iter": f"{args.repeat_days}d", "iter_type": args.repeat_type}
+        interval = f"{args.repeat_days}d"
+        cadence = ({"recur": interval} if args.repeat_type == "fixed"
+                   else {"iter": interval, "iter_type": args.repeat_type})
         expected.update(cadence)
     if cadence or args.operation == "change-recurrence-type":
         lock_path = glossary_path().with_suffix(".recurrence.lock")
@@ -208,9 +210,25 @@ def main(stack):
                 if row["status"] in OPEN | {"recurring"} and words(row["description"]) == title_words
             ]
             if matches:
-                if (len(matches) == 1 and matches[0]["status"] == "iterative"
-                        and fields(matches[0], cadence)):
-                    print_verified({**matches[0], "created": False},
+                matching_series = [
+                    row for row in matches
+                    if (row["status"] == "recurring" and "recur" in cadence
+                        and fields(row, cadence) and row.get("rtype", "periodic") == "periodic")
+                    or (row["status"] == "iterative"
+                        and fields(row, {"iter": interval, "iter_type": args.repeat_type}))
+                ]
+                if len(matching_series) == 1:
+                    series = matching_series[0]
+                    occurrences = [
+                        row for row in matches
+                        if row.get("parent") == series["uuid"] and row["status"] in OPEN
+                    ]
+                    series_members = {series["uuid"], *(row["uuid"] for row in occurrences)}
+                else:
+                    series_members = set()
+                if all(row["uuid"] in series_members for row in matches):
+                    current = min(occurrences, key=lambda row: row.get("due", ""), default=series)
+                    print_verified({**current, "created": False},
                                    "Existing recurring reminder verified after sync", zone)
                     return
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
@@ -251,7 +269,7 @@ def main(stack):
         if args.depends:
             modifiers.append("depends:" + ",".join(expected["depends"]))
         result = write("add", *modifiers, "--", args.title)
-        match = re.search(r"^Created task ([0-9a-f-]{36})\.$", result.stdout, re.MULTILINE)
+        match = re.search(r"^Created task ([0-9a-f-]{36})(?: \(recurrence template\))?\.$", result.stdout, re.MULTILINE)
         if not match:
             raise ValueError("Creation could not be verified. Check synced tasks before retrying.")
         task_uuid = str(UUID(match[1]))
@@ -261,6 +279,11 @@ def main(stack):
         if args.operation == "change-recurrence-type":
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")
+            if before.get("recur") and (before.get("parent") or before["status"] == "recurring"):
+                if args.recurrence_type != "fixed":
+                    raise ValueError("Classic recurrence uses a template and generated occurrences. Inspect the series before converting it to iterative recurrence.")
+                print_verified(before, "Existing fixed reminder verified after sync")
+                return
             if before["status"] != "iterative" or not before.get("iter"):
                 raise ValueError("The selected task is not an active iterative occurrence.")
             if before.get("iter_type") != args.recurrence_type:
@@ -353,6 +376,18 @@ def main(stack):
             write(task_uuid, "modify", *(f"{key}:{value}" for key, value in expected.items()))
 
     row = record(task_uuid)
+    if "recur" in cadence:
+        if row["status"] != "recurring" or not fields(row, expected):
+            raise ValueError(f"Could not verify the recurrence template {task_uuid}.")
+        occurrences = [
+            child for child in export("parent:" + task_uuid)
+            if child.get("parent") == task_uuid and child["status"] in OPEN
+        ]
+        first = next((child for child in occurrences if fields(child, expected)), None)
+        if first is None:
+            raise ValueError(f"Could not verify the first occurrence of template {task_uuid}.")
+        print_verified({**first, "created": True}, "Added and synced", zone, date_only=date_only)
+        return
     if row["status"] not in OPEN or not fields(row, expected):
         raise ValueError(f"Stored fields for {task_uuid} differ from the request. Inspect the record before retrying.")
     if args.start and not row.get("start"):

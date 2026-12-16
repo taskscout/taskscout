@@ -236,6 +236,6 @@ When the user asks for tasks in a clear execution order, link each successor to 
 
 ## Related workflows
 
-- For iterative reminders with whole-day intervals, call `ensure_recurring_reminder` when available. “At least every three days” means `chained`, “every three days” means `fixed`, and “every three days, skip missed dates” means `fixed+`. Honor explicit types and apply these defaults without asking. For a type correction, call `change_recurrence_type` with the current occurrence’s verified UUID and exact title. [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
+- For recurring reminders with whole-day intervals, call `ensure_recurring_reminder` when available. “At least every three days” means `chained`, “every three days” means `fixed`, and “every three days, skip missed dates” means `fixed+`. Honor explicit types and apply these defaults without asking. For an iterative type correction, call `change_recurrence_type` with the current occurrence’s verified UUID and exact title. [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
 - [Automatic completion](references/auto-completion.md) covers `autodone` and how to report hook notices or errors.
 - Use [WingTask diagnostics](references/wingtask-diagnostics.md) for read-only API troubleshooting.

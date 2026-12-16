@@ -18,7 +18,7 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
-    "For iterative reminders in whole days, call ensure_recurring_reminder first. "
+    "For recurring reminders in whole days, call ensure_recurring_reminder first. "
     "Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
     "For one successful task write, copy reply_to_user as a plain paragraph. "
@@ -430,7 +430,8 @@ def ensure_recurring_reminder(
     Honor an explicitly requested type. "At least every three days" and
     "three days after I finish" mean chained. "Every three days" means fixed.
     "Every three days, skip missed dates" means fixed+. Use these defaults
-    without asking about the type. For corrections, call change_recurrence_type.
+    without asking about the type. Fixed uses classic recur. Chained and fixed+
+    use iter. For corrections to an iterative series, call change_recurrence_type.
     An existing matching series keeps its deadline. A conflict stops before
     writing. The first deadline for a new series defaults to local end of day
     today. If needs_labels is returned, retry with fitting labels or [].
