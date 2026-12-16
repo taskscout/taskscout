@@ -3,6 +3,8 @@
 
 import argparse
 from datetime import datetime, time
+from contextlib import ExitStack
+import fcntl
 import json
 import re
 import subprocess
@@ -101,11 +103,12 @@ def print_verified(row, action, zone=None, *, date_only=()):
     }, ensure_ascii=False))
 
 
-def main():
+def main(stack):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
     add = commands.add_parser("add")
     add.add_argument("title")
+    add.add_argument("--repeat-days", type=int, help="Maximum days between completions")
     add.add_argument("--due", help=DAY_HELP)
     add.add_argument("--due-time", type=time.fromisoformat)
     add.add_argument("--wait", help=DAY_HELP)
@@ -172,6 +175,17 @@ def main():
         if args.depends:
             expected["depends"] = list(dict.fromkeys(map(str, args.depends)))
 
+    cadence = {}
+    if args.operation == "add" and args.repeat_days is not None:
+        if args.repeat_days < 1 or "due" not in expected:
+            parser.error("--repeat-days requires a positive interval and a first deadline")
+        cadence = {"iter": f"{args.repeat_days}d", "iter_type": "chained"}
+        expected.update(cadence)
+        lock_path = glossary_path().with_suffix(".recurrence.lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = stack.enter_context(lock_path.open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
     task("sync").check_returncode()
     for uuid in expected.get("depends", ()):
         if record(uuid)["status"] not in OPEN:
@@ -181,6 +195,19 @@ def main():
 
     if args.operation == "add":
         rows = export()
+        if cadence:
+            title_words = words(args.title)
+            matches = [
+                row for row in rows
+                if row["status"] in OPEN | {"recurring"} and words(row["description"]) == title_words
+            ]
+            if matches:
+                if (len(matches) == 1 and matches[0]["status"] == "iterative"
+                        and fields(matches[0], cadence)):
+                    print_verified({**matches[0], "created": False},
+                                   "Existing rolling reminder verified after sync", zone)
+                    return
+                raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
         if args.labels and args.no_auto_labels:
             raise ValueError("Choose labels or disable automatic labeling.")
         if args.labels:
@@ -213,6 +240,7 @@ def main():
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
         modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait", "scheduled") if key in expected]
+        modifiers.extend(f"{key}:{value}" for key, value in cadence.items())
         modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
         if args.depends:
             modifiers.append("depends:" + ",".join(expected["depends"]))
@@ -313,6 +341,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        with ExitStack() as stack:
+            main(stack)
     except (OSError, ValueError, ZoneInfoNotFoundError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

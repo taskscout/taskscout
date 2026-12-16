@@ -18,6 +18,7 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
+    "For rolling reminders measured from completion, call ensure_rolling_reminder first. "
     "Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
     "For one successful task write, copy reply_to_user as a plain paragraph. "
@@ -390,6 +391,45 @@ def add_undated(
     for label in labels or []:
         args.extend(["--labels", label])
     return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
+
+
+@mcp.tool()
+def ensure_rolling_reminder(
+    title: str,
+    interval_days: PositiveInt,
+    first_due_day: str = "today",
+    first_due_time: str = "",
+    no_auto_labels: bool = False,
+    labels: LabelNames | None = None,
+) -> dict:
+    """Ensure a reminder with a maximum gap measured from completion.
+
+    Use for "at least every other day" (interval_days=2) and similar rolling
+    habits. Use the established task title when known. An existing matching
+    cadence keeps its current deadline. A conflict stops before any write.
+    The first deadline defaults to local end of day today for a new series.
+    When needs_labels is returned, retry with fitting labels or [].
+    """
+    if selection := pending_label_selection(labels, no_auto_labels):
+        return selection
+    zone = os.environ.get("TASKSCOUT_TIMEZONE")
+    if not zone:
+        return {"status": "error", "message": "TASKSCOUT_TIMEZONE is required for the first deadline."}
+    args = ["--repeat-days", str(interval_days), "--due", first_due_day, "--timezone", zone]
+    if first_due_time:
+        args.extend(["--due-time", first_due_time])
+    if no_auto_labels:
+        args.append("--no-auto-labels")
+    for label in labels or []:
+        args.extend(["--labels", label])
+    response = run(WRITE, "add", *args, "--", title, key="task", expected=dict)
+    if response["status"] == "ok":
+        suffix = f" Repeats every {interval_days} {'day' if interval_days == 1 else 'days'} from completion."
+        response["reply_to_user"] += suffix
+        response["reply_to_user_bullet"] += suffix
+        if not response["task"]["created"]:
+            response["project_definition_prompt"] = None
+    return response
 
 
 @mcp.tool()

@@ -236,6 +236,6 @@ When the user asks for tasks in a clear execution order, link each successor to 
 
 ## Related workflows
 
-- [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
+- For rolling reminders measured in days from completion, call `ensure_rolling_reminder` when available. [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
 - [Automatic completion](references/auto-completion.md) covers `autodone` and how to report hook notices or errors.
 - Use [WingTask diagnostics](references/wingtask-diagnostics.md) for read-only API troubleshooting.
