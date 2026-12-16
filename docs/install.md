@@ -47,4 +47,4 @@ For an update check, compare the recorded hash with the first field in this comm
 git ls-remote https://github.com/jeremyreeder/taskscout.git refs/heads/main
 ```
 
-If the file is missing, run the installer again to record the revision. The file records the downloaded commit, so local edits can still differ from that commit.
+The file records the downloaded commit, so local edits can still differ from that commit.
