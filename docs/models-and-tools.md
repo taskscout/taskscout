@@ -21,9 +21,3 @@ Start with a **24K token context** in LM Studio and set the OpenCode model limit
 **Swift-Qwen4** is the preferred local model. **Gemma 4 26B** is a smaller download and also passed the multi-action TaskScout example with the reply filter enabled. [Tested configurations and benchmark results](benchmarks.md)
 
 If raw control markers appear in a reply, ask TaskScout to check your local model. It can offer a filter for a recognized marker. [Reply filter setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)
-
-## Enhanced burndown charts
-
-Ask for task history or a burndown to get activity totals and a chart. When TaskScout can establish the opening backlog, the chart shows completions and scope changes separately. Completing tasks lowers the top of the open-work portion of the bar. Adding tasks lowers the bottom below the opening baseline as scope grows, and deleting tasks raises it. The gap between those edges is the remaining backlog.
-
-Daily or weekly bars distinguish pending, started, and completed tasks. When the backlog is shrinking and there’s enough history, the chart estimates when it will clear at the observed pace.

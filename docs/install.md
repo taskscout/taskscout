@@ -26,9 +26,7 @@ Choose local-only use, WingTask sync, or another supported sync service during s
 
 When `uv` is on your PATH, the installer registers the TaskScout tools with Codex, Claude Code, and OpenCode when it finds them. Restart the client after installing. If the installer reports that `uv` is missing, install it and rerun the same command.
 
-## Check a local model’s replies
-
-If you use OpenCode with LM Studio, ask TaskScout to check the model during setup or when raw tags appear in a reply. It uses a fabricated agenda to test the model’s reply stream. If it detects a known empty marker, it can offer to filter that marker for the affected model. [Diagnostic and setup instructions](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)
+Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#running-taskscout-locally) for setup and reply troubleshooting.
 
 ## Update TaskScout
 
