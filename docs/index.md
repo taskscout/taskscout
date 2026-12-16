@@ -80,6 +80,12 @@ You're welcome. In the past fortnight, you’ve added 5 tasks, completed 3, and 
 - **Unicode-aware task lookup.** TaskScout extends Taskwarrior’s search to match across accents and capitalization. Search for “résumé” or “resume” to find tasks written either way.
 - **Works alongside the Taskwarrior CLI.** Both share the same task database. I often use the CLI at my desk, and TaskScout on the go or mid-conversation.
 
+### Deadlines
+
+TaskScout improves on Taskwarrior’s naïve interpretation of date-only deadlines. In Taskwarrior, `due:friday` means `00:00` at the start of Friday. In TaskScout, “due Friday” gives you **all of Friday to finish**. TaskScout saves the deadline at `23:59:59` local time and shows just the date. [Taskwarrior date handling](https://taskwarrior.org/docs/dates/)
+
+Date-only reminders and scheduled starts use `00:00`, so the task is available from the start of the day. If you specify a time, TaskScout saves and shows it.
+
 ## Methodologies
 
 TaskScout draws on [Getting Things Done](https://gettingthingsdone.com/what-is-gtd/) for next actions and the weekly review, and on [Personal Kanban](https://personalkanban.com/learn/personal-kanban/) for tracking and limiting work in progress.
