@@ -86,3 +86,13 @@ python3 write_task.py reopen UUID --expect-title "Exact stored title" --from-sta
 ```
 
 The scripts sync and verify the change. For a direct CLI recovery, sync, export the verified UUID, then run `task UUID modify status:pending end:`. Sync after the attempt and export the same UUID again. Check for `status:pending` and an absent `end` field. Inspect recurrence and any successor before restoring a recurring record.
+
+## Using the CLI recipes
+
+Translate each example into a separate direct invocation. Treat the displayed quotes as argument delimiters and omit them from the argument values. Continue past a pre-sync only if it succeeds. After any attempted write, run the next `task sync` even if the write reports an error. Verify after a successful sync. Use the UUID returned by your own add or lookup.
+
+For routine synced writes and lookups, use the [verified Python helpers](#verified-python-helpers). For a single verified write, use the helper’s `confirmation` text verbatim. For multiple writes, summarize the confirmed changes once. Keep command planning out of the reply.
+
+**Direct CLI fallback for an undated task.** For “Remind me to call the dentist,” run `task rc.verbose=new-uuid,footnote add -- "Call the dentist"`. Sync immediately after attempting the add when a backend is configured. Export the returned UUID and confirm the verified task in one sentence, then end the reply. Leave all omitted fields unset. Skip questions and offers about optional details before and after the add.
+
+See [Task operations](#task-operations) when creating and starting a task, renaming, setting up recurrence, or extending a dependency chain. For hands-on use or installation of `tasksh`, see [Manual use](#manual-use).
