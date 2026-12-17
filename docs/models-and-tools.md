@@ -20,4 +20,6 @@ Start with a **24K token context** in LM Studio and set the OpenCode model limit
 
 **Swift-Qwen4** is the preferred local model. **Gemma 4 26B** is a smaller download and also passed the multi-action TaskScout example with the reply filter enabled. [Tested configurations and benchmark results](benchmarks.md)
 
+For Swift-Qwen4 in LM Studio, enable **Draft MTP** and start with **Max Draft Tokens 2**, **Min Draft Tokens 0**, and **Drafting Probability Cutoff 0.1**. This is the recommended preset for TaskScout’s multi-step requests.
+
 If raw control markers appear in a reply, ask TaskScout to check your local model. It can offer a filter for a recognized marker. [Reply filter setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)

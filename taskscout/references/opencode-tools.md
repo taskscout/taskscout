@@ -35,6 +35,8 @@ Ask for task history or burndown to get one sentence of activity totals and a PN
 
 For OpenCode clients that render tool images in timeline order, set `TASKSCOUT_SUMMARY_FIRST=1` in the TaskScout MCP server environment. In this mode the assistant gives the activity sentence, then calls `show_chart` to display the PNG. Configure the model’s stop sequences to include `TASKSCOUT_CHART_COMPLETE` so the final completion marker stays out of the chat. For an OpenAI-compatible model, add the marker to the model’s `body.stop` array. Keep text-only models configured with `capabilities.input: ["text"]` in OpenCode so the PNG stays out of their inputs.
 
+For Swift-Qwen4 in LM Studio, enable **Draft MTP** with **Max Draft Tokens 2**, **Min Draft Tokens 0**, and **Drafting Probability Cutoff 0.1**. Select that loaded model instance in OpenCode.
+
 To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. A TaskScout OpenCode session can start with about 10,000 input tokens, so an 8,192-token context may fail before the first reply.
 
 The default agenda shows every deadline due today, up to three overdue and scheduled tasks each, the four oldest started tasks, and three next actions. Overdue includes the most recent deadlines since yesterday began, then fills spare slots from the rotating older backlog.
