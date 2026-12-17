@@ -6,11 +6,13 @@ Run `task diagnostics` to find the config, database, and hooks. Keep local confi
 
 ## Choose sync or local-only operation
 
-- **WingTask (recommended).** Open **Settings → Taskwarrior Sync**. In your private Taskwarrior config, set `sync.server.url`, `sync.server.client_id`, and `sync.encryption_secret` to the supplied values, then run `task sync`. Use the same settings on each replica. [WingTask sync](https://community.wingtask.com/t/connecting-wingtask-sync-server-to-local-taskwarrior-cli/19)
+Keep any working sync settings. If none are configured, use the requested backend or ask which to use, offering WingTask first and local-only as an option. Have the user enter credentials privately.
+
+- **WingTask (recommended).** Follow the [WingTask setup reference](wingtask-setup.md).
 - **Other backends.** Configure a supported TaskChampion, cloud, Git, or local backend, then run `task sync`. When switching servers, back up the database and confirm the intended dataset before syncing. [Taskwarrior sync and recurrence guidance](https://taskwarrior.org/docs/man/task-sync.5/)
 - **Local only.** Leave sync unset. Tell the agent to verify changes locally. Use `--no-sync` for compact reports or set `TASKSCOUT_SYNC=off` in the execution environment.
 
-From the skill directory, test with `python3 scripts/task_reports.py next`. Add `--no-sync` in local-only mode.
+Verify setup with a read-only report and explain any steps the user needs to complete. From the skill directory, test with `python3 scripts/task_reports.py next`. Add `--no-sync` in local-only mode.
 
 ## Default colors and search
 
@@ -25,6 +27,10 @@ search.case.sensitive=no
 ```
 
 Check the active Taskwarrior configuration for explicit color settings, theme includes, and a search setting. Taskwarrior’s built-in defaults do not count as conflicts. Keep matching settings without duplicating them. If a default conflicts with an explicit setting, preserve the setting and ask before replacing it. Apply any other compatible defaults and verify the effective settings with `task show`.
+
+## Optional companion tools
+
+On first-time TaskScout setup, follow the [TaskLocale offer guidance](tasklocale.md) when the user clearly prefers to communicate in a non-English language. Apply other optional settings only when the user requests them, following the offer guidance where specified.
 
 ## Optional hooks
 
