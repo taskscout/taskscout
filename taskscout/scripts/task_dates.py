@@ -24,7 +24,7 @@ def local_datetime(day, clock, zone, now=None):
     try:
         target = relative[day] if day in relative else date.fromisoformat(day)
     except ValueError as error:
-        raise ValueError(f"day must be {DAY_HELP}") from error
+        raise ValueError(f"date must be {DAY_HELP}") from error
     if clock.tzinfo or clock.microsecond:
         raise ValueError("time must be local with whole seconds")
     local = datetime.combine(target, clock, zone)

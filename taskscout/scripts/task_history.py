@@ -272,8 +272,8 @@ def main():
     parser.add_argument("--no-sync", action="store_true")
     parser.add_argument("--project", type=label)
     parser.add_argument("--tag", type=label, action="append", default=[])
-    parser.add_argument("--start", type=date.fromisoformat)
-    parser.add_argument("--end", type=date.fromisoformat)
+    parser.add_argument("--start-date", "--start", dest="start", type=date.fromisoformat)
+    parser.add_argument("--end-date", "--end", dest="end", type=date.fromisoformat)
     parser.add_argument("--group", choices=("daily", "weekly"), default="daily")
     args = parser.parse_args()
     try:

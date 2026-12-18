@@ -1,8 +1,6 @@
 # Recurring tasks
 
-For recurring reminders with whole-day intervals, use `ensure_recurring_reminder` when available. Choose `chained` for a maximum gap measured from completion, `fixed` to advance one slot along the original schedule, or `fixed+` to advance to the next slot on or after completion. Pass any requested first deadline. A new series otherwise starts with a deadline at local end of day today. If the tool reports a conflict, inspect the existing series before making changes.
-
-Honor an explicitly named type. Otherwise, use the nature of the timing and how the user wants missed dates handled.
+Use `ensure_recurring_reminder` when available. Choose `chained` for a maximum gap measured from completion, `fixed` to advance one slot along the original schedule, or `fixed+` to advance to the next slot on or after completion. Honor an explicitly named type. Otherwise, use the nature of the timing and how the user wants missed dates handled.
 
 | Wording | Type |
 | --- | --- |
@@ -10,16 +8,22 @@ Honor an explicitly named type. Otherwise, use the nature of the timing and how 
 | “Every three days” | `fixed` |
 | “Every three days, skip missed dates” | `fixed+` |
 
-Use these defaults without asking about the type. If the user corrects the type of a series, call `change_recurrence_type` with the verified current occurrence UUID and exact title, or use `write_task.py change-recurrence-type UUID TYPE --expect-title TITLE`. The correction preserves the interval and current deadline. Ask only if the series itself cannot be identified. When moving from classic to iterative recurrence, TaskScout verifies the replacement before retiring the old template and open occurrences. Completed occurrences stay in history. Use the returned UUID for follow-ups.
+Use the native Taskwarrior `iter` expression. Prefer ISO 8601 durations such as `P1D`, `P2W`, `P1M`, `P1Y`, `PT12H`, or `PT30M`. Taskwarrior also accepts RFC 5545 recurrence rules. For a finite series, supply the native rule with `UNTIL` or `COUNT`. Resolve a date-only end to 23:59:59 on that local date and express `UNTIL` in basic UTC ISO 8601 form (`YYYYMMDDTHHMMSSZ`). Use the actual time zone and dates supplied by the user. Taskwarrior handles validation and recurrence. Its separate `until:` attribute expires an individual iterative task and moves with the next iteration. See the [iterative-task manual](https://github.com/GothenburgBitFactory/taskwarrior/blob/v3.6.0/doc/man/task-iterative.5.in).
 
-**Recurring tasks:** Use classic `recur` for new `fixed` schedules. Use `iter` for `chained` and `fixed+`. Switch new fixed schedules to `iter` when Taskwarrior removes its experimental designation. For rolling habits such as bathing or shaving “at least once every three days,” treat the interval as the maximum time between completions. With Taskwarrior 3.6.0 or later, use `iter:3d iter_type:chained` for those habits. Use chained recurrence whenever the next deadline should be measured from completion, including when the intended maximum gap is implicit in the habit. Set the first deadline independently from the repeat interval, for example `task add 'Get haircut' due:now+7days iter:3wk iter_type:chained`. Marking the current iteration `done` creates one successor due three weeks after completion. Use `+PENDING` to find ordinary and iterative tasks, or `+ITERATIVE` to find just iterative tasks. Legacy `recur` follows its original schedule and cannot be combined with `iter` on the same task. Verify the current iteration and its settings after syncing.
+Set the first deadline independently from the interval. Use `first_due_date` (prefer `YYYY-MM-DD`) and optional `first_due_time` (`HH:MM` or `HH:MM:SS`). The first deadline defaults to local end of day today for a new series. Calendar-day intervals with `fixed` and `fixed+` preserve the original clock time. `chained` schedules from the exact completion time. A matching active series retains its current deadline. If the tool reports a conflict, inspect the existing series before making changes.
 
-**Daily reminder.** Honor a start date and time already supplied. “Daily” supplies the interval, so there is no need to ask for a weekday. With legacy `recur`, use `due:` as the recurrence anchor. For a daily reminder starting at midnight, set both `wait:` and `due:` to the first local midnight. For example:
+For example, for a daily series from December 18 through December 24, 2026, at 19:00 in America/Boise with missed dates skipped, pass:
 
-```sh
-task add project:recreation wait:2026-12-03T00:00:00 due:2026-12-03T00:00:00 recur:daily -- "Play a game of chess"
+```json
+{"title":"Do the chocolate Advent calendar","iter":"FREQ=DAILY;UNTIL=20261225T065959Z","recurrence_type":"fixed+","first_due_date":"2026-12-18","first_due_time":"19:00"}
 ```
 
-Use the user's actual local date, time, and project. After syncing, verify the template, the first occurrence, and the requested fields in JSON export.
+When a user gives a correction to an existing series, call `change_recurrence_type` to correct its type or `change_recurrence_interval` to correct its rule, including setting, extending, or removing an end date. Pass the verified current occurrence UUID and exact title. Retain the current interval components and end condition unless the user requests changes. If adding a cutoff to `P1D`, for example, supply the corresponding native bounded RRULE as `iter`. If removing the only cutoff from a daily rule, supply `P1D`. The helper preserves the current deadline and recurrence type. When moving a classic series to iterative recurrence, TaskScout verifies the replacement before retiring the old template and open occurrences. Completed occurrences stay in history. Use the returned UUID for follow-ups.
 
-**Changing an existing recurrence:** Start with the supplied UUID. If it identifies a legacy `recur` occurrence, inspect its `parent` template and the active occurrences before changing the series. When converting recurrence types, preserve the interval, next deadline, and other task details unless the user requests changes. Test the conversion in an isolated Taskwarrior database first. After applying the change, sync and verify by UUID that exactly one active series remains and that its current occurrence has the intended deadline and recurrence settings.
+For direct CLI use with Taskwarrior 3.6 or later, pass the same native interval and type for all new series. For example:
+
+```sh
+task add project:recreation due:2026-12-03T00:00:00 wait:2026-12-03T00:00:00 iter:P1D iter_type:fixed -- "Play a game of chess"
+```
+
+After syncing, verify the stored recurrence and current occurrence by UUID. Marking it done creates a successor if the rule permits one. Use `+PENDING` to find ordinary and iterative tasks, or `+ITERATIVE` for just iterative tasks. For a classic `recur` occurrence, inspect its `parent` template and open occurrences before changing it. For verified CLI changes use `write_task.py change-recurrence-type UUID TYPE --expect-title TITLE` or `write_task.py change-recurrence-interval UUID --iter RULE --expect-title TITLE`.

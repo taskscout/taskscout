@@ -6,9 +6,12 @@ from datetime import datetime, time
 from contextlib import ExitStack
 import fcntl
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -22,12 +25,13 @@ TASK = "task"
 OPEN = {"pending", "waiting", "iterative"}
 
 
-def task(*args, capture=False, input_data=None):
+def task(*args, capture=False, input_data=None, env=None):
     result = subprocess.run(
         [TASK, "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
         stdout=subprocess.PIPE if capture else sys.stderr,
         text=True,
         input=input_data,
+        env=env,
         timeout=30,
     )
     return result
@@ -66,16 +70,52 @@ def fields(row, expected):
     return True
 
 
-def classic_to_iterative(before, recurrence_type):
+def legacy_day_count(interval):
+    """Recognize the day intervals written by older TaskScout versions."""
+    if interval in {"daily", "weekly", "biweekly", "fortnight"}:
+        return {"daily": 1, "weekly": 7, "biweekly": 14, "fortnight": 14}[interval]
+    if match := re.fullmatch(r"P([1-9][0-9]*)D|([1-9][0-9]*)d", interval or ""):
+        return int(match[1] or match[2])
+    if match := re.fullmatch(r"P([1-9][0-9]*)W", interval or ""):
+        return 7 * int(match[1])
+    return None
+
+
+def matching_interval(stored, requested):
+    if stored == requested:
+        return True
+    count = legacy_day_count(stored)
+    return count is not None and count == legacy_day_count(requested)
+
+
+def validate_iteration_change(before, interval):
+    """Taskwarrior 3.6 validates iter on add/import but not on iterative modify.
+
+    Use its own parser in a disposable, hook-free database before modifying the
+    live UUID. No task is created in the live database just to validate a rule.
+    """
+    with tempfile.TemporaryDirectory(prefix="taskscout-iter-") as directory:
+        root = Path(directory)
+        data = root / "data"
+        data.mkdir()
+        rc = root / "taskrc"
+        rc.write_text(f"data.location={data}\nconfirmation=off\nhooks=off\n")
+        env = dict(os.environ, TASKRC=str(rc), TASKDATA=str(data))
+        timing = [f"{key}:{before[key]}" for key in ("due", "scheduled", "wait") if before.get(key)]
+        task("add", *timing, f"iter:{interval}", f"iter_type:{before['iter_type']}",
+             "--", "Validate iteration rule", capture=True, env=env).check_returncode()
+
+
+def classic_to_iterative(before, recurrence_type, *, interval=None):
     rows = export()
     template_uuid = before.get("parent", before["uuid"])
     template = next((row for row in rows if row["uuid"] == template_uuid), None)
     if not template or template["status"] not in {"recurring", "deleted"} or template.get("rtype", "periodic") != "periodic":
         raise ValueError("The selected task does not belong to a classic fixed series.")
-    frequency = template["recur"]
-    interval = {"daily": "1d", "weekly": "7d", "biweekly": "14d", "fortnight": "14d"}.get(frequency, frequency)
-    if not re.fullmatch(r"[1-9][0-9]*d", interval):
-        raise ValueError(f"Cannot safely convert the classic interval {frequency!r} to a whole-day interval.")
+    if interval is None:
+        if template.get("until"):
+            raise ValueError("The classic series has an end date. Supply an explicit bounded iter rule with change-recurrence-interval before changing its type.")
+        interval = template["recur"]
     children = [row for row in rows if row.get("parent") == template_uuid and row["status"] in OPEN]
     replacement_uuid = str(uuid5(UUID(template_uuid), "taskscout-iterative-replacement"))
     replacements = [row for row in rows if row["uuid"] == replacement_uuid]
@@ -101,6 +141,9 @@ def classic_to_iterative(before, recurrence_type):
             raise ValueError("Open occurrences have different task details. Inspect them before converting.")
         recurrence_fields = {"id", "urgency", "modified", "recur", "rtype", "parent", "imask", "mask"}
         clone = {key: value for key, value in current.items() if key not in recurrence_fields}
+        # Classic until bounds the series. In iterative recurrence, until expires an individual task.
+        if template.get("until") and current.get("until") == template["until"]:
+            clone.pop("until", None)
         clone.update(expected, uuid=replacement_uuid, iter_count=1)
         write("rc.recurrence.confirmation=0", "import", "-", input_data=json.dumps([clone])).check_returncode()
         replacement = record(replacement_uuid)
@@ -162,7 +205,9 @@ def main(stack):
     commands = parser.add_subparsers(dest="operation", required=True)
     add = commands.add_parser("add")
     add.add_argument("title")
-    add.add_argument("--repeat-days", type=int, help="Recurrence interval in days")
+    interval_options = add.add_mutually_exclusive_group()
+    interval_options.add_argument("--iter", help="Native Taskwarrior iteration rule (prefer ISO 8601 durations)")
+    interval_options.add_argument("--repeat-days", type=int, help="Legacy recurrence interval in days")
     add.add_argument("--repeat-type", choices=("chained", "fixed", "fixed+"), default="chained")
     add.add_argument("--due", help=DAY_HELP)
     add.add_argument("--due-time", type=time.fromisoformat)
@@ -185,6 +230,10 @@ def main(stack):
     correction.add_argument("uuid", type=UUID)
     correction.add_argument("recurrence_type", choices=("chained", "fixed", "fixed+"))
     correction.add_argument("--expect-title", required=True)
+    interval_change = commands.add_parser("change-recurrence-interval")
+    interval_change.add_argument("uuid", type=UUID)
+    interval_change.add_argument("--iter", required=True)
+    interval_change.add_argument("--expect-title", required=True)
     link = commands.add_parser("link-dependency")
     link.add_argument("uuid", type=UUID)
     link.add_argument("prerequisite_uuid", type=UUID)
@@ -235,14 +284,20 @@ def main(stack):
             expected["depends"] = list(dict.fromkeys(map(str, args.depends)))
 
     cadence = {}
-    if args.operation == "add" and args.repeat_days is not None:
-        if args.repeat_days < 1 or "due" not in expected:
-            parser.error("--repeat-days requires a positive interval and a first deadline")
-        interval = f"{args.repeat_days}d"
-        cadence = ({"recur": interval} if args.repeat_type == "fixed"
-                   else {"iter": interval, "iter_type": args.repeat_type})
-        expected.update(cadence)
-    if cadence or args.operation == "change-recurrence-type":
+    if args.operation == "add":
+        interval = args.iter
+        if args.repeat_days is not None:
+            if args.repeat_days < 1:
+                parser.error("--repeat-days requires a positive interval")
+            interval = f"P{args.repeat_days}D"
+        if interval is not None:
+            if not interval.strip() or "due" not in expected:
+                parser.error("--iter requires a nonempty iteration rule and a first deadline")
+            cadence = {"iter": interval, "iter_type": args.repeat_type}
+            expected.update(cadence)
+    if args.operation == "change-recurrence-interval" and not args.iter.strip():
+        parser.error("--iter requires a nonempty iteration rule")
+    if cadence or args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
         lock_path = glossary_path().with_suffix(".recurrence.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = stack.enter_context(lock_path.open("a"))
@@ -266,10 +321,11 @@ def main(stack):
             if matches:
                 matching_series = [
                     row for row in matches
-                    if (row["status"] == "recurring" and "recur" in cadence
-                        and fields(row, cadence) and row.get("rtype", "periodic") == "periodic")
-                    or (row["status"] == "iterative"
-                        and fields(row, {"iter": interval, "iter_type": args.repeat_type}))
+                    if (row["status"] == "recurring" and args.repeat_type == "fixed"
+                        and matching_interval(row.get("recur"), interval)
+                        and row.get("rtype", "periodic") == "periodic" and not row.get("until"))
+                    or (row["status"] == "iterative" and row.get("iter_type") == args.repeat_type
+                        and matching_interval(row.get("iter"), interval))
                 ]
                 if len(matching_series) == 1:
                     series = matching_series[0]
@@ -323,6 +379,7 @@ def main(stack):
         if args.depends:
             modifiers.append("depends:" + ",".join(expected["depends"]))
         result = write("add", *modifiers, "--", args.title)
+        result.check_returncode()
         match = re.search(r"^Created task ([0-9a-f-]{36})(?: \(recurrence template\))?\.$", result.stdout, re.MULTILINE)
         if not match:
             raise ValueError("Creation could not be verified. Check synced tasks before retrying.")
@@ -330,12 +387,13 @@ def main(stack):
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
-        if args.operation == "change-recurrence-type":
+        if args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")
-            mode = args.recurrence_type
-            if before.get("recur") and (before.get("parent") or before["status"] in {"recurring", "deleted"}):
-                if mode == "fixed":
+            change_type = args.operation == "change-recurrence-type"
+            classic = before.get("recur") and (before.get("parent") or before["status"] in {"recurring", "deleted"})
+            if classic:
+                if change_type and args.recurrence_type == "fixed":
                     template = record(before.get("parent", task_uuid))
                     if template["status"] != "recurring" or template.get("rtype", "periodic") != "periodic":
                         raise ValueError("The selected record is not part of an active classic fixed series.")
@@ -344,41 +402,27 @@ def main(stack):
                     current = min(occurrences, key=lambda row: row["due"], default=template)
                     print_verified(current, "Existing fixed reminder verified after sync")
                     return
-                row = classic_to_iterative(before, mode)
-            elif before["status"] != "iterative" or not before.get("iter"):
-                raise ValueError("The selected task is not an active recurrence.")
-            elif mode == "fixed":
-                if any(task_uuid in row.get("depends", ()) for row in export()
-                       if row["status"] in OPEN):
-                    raise ValueError("This reminder has open dependents. Resolve their links before converting it.")
-                write("rc.recurrence.confirmation=0", task_uuid, "modify", "iter:", "iter_type:",
-                      f"recur:{before['iter']}").check_returncode()
-                template = record(task_uuid)
-                if (template["status"] != "recurring" or template.get("recur") != before["iter"]
-                        or template.get("iter")):
-                    raise ValueError("Could not verify the converted classic template.")
-                preserved = {key: value for key, value in before.items()
-                             if key not in {"id", "urgency", "modified", "status", "iter", "iter_type", "iter_count"}}
-                if not fields(template, preserved):
-                    raise ValueError("The converted template did not preserve the task details.")
-                occurrences = [child for child in export("parent:" + task_uuid)
-                               if child["status"] in OPEN and child.get("due") == before.get("due")]
-                if len(occurrences) != 1:
-                    raise ValueError("Could not verify the converted first occurrence.")
-                row = occurrences[0]
+                if change_type:
+                    row = classic_to_iterative(before, args.recurrence_type)
+                else:
+                    row = classic_to_iterative(before, "fixed", interval=args.iter)
             else:
-                if before.get("iter_type") != mode:
-                    write(task_uuid, "modify", f"iter_type:{mode}").check_returncode()
+                if before["status"] != "iterative" or not before.get("iter"):
+                    raise ValueError("The selected task is not an active recurrence.")
+                field, value = ("iter_type", args.recurrence_type) if change_type else ("iter", args.iter)
+                if before.get(field) != value:
+                    if field == "iter":
+                        validate_iteration_change(before, value)
+                    write(task_uuid, "modify", f"{field}:{value}").check_returncode()
                 row = record(task_uuid)
-                preserved = ("description", "status", "iter", "iter_count", "due", "wait",
-                             "scheduled", "project", "tags", "depends")
-                if row.get("iter_type") != mode or any(row.get(key) != before.get(key) for key in preserved):
-                    raise ValueError("Could not verify the type change and preserved task details.")
+                preserved = {key: value for key, value in before.items()
+                             if key not in {"id", "urgency", "modified", field}}
+                if row.get(field) != value or not fields(row, preserved):
+                    raise ValueError("Could not verify the recurrence change and preserved task details.")
+            setting = f"`{args.recurrence_type}` recurrence" if change_type else f"iteration rule `{args.iter}`"
             print(json.dumps({
                 **row,
-                "confirmation": (
-                    f'{task_title_in_prose(row["description"])} now uses `{args.recurrence_type}` recurrence.'
-                ),
+                "confirmation": f'{task_title_in_prose(row["description"])} now uses {setting}.',
             }, ensure_ascii=False))
             return
         if args.operation == "link-dependency":
@@ -456,18 +500,6 @@ def main(stack):
             write(task_uuid, "modify", *(f"{key}:{value}" for key, value in expected.items()))
 
     row = record(task_uuid)
-    if "recur" in cadence:
-        if row["status"] != "recurring" or not fields(row, expected):
-            raise ValueError(f"Could not verify the recurrence template {task_uuid}.")
-        occurrences = [
-            child for child in export("parent:" + task_uuid)
-            if child.get("parent") == task_uuid and child["status"] in OPEN
-        ]
-        first = next((child for child in occurrences if fields(child, expected)), None)
-        if first is None:
-            raise ValueError(f"Could not verify the first occurrence of template {task_uuid}.")
-        print_verified({**first, "created": True}, "Added and synced", zone, date_only=date_only)
-        return
     if row["status"] not in OPEN or not fields(row, expected):
         raise ValueError(f"Stored fields for {task_uuid} differ from the request. Inspect the record before retrying.")
     if args.start and not row.get("start"):

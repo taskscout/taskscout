@@ -30,7 +30,7 @@ def task(env, *args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("title")
-    parser.add_argument("day", help=DAY_HELP)
+    parser.add_argument("date", help=DAY_HELP)
     parser.add_argument("--timezone", required=True, help="IANA time zone, such as Europe/London")
     parser.add_argument("--time", type=time.fromisoformat)
     parser.add_argument("--project")
@@ -44,7 +44,7 @@ def main():
         zone = ZoneInfo(args.timezone)
     except (ValueError, ZoneInfoNotFoundError):
         parser.error("unknown IANA time zone")
-    local = local_datetime(args.day, clock, zone)
+    local = local_datetime(args.date, clock, zone)
     expected_wait = task_timestamp(local)
     env = {**os.environ, "TZ": zone.key}
     fields = [f"wait:{expected_wait}"]

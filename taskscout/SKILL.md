@@ -39,7 +39,7 @@ Use the presentation conventions in this skill by default. Follow any formatting
 
 Format project names as inline code in user-facing text, for example `school.grade5.sem1`.
 
-For write confirmations, put metadata after an em dash. Use a semicolon between fields in this order: `project:`, `tags:`, `wait:`, `scheduled:`, `due:`. Omit unset fields. Use weekday and ISO date, with the local clock time when supplied. For planned work, pass `scheduled_day` and, when supplied, `scheduled_time` to `add_with_details`.
+For write confirmations, put metadata after an em dash. Use a semicolon between fields in this order: `project:`, `tags:`, `wait:`, `scheduled:`, `due:`. Omit unset fields. Use weekday and ISO date, with the local clock time when supplied. For planned work, pass `scheduled_date` and, when supplied, `scheduled_time` to `add_with_details`.
 
 For undoing a completion or deletion, follow the [undo workflow](references/undo.md) to restore the verified task by UUID.
 
@@ -102,7 +102,7 @@ For project definitions, taxonomy, and tag meanings, use the [metadata workflows
 
 Interpret the user’s wording. “It has to go out today” expresses a deadline (`due:`). “Give me a nudge today” expresses a reminder (`wait:`). Set both when requested. Use the user’s local time zone, `00:00:00` for a date-only reminder, and `23:59:59` for an end-of-day deadline. Interpret “eoy” as December 31 of the current year in that time zone. Preserve a supplied time of day. For manual writes, compute the weekday and any relative date from the verified timestamp and the current date in the user’s time zone. Keep the verified local clock time. For a batch, carry the verified date wording and time into the summary.
 
-With `add_with_details`, a request to be reminded on a date at a time uses `reminder_day` and `reminder_time`. For “Remind me to call the dentist on 2026-12-20 at 9 AM,” pass `{"title":"Call the dentist","reminder_day":"2026-12-20","reminder_time":"09:00"}`. Set deadline or scheduled fields only when the user also requests them. Copy the verified `reply_to_user` verbatim. Follow the [timed write workflow](references/timed-writes.md) for other timing details and corrections. Stop if the timed write fails.
+With `add_with_details`, a request to be reminded on a date at a time uses `reminder_date` and `reminder_time`. For “Remind me to call the dentist on 2026-12-20 at 9 AM,” pass `{"title":"Call the dentist","reminder_date":"2026-12-20","reminder_time":"09:00"}`. Set deadline or scheduled fields only when the user also requests them. Copy the verified `reply_to_user` verbatim. Follow the [timed write workflow](references/timed-writes.md) for other timing details and corrections. Stop if the timed write fails.
 
 ## Task dependencies
 
@@ -110,6 +110,6 @@ When the user asks for tasks in a clear execution order, link each successor to 
 
 ## Related workflows
 
-- For recurring reminders with whole-day intervals, call `ensure_recurring_reminder` when available. “At least every three days” means `chained`, “every three days” means `fixed`, and “every three days, skip missed dates” means `fixed+`. Honor explicit types and apply these defaults without asking. For a recurrence type correction, call `change_recurrence_type` with the current occurrence’s verified UUID and exact title. [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
+- For recurring reminders, call `ensure_recurring_reminder` when available. “At least every three days” means `chained`, “every three days” means `fixed`, and “every three days, skip missed dates” means `fixed+`. Honor explicit types and apply these defaults without asking. Prefer ISO 8601 durations in `iter`; pass an explicit native Taskwarrior rule for a bounded series. Use `first_due_date` and optional `first_due_time` for the first deadline. For a type correction, call `change_recurrence_type`; to set, extend, or remove a series end date, call `change_recurrence_interval`. Use the current occurrence’s verified UUID and exact title. [Recurring tasks](references/recurrence.md) explains how to set the first occurrence and interval and how to verify a series. Use the date, time, and interval already supplied.
 - [Automatic completion](references/auto-completion.md) covers `autodone` and how to report hook notices or errors.
 - Use [WingTask diagnostics](references/wingtask-diagnostics.md) for read-only API troubleshooting.

@@ -40,7 +40,8 @@ class ReportTests(unittest.TestCase):
         rc.write_text(f"data.location={root / 'data'}\nsync.local.server_dir={root / 'sync'}\n"
                       "confirmation=off\nhooks=off\n")
         self.env = dict(os.environ, TASKRC=str(rc), TASKDATA=str(root / "data"),
-                        TASKSCOUT_SYNC="on", TASKSCOUT_TIMEZONE="America/Boise", TZ="America/Boise")
+                        TASKSCOUT_SYNC="on", TASKSCOUT_TIMEZONE="America/Boise", TZ="America/Boise",
+                        TASKSCOUT_LABELS=str(root / "labels.json"))
 
     def run_command(self, *command):
         return subprocess.run(command, env=self.env, capture_output=True, check=True, text=True).stdout
@@ -216,6 +217,87 @@ class ReportTests(unittest.TestCase):
             *base, "--wait", "tomorrow", "--wait-time", "00:00", "Check midnight job"
         ))
         self.assertIn("at 00:00", explicit["confirmation"])
+
+    def test_native_bounded_recurrence_keeps_time_and_ends(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        title = "Open Advent calendar"
+        rule = "FREQ=DAILY;UNTIL=20301225T065959Z"
+        command = (*writer, "add", "--timezone", "America/Boise", "--iter", rule,
+                   "--repeat-type", "fixed+", "--due", "2030-12-18", "--due-time", "19:00", title)
+        first = json.loads(self.run_command(*command))
+        self.assertTrue(first["created"])
+        self.assertEqual(first["iter"], rule)
+        self.assertEqual(first["due_local"], "2030-12-18T19:00:00-07:00")
+        repeat = json.loads(self.run_command(*command))
+        self.assertFalse(repeat["created"])
+        self.assertEqual(repeat["uuid"], first["uuid"])
+        current = first
+        for day in range(18, 25):
+            self.assertEqual(current["due"], f"203012{day+1:02d}T020000Z")
+            self.run_command(*writer, "done", current["uuid"])
+            rows = json.loads(self.run_command("task", "export"))
+            active = [row for row in rows if row["status"] == "iterative"]
+            if day < 24:
+                current, = active
+                self.assertEqual(current["iter"], rule)
+            else:
+                self.assertEqual(active, [])
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(row["status"] == "completed" for row in rows))
+
+    def test_native_iteration_corrections_preserve_rule_and_due_time(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        for recurrence_type, title in (("fixed", "Pay rent"), ("fixed+", "Take bins out"),
+                                       ("chained", "Get haircut")):
+            original = json.loads(self.run_command(
+                *writer, "add", "--timezone", "America/Boise", "--iter", "P1M", "--repeat-type", recurrence_type,
+                "--due", "2030-12-18", "--due-time", "07:30", title,
+            ))
+            self.assertEqual(original["status"], "iterative")
+            self.assertEqual(original["iter"], "P1M")
+            self.assertEqual(original["iter_type"], recurrence_type)
+            self.assertEqual(original["due_local"], "2030-12-18T07:30:00-07:00")
+            rule = "FREQ=MONTHLY;UNTIL=20311231T235959Z"
+            changed = json.loads(self.run_command(*writer, "change-recurrence-interval", original["uuid"],
+                                                   "--expect-title", title, "--iter", rule))
+            self.assertEqual(changed["iter"], rule)
+            self.assertEqual(changed["iter_type"], recurrence_type)
+            self.assertEqual(changed["due"], original["due"])
+            fixed = json.loads(self.run_command(*writer, "change-recurrence-type", original["uuid"], "fixed",
+                                                 "--expect-title", title))
+            self.assertEqual(fixed["iter"], rule)
+            self.assertEqual(fixed["status"], "iterative")
+            self.assertEqual(fixed["uuid"], original["uuid"])
+            self.assertEqual(fixed["due"], original["due"])
+            unbounded = json.loads(self.run_command(*writer, "change-recurrence-interval", original["uuid"],
+                                                      "--expect-title", title, "--iter", "P1M"))
+            self.assertEqual(unbounded["iter"], "P1M")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_command(*writer, "change-recurrence-interval", original["uuid"], "--expect-title", title,
+                                 "--iter", "invalid rule")
+            stored, = json.loads(self.run_command("task", original["uuid"], "export"))
+            self.assertEqual(stored["iter"], "P1M")
+
+    def test_legacy_cadence_is_recognized_and_classic_series_can_be_bounded(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        legacy = self.add_task("Legacy chained task", "due:2030-12-18T09:00:00", "iter:3d", "iter_type:chained")
+        existing = json.loads(self.run_command(*writer, "add", "--timezone", "America/Boise", "--iter", "P3D",
+                                                "--repeat-type", "chained", "--due", "2030-12-18", "Legacy chained task"))
+        self.assertEqual(existing["uuid"], legacy)
+        self.assertFalse(existing["created"])
+        self.run_command("task", "add", "due:2030-12-18T09:00:00", "recur:1d", "--", "Legacy fixed task")
+        existing = json.loads(self.run_command(*writer, "add", "--timezone", "America/Boise", "--iter", "P1D",
+                                                "--repeat-type", "fixed", "--due", "2030-12-18", "Legacy fixed task"))
+        self.assertFalse(existing["created"])
+        rule = "FREQ=DAILY;UNTIL=20301225T065959Z"
+        changed = json.loads(self.run_command(*writer, "change-recurrence-interval", existing["uuid"],
+                                               "--expect-title", "Legacy fixed task", "--iter", rule))
+        self.assertEqual(changed["iter"], rule)
+        self.assertEqual(changed["iter_type"], "fixed")
+        self.assertEqual(changed["due"], existing["due"])
+        open_rows = [row for row in json.loads(self.run_command("task", "export"))
+                     if row["description"] == "Legacy fixed task" and row["status"] in {"iterative", "recurring", "pending"}]
+        self.assertEqual([row["uuid"] for row in open_rows], [changed["uuid"]])
 
     def test_title_lookup_falls_back_to_accent_variants(self):
         lookup = (sys.executable, str(SCRIPTS / "find_open_tasks.py"))

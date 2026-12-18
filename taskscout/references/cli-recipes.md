@@ -38,12 +38,12 @@ task 0d5a9074-b812-4b1e-8260-6aea15d9aeb7 export
 ```text
 task sync
 task project:recreation description.contains:Chess export
-task rc.verbose=new-uuid,footnote add project:recreation wait:2026-12-03T00:00:00 due:2026-12-03T23:59:59 recur:1d -- "Play a game of Chess"
+task rc.verbose=new-uuid,footnote add project:recreation wait:2026-12-03T00:00:00 due:2026-12-03T23:59:59 iter:P1D iter_type:fixed -- "Play a game of Chess"
 task sync
 task project:recreation description.contains:Chess export
 ```
 
-Verify the recurring template and its first occurrence, including their dates and recurrence. The occurrence's `parent` field identifies the template UUID.
+Verify the iterative occurrence, including its dates, `iter` expression and `iter_type`. A legacy classic recurrence has a template identified by a child’s `parent` field.
 
 **Extend a dependency chain.** Export the project first and resolve each existing record. Create one missing task at a time. Verify its `depends` field before using its UUID for the next task.
 
@@ -68,6 +68,7 @@ These commands require Python 3, Taskwarrior on PATH, and a configured sync back
 | Dated reminder | `add_reminder.py "Call the dentist" tomorrow --timezone Europe/London --time 09:00` |
 | Date-only deadline | `write_task.py add "Submit the annual packet" --due eoy --timezone Europe/London` |
 | Deadline and reminder | `write_task.py add "File the renewal" --due eoy --wait tomorrow --wait-time 09:00 --timezone Europe/London` |
+| Recurring reminder | `write_task.py add "Check the printer" --iter P3D --repeat-type fixed+ --due 2026-12-18 --due-time 09:00 --timezone America/Boise` |
 | Successor in a chain | `write_task.py add "Print the signs" --depends UUID` |
 | Find an open task by title | `find_open_tasks.py "Call the dentist"` |
 | Rename an open task | `write_task.py modify UUID --title "Reschedule the dentist appointment"` |

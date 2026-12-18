@@ -228,7 +228,7 @@ def main():
     closeout_snooze.add_argument("event")
     interval = closeout_snooze.add_mutually_exclusive_group()
     interval.add_argument("--days", type=int)
-    interval.add_argument("--until")
+    interval.add_argument("--until-date", "--until", dest="until")
     snooze = commands.add_parser("snooze")
     snooze.add_argument("name")
     snooze.add_argument("--days", type=int, default=7)

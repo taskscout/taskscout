@@ -18,7 +18,7 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
-    "For recurring reminders in whole days, call ensure_recurring_reminder first. "
+    "For recurring reminders, call ensure_recurring_reminder first. Pass native Taskwarrior iter syntax, preferring ISO 8601 durations. "
     "Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
     "For one successful task write, copy reply_to_user as a plain paragraph. "
@@ -64,6 +64,16 @@ LabelNames = Annotated[
     )),
 ]
 
+IterationRule = Annotated[
+    str,
+    Field(min_length=1, description=(
+        "Native Taskwarrior iter value. Prefer ISO 8601 durations such as P1D, P2W, P1M or PT12H. "
+        "For a bounded series, pass a native rule including an inclusive UNTIL timestamp "
+        "(e.g. FREQ=DAILY;UNTIL=20301231T235959Z). "
+        "Taskwarrior parses the expression. Resolve a date-only cutoff to 23:59:59 in the configured local time zone, then express it in UTC."
+    )),
+]
+
 
 def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     if helper.name not in ("task_reports.py", "lookup_aliases.py", HISTORY.name, PROJECT_METADATA.name) and os.environ.get("TASKSCOUT_SYNC") == "off":
@@ -92,7 +102,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         confirmation = data.pop("confirmation")
         response["reply_to_user"] = confirmation
         response["reply_to_user_bullet"] = f"- {confirmation}"
-    if helper == WRITE and args[0] != "change-recurrence-type":
+    if helper == WRITE and args[0] not in {"change-recurrence-type", "change-recurrence-interval"}:
         response["project_definition_prompt"] = None
         definitions = run(PROJECT_METADATA, "pending", key="definitions", expected=dict)
         if definitions["status"] == "ok":
@@ -195,15 +205,15 @@ def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = 
 
 @mcp.tool(structured_output=False)
 def history(
-    start: str = "",
-    end: str = "",
+    start_date: str = "",
+    end_date: str = "",
     group: Literal["daily", "weekly"] = "daily",
     project: str = "",
     tags: tuple[str, ...] = (),
 ) -> list[TextContent | Image]:
     """Use for task history, burndown, and progress questions such as “How am I
     doing on my home tasks?” Return one sentence with the reporting period, counts, and filters, and a PNG chart
-    with the convergence estimate. Start and end are
+    with the convergence estimate. Both start_date and end_date are
     inclusive YYYY-MM-DD dates. By default show 14 days or 8 weeks through today.
     Copy the activity-summary sentence verbatim. If the result supplies a
     chart ID, emit the visible sentence before calling show_chart
@@ -213,7 +223,7 @@ def history(
     """
     args = [f"--group={group}"]
     args.extend(f"--{key}={value}" for key, value in
-                (("start", start), ("end", end), ("project", project)) if value)
+                (("start-date", start_date), ("end-date", end_date), ("project", project)) if value)
     args.extend(f"--tag={tag}" for tag in tags)
     result = run(HISTORY, *args, key="report", expected=dict)
     if result["status"] == "error":
@@ -261,13 +271,13 @@ def confirm_project_closeout(name: str, event: str) -> dict:
 
 @mcp.tool()
 def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = None,
-                            until: str | None = None) -> dict:
+                            until_date: str | None = None) -> dict:
     """On user request, snooze this closeout for seven days, a number of days, or until YYYY-MM-DD."""
     args = []
     if days is not None:
         args.append(f"--days={days}")
-    if until is not None:
-        args.append(f"--until={until}")
+    if until_date is not None:
+        args.append(f"--until-date={until_date}")
     return run(PROJECT_METADATA, "snooze-closeout", *args, "--", name, event,
                key="closeout", expected=dict)
 
@@ -408,31 +418,31 @@ def add_undated(
 @mcp.tool()
 def ensure_rolling_reminder(
     title: str,
-    interval_days: PositiveInt,
-    first_due_day: str = "today",
+    iter: IterationRule,
+    first_due_date: str = "today",
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
 ) -> dict:
     """Ensure a reminder with a maximum gap measured from completion.
 
-    Use for "at least every other day" (interval_days=2) and similar rolling
+    Use for "at least every other day" (iter="P2D") and similar rolling
     habits. Use the established task title when known. An existing matching
     cadence keeps its current deadline. A conflict stops before any write.
     The first deadline defaults to local end of day today for a new series.
     When needs_labels is returned, retry with fitting labels or [].
     """
     return ensure_recurring_reminder(
-        title, interval_days, "chained", first_due_day, first_due_time, no_auto_labels, labels,
+        title, iter, "chained", first_due_date, first_due_time, no_auto_labels, labels,
     )
 
 
 @mcp.tool()
 def ensure_recurring_reminder(
     title: str,
-    interval_days: PositiveInt,
+    iter: IterationRule,
     recurrence_type: Literal["chained", "fixed", "fixed+"],
-    first_due_day: str = "today",
+    first_due_date: str = "today",
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
@@ -442,12 +452,13 @@ def ensure_recurring_reminder(
     Honor an explicitly requested type. "At least every three days" and
     "three days after I finish" mean chained. "Every three days" means fixed.
     "Every three days, skip missed dates" means fixed+. Use these defaults
-    without asking about the type. Fixed uses classic recur. Chained and fixed+
-    use iter. For corrections to an existing series, call change_recurrence_type.
+    without asking about the type. All three use native iter. For corrections
+    to an existing series, call change_recurrence_type or change_recurrence_interval.
     An existing matching series keeps its deadline. A conflict stops before
     writing. The first deadline for a new series defaults to local end of day
     today (23:59:59). Leave first_due_time unset for date-only or end-of-day
-    deadlines. Use it only for an explicit clock time. If needs_labels is
+    deadlines. Use it only for an explicit clock time. For a bounded series,
+    state the requested end date after the verified confirmation. If needs_labels is
     returned, retry with fitting labels or [].
     """
     if selection := pending_label_selection(labels, no_auto_labels):
@@ -456,8 +467,8 @@ def ensure_recurring_reminder(
     if not zone:
         return {"status": "error", "message": "TASKSCOUT_TIMEZONE is required for the first deadline."}
     args = [
-        "--repeat-days", str(interval_days), "--repeat-type", recurrence_type,
-        "--due", first_due_day, "--timezone", zone,
+        f"--iter={iter}", "--repeat-type", recurrence_type,
+        "--due", first_due_date, "--timezone", zone,
     ]
     if first_due_time:
         args.extend(["--due-time", first_due_time])
@@ -472,8 +483,8 @@ def ensure_recurring_reminder(
             "fixed": "on the original schedule",
             "fixed+": "on the original schedule, skipping past slots",
         }
-        unit = "day" if interval_days == 1 else "days"
-        suffix = f" Repeats every {interval_days} {unit} {cadence[recurrence_type]}."
+        rule = response["task"].get("iter") or response["task"]["recur"]
+        suffix = f" Repeats {cadence[recurrence_type]} (`{rule}`)."
         response["reply_to_user"] += suffix
         response["reply_to_user_bullet"] += suffix
         if not response["task"]["created"]:
@@ -499,13 +510,25 @@ def change_recurrence_type(
 
 
 @mcp.tool()
+def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationRule) -> dict:
+    """Change an existing series's native iteration expression, including setting,
+    extending or removing its end date. Reuse the verified current UUID and exact
+    title, preserving its recurrence type and current deadline. The new expression
+    replaces the old one in full, so retain any rule parts the user did not change.
+    A classic-to-iterative conversion can return a new UUID. Use it for follow-ups.
+    """
+    return run(WRITE, "change-recurrence-interval", f"--expect-title={expected_title}",
+               f"--iter={iter}", str(uuid), key="task", expected=dict)
+
+
+@mcp.tool()
 def add_with_details(
     title: str,
-    deadline_day: Annotated[
+    deadline_date: Annotated[
         str,
         Field(description=(
-            'Day the task is due. Pass a named weekday such as Monday verbatim. Omit for a reminder-only request. Only set if the user '
-            'says the task is due or must be completed by this day.'
+            'Date the task is due. Pass a named weekday such as Monday verbatim. Omit for a reminder-only request. Only set if the user '
+            'says the task is due or must be completed by this date.'
         )),
     ] = "",
     deadline_time: Annotated[
@@ -514,10 +537,10 @@ def add_with_details(
             'Time the task is due. Omit for a reminder-only request.'
         )),
     ] = "",
-    reminder_day: Annotated[
+    reminder_date: Annotated[
         str,
         Field(description=(
-            'Day of the reminder. Pass a named weekday such as Monday verbatim. For “Remind me on DATE at TIME”, put DATE here and omit '
+            'Date of the reminder. Pass a named weekday such as Monday verbatim. For “Remind me on DATE at TIME”, put DATE here and omit '
             'all deadline fields. In “Remind me to do X by tonight”, tonight is a deadline for X, so omit the reminder fields.'
         )),
     ] = "",
@@ -531,7 +554,7 @@ def add_with_details(
     prerequisite_uuid: UUID | None = None,
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
-    scheduled_day: Annotated[str, Field(description="Day the work is planned.")] = "",
+    scheduled_date: Annotated[str, Field(description="Date the work is planned.")] = "",
     scheduled_time: Annotated[str, Field(description="Planned local start time in 24-hour format.")] = "",
 ) -> dict:
     """Add, sync, and verify a task with a deadline, reminder, planned start, or prerequisite.
@@ -539,9 +562,9 @@ def add_with_details(
     Use only for a new task. When this tool returns needs_labels, choose fitting
     names and call it again with labels, using [] if none fit. Set no_auto_labels
     when the user asks to leave the task unlabeled.
-    “Remind me to do X by the end of the day” means deadline_day=today only.
+    “Remind me to do X by the end of the day” means deadline_date=today only.
     Set reminder fields only for a separately requested notification time.
-    Keep timing out of the title. Pass the intended day
+    Keep timing out of the title. Pass the intended date
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
@@ -550,13 +573,13 @@ def add_with_details(
     and stop. A prerequisite UUID must come from a verified result.
     """
     if any(clock and not day for day, clock in (
-        (deadline_day, deadline_time), (reminder_day, reminder_time), (scheduled_day, scheduled_time),
+        (deadline_date, deadline_time), (reminder_date, reminder_time), (scheduled_date, scheduled_time),
     )):
-        return {"status": "error", "message": "A clock time needs a corresponding day."}
+        return {"status": "error", "message": "A clock time needs a corresponding date."}
     args = ["add"]
     if no_auto_labels:
         args.append("--no-auto-labels")
-    if deadline_day or reminder_day or scheduled_day:
+    if deadline_date or reminder_date or scheduled_date:
         zone = os.environ.get("TASKSCOUT_TIMEZONE")
         if not zone:
             return {
@@ -567,9 +590,9 @@ def add_with_details(
     if selection := pending_label_selection(labels, no_auto_labels):
         return selection
     for flag, value in (
-        ("--due", deadline_day), ("--due-time", deadline_time),
-        ("--wait", reminder_day), ("--wait-time", reminder_time),
-        ("--scheduled", scheduled_day), ("--scheduled-time", scheduled_time),
+        ("--due", deadline_date), ("--due-time", deadline_time),
+        ("--wait", reminder_date), ("--wait-time", reminder_time),
+        ("--scheduled", scheduled_date), ("--scheduled-time", scheduled_time),
     ):
         if value:
             args.extend([flag, value])
