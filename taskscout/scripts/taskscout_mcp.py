@@ -18,7 +18,7 @@ from pydantic import Field, PositiveInt
 from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
-    "For recurring reminders, call ensure_recurring_reminder first. Pass native Taskwarrior iter syntax, preferring ISO 8601 durations. "
+    "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
     "For one successful task write, copy reply_to_user as a plain paragraph. "
@@ -67,7 +67,7 @@ LabelNames = Annotated[
 IterationRule = Annotated[
     str,
     Field(min_length=1, description=(
-        "Native Taskwarrior iter value. Prefer ISO 8601 durations such as P1D, P2W, P1M or PT12H. "
+        "Native Taskwarrior iter value. Use ISO 8601 durations such as P1D, P2W, P1M or PT12H for unbounded intervals. "
         "For a bounded series, pass a native rule including an inclusive UNTIL timestamp "
         "(e.g. FREQ=DAILY;UNTIL=20301231T235959Z). "
         "Taskwarrior parses the expression. Resolve a date-only cutoff to 23:59:59 in the configured local time zone, then express it in UTC."
@@ -514,8 +514,10 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
     """Change an existing series's native iteration expression, including setting,
     extending or removing its end date. Reuse the verified current UUID and exact
     title, preserving its recurrence type and current deadline. The new expression
-    replaces the old one in full, so retain any rule parts the user did not change.
-    A classic-to-iterative conversion can return a new UUID. Use it for follow-ups.
+    replaces the old one in full, so retain the interval and end condition unless
+    the user asks to change them. Use ISO 8601 durations or a simple FREQ rule
+    with optional INTERVAL and UNTIL or COUNT. A classic-to-iterative conversion
+    can return a new UUID. Use it for follow-ups.
     """
     return run(WRITE, "change-recurrence-interval", f"--expect-title={expected_title}",
                f"--iter={iter}", str(uuid), key="task", expected=dict)

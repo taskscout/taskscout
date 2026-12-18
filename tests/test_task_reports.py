@@ -14,6 +14,7 @@ from uuid import UUID
 SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from task_reports import rotating_overdue
+from write_task import validate_iteration_change
 
 
 class RotationTests(unittest.TestCase):
@@ -26,6 +27,26 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(rotating_overdue(list(reversed(rows)), today), batches[0])
         self.assertEqual(rotating_overdue(rows, today + timedelta(days=8)), batches[0])
         self.assertEqual(rotating_overdue([], today), [])
+
+
+class IterationValidationTests(unittest.TestCase):
+    def test_supported_durations_and_bounded_rules(self):
+        current = {"due": "20301218T160000Z"}
+        for interval in ("P1D", "P2W", "P1M", "P1Y6M", "PT12H", "PT1H30M", "P1DT12H",
+                         "P65535D", "P65535Y0M", "FREQ=DAILY;UNTIL=20301225T065959Z",
+                         "UNTIL=20301225T065959Z;FREQ=WEEKLY;INTERVAL=2", "FREQ=DAILY;COUNT=7"):
+            with self.subTest(interval=interval):
+                validate_iteration_change(current, interval)
+
+    def test_invalid_rule_changes_are_rejected(self):
+        current = {"due": "20301218T160000Z"}
+        for interval in ("", "garbage", "P", "PT", "P0D", "P1M2D", "P1W2D", "P1.5D",
+                         "P65536D", "PT65535H30M", "FREQ=INVALID", "INTERVAL=2", "FREQ=DAILY;INTERVAL=0",
+                         "FREQ=DAILY;INTERVAL=65536", "FREQ=DAILY;COUNT=0", "FREQ=DAILY;FREQ=WEEKLY",
+                         "FREQ=DAILY;UNTIL=20300230T000000Z", "FREQ=DAILY;UNTIL=20301217T235959Z",
+                         "FREQ=DAILY;COUNT=5;UNTIL=20301225T065959Z"):
+            with self.subTest(interval=interval), self.assertRaises(ValueError):
+                validate_iteration_change(current, interval)
 
 
 @unittest.skipUnless(shutil.which("task"), "Taskwarrior is required")
