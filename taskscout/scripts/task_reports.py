@@ -345,8 +345,9 @@ def weekly_review(executable, filters, args, zone, today, choice):
         "Finite projects to close out": project_closeouts(executable, filters, zone, today),
         "Someday/Maybe": [row["description"] for row in someday],
     }
-    if choice is None and not filters:
-        report["wip_limit_prompt"] = wip_limit_prompt(sum(bool(row.get("start")) for row in visible))
+    active_count = sum(bool(row.get("start")) for row in visible)
+    if choice is None and not filters and active_count > SUGGESTED_WIP_LIMIT:
+        report["wip_limit_prompt"] = wip_limit_prompt(active_count)
     return report
 
 

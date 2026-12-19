@@ -478,14 +478,13 @@ class ReportTests(unittest.TestCase):
         deferred = self.add_task("Deferred", "project:work")
         self.run_command("task", deferred, "modify", "start:yesterday", "wait:tomorrow")
         self.assertNotIn("wip_limit_prompt", self.report("next", "--summary"))
-        weekly = self.report("weekly")["wip_limit_prompt"]
-        self.assertEqual(weekly["count"], 3)
-        self.assertEqual(weekly["suggested_limit"], 3)
+        self.assertNotIn("wip_limit_prompt", self.report("weekly"))
 
         fourth = self.add_task("Started fourth", "project:work")
         self.run_command("task", fourth, "start")
         prompt = self.report("next", "--summary")["wip_limit_prompt"]
         self.assertEqual(prompt["count"], 4)
+        self.assertEqual(prompt["suggested_limit"], 3)
         self.assertIn("unlimited", prompt["question"])
         self.assertEqual(self.report("weekly")["wip_limit_prompt"], prompt)
         self.assertNotIn("wip_limit_prompt", self.report("next", "--summary", "--project", "work"))

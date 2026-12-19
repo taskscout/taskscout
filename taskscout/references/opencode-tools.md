@@ -56,6 +56,6 @@ Successful MCP task writes can return a `project_definition_prompt` when an acti
 
 Ask what’s due today or coming due soon to see deadlines with the same overdue count and rotating sample as the daily agenda. The default upcoming window runs through the next seven days.
 
-Ask “What should I finish?” for started tasks, their age, blockers, and a suggested action. TaskScout suggests an advisory limit of three when four or more tasks are in progress during next actions, or during weekly review if no choice is configured. Choose a different positive limit or unlimited if preferred. `set_wip_limit` saves that choice across chats. `TASKSCOUT_WIP_LIMIT` can supply a default for users who have yet to save a preference.
+Ask “What should I finish?” for started tasks, their age, blockers, and a suggested action. In next actions and weekly review, TaskScout suggests an advisory limit of three only when four or more tasks are in progress and no choice is configured. Choose a different positive limit or unlimited if preferred. `set_wip_limit` saves that choice across chats. `TASKSCOUT_WIP_LIMIT` can supply a default for users who have yet to save a preference.
 
 When the user clearly implies that one task is necessary to do another, link the verified tasks and say which one now waits. For example, if the user asks to buy stamps for the card they plan to mail, add or find “Buy stamps,” then use `link_dependency` with the card and stamp task UUIDs. A shared topic alone is insufficient.
