@@ -46,6 +46,9 @@ mcp = FastMCP("taskscout", instructions=(
     "For a metadata correction, resolve the exact existing project or tag using the prior exchange "
     "and list_labels when needed. Apply a short correction to the preceding label or field when "
     "the match is unique, and preserve the other confirmed fields. "
+    "Use the exact project intention terms finite and perpetual in questions, reports, and confirmations. "
+    "A perpetual project has no intended finish condition. A finite project has an observable finish condition. "
+    "Ongoing describes activity and does not establish a project’s intention. Clarify ambiguous intention. "
     "When automatic labeling is enabled, save a missing tag meaning with save_tag_meaning and inferred=true "
     "if observed usage already available supports a useful definition. For an add, wait for a successful task write. "
     "Skip guesses, redundant definitions, and prompts for tag meanings. "
@@ -308,6 +311,9 @@ def save_project_metadata(name: str, meaning: str | None = None,
                           intention: Literal["finite", "perpetual"] | None = None,
                           finish_condition: str | None = None) -> dict:
     """Save metadata for an exact existing Taskwarrior project.
+
+    Use finite or perpetual as the intention label in replies. Clarify whether
+    a project described as ongoing has an intended finish condition.
 
     For corrections, pass only the changed fields. If the user corrects the project
     name from the previous turn, pass the verified existing name and carry forward

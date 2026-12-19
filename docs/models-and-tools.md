@@ -16,7 +16,7 @@ These setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior
 
 ## Running TaskScout locally
 
-Set a context limit of **24K–48K tokens** in LM Studio and set the OpenCode model limit to match. Start with 24K for everyday task management and increase to 48K for longer conversations, complex requests, or research, if available memory permits.
+Set a context limit of **24K–48K tokens** in LM Studio and set the OpenCode model limit to match. Start with 24K for everyday task management and increase to 48K for longer conversations, complex requests, or research, if available memory permits. One measured fresh OpenCode setup used around 13K input tokens after its local instruction routing was streamlined. The starting context varies with enabled tools and instructions.
 
 **Swift-Qwen4** is the preferred local model. **Gemma 4 26B** is a smaller download and also passed the multi-action TaskScout example with the reply filter enabled. [Tested configurations and benchmark results](benchmarks.md)
 
