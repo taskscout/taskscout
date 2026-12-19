@@ -1,6 +1,6 @@
 """Regression checks for TaskScout reports using a disposable Taskwarrior database."""
 
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -15,6 +15,21 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from task_reports import rotating_overdue
 from write_task import validate_iteration_change
+from evaluate_model import grade
+
+
+class EvaluationTests(unittest.TestCase):
+    def test_chain_grade_allows_read_only_label_preflight(self):
+        first, second = str(UUID(int=1)), str(UUID(int=2))
+        rows = [
+            {"uuid": first, "description": "Buy paint", "status": "pending"},
+            {"uuid": second, "description": "Paint the fence", "status": "pending", "depends": [first]},
+        ]
+        calls = ["taskscout_find_open", "taskscout_labels", "taskscout_add", "taskscout_add_with_details"]
+        self.assertEqual(grade("chain", calls, "Added both tasks.", 0, [], rows, rows,
+                               date(2026, 12, 19), timezone.utc), "pass")
+        self.assertNotEqual(grade("chain", calls + ["taskscout_link_dependency"], "Added both tasks.",
+                                  0, [], rows, rows, date(2026, 12, 19), timezone.utc), "pass")
 
 
 class RotationTests(unittest.TestCase):
@@ -74,6 +89,22 @@ class ReportTests(unittest.TestCase):
 
     def report(self, *args):
         return json.loads(self.run_command(sys.executable, str(SCRIPTS / "task_reports.py"), *args))
+
+    def test_project_intention_uses_perpetual_and_finite(self):
+        self.add_task("Read a chapter", "project:study")
+        script = str(SCRIPTS / "project_metadata.py")
+        saved = json.loads(self.run_command(sys.executable, script, "save", "study", "Learn broadly", "perpetual"))
+        self.assertEqual(saved["intention"], "perpetual")
+        self.assertIn("Saved `study` as a perpetual project.", saved["reply_to_user"])
+        self.assertIn(" · perpetual · ", self.report("labels", "--kind", "projects")["reply_to_user"])
+        rejected = subprocess.run([sys.executable, script, "save", "study", "Learn broadly", "ongoing"],
+                                  env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn(" · perpetual · ", self.report("labels", "--kind", "projects")["reply_to_user"])
+        finite = json.loads(self.run_command(sys.executable, script, "save", "study", "Finish course", "finite",
+                                             "--finish-condition=Pass the final exam"))
+        self.assertEqual(finite["intention"], "finite")
+        self.assertIn("Saved `study` as a finite project.", finite["reply_to_user"])
 
     def test_label_inventory_combines_saved_metadata_and_filtered_counts(self):
         glossary = Path(self.env["TASKRC"]).with_name("labels.json")

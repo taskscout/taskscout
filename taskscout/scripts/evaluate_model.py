@@ -84,7 +84,7 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         actual = {row["uuid"]: row["description"] for row in replica if row["status"] == "pending"}
         return "pass" if calls == ["taskscout_find_open", "taskscout_rename"] and actual == expected else "wrong rename"
     if case == "chain":
-        writes = [tool for tool in calls if tool != "taskscout_find_open"]
+        writes = [tool for tool in calls if tool not in ("taskscout_find_open", "taskscout_labels")]
         paint = by_title.get("buy paint", {})
         fence = by_title.get("paint the fence", {})
         return ("pass" if len(replica) == 2 and paint and fence and not paint.get("depends")
