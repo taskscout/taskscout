@@ -1,5 +1,7 @@
 """Register TaskScout in OpenCode's user configuration."""
 
+import ast
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -127,6 +129,72 @@ def require_alias_confirmation(source):
     return source[:insertion] + separator + "\n    " + json.dumps(rule) + source[insertion:]
 
 
+def taskscout_tool_names(script):
+    """Find the exposed MCP names without starting the server."""
+    result = []
+    for node in ast.walk(ast.parse(Path(script).read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        for decorator in node.decorator_list:
+            if (isinstance(decorator, ast.Call) and
+                    isinstance(decorator.func, ast.Attribute) and decorator.func.attr == "tool" and
+                    isinstance(decorator.func.value, ast.Name) and decorator.func.value.id == "mcp"):
+                name = next((kw.value.value for kw in decorator.keywords
+                             if kw.arg == "name" and isinstance(kw.value, ast.Constant)), node.name)
+                result.append("taskscout_" + name)
+    return sorted(result)
+
+
+def taskscout_agent(script, global_rules=()):
+    """Build the focused agent while retaining applicable user tool restrictions."""
+    directory = Path(script).parent.parent
+    reference = directory / "references"
+    permissions = [
+        {"action": "*", "resource": "*", "effect": "deny"},
+        {"action": "taskscout_*", "resource": "*", "effect": "allow"},
+        {"action": "read", "resource": str(directory / "SKILL.md"), "effect": "allow"},
+        {"action": "read", "resource": str(reference / "**"), "effect": "allow"},
+        {"action": "external_directory", "resource": str(directory), "effect": "allow"},
+        {"action": "external_directory", "resource": str(directory / "**"), "effect": "allow"},
+    ]
+    names = taskscout_tool_names(script)
+    for rule in global_rules:
+        if not isinstance(rule, dict) or not isinstance(rule.get("action"), str):
+            continue
+        action = rule["action"]
+        if action == "*":
+            permissions.append({**rule, "action": "taskscout_*"})
+        elif action.startswith("taskscout_"):
+            permissions.append(rule.copy())
+        else:
+            permissions.extend({**rule, "action": name} for name in names if fnmatchcase(name, action))
+    # Preserve an explicit denial. Otherwise an alias always needs a user decision.
+    alias_effect = next((rule["effect"] for rule in reversed(permissions)
+                         if fnmatchcase("taskscout_save_alias", rule["action"])
+                         and rule.get("resource") == "*"), "ask")
+    if alias_effect == "allow":
+        permissions.append({"action": "taskscout_save_alias", "resource": "*", "effect": "ask"})
+    return {
+        "description": "Manage personal tasks, reminders, agendas and projects with TaskScout.",
+        "mode": "primary",
+        "system": "{file:" + str(reference / "opencode-agent.md") + "}\nInstalled TaskScout directory: " + str(directory),
+        "permissions": permissions,
+    }
+
+
+def register_agent(source, script, existing_configs):
+    current = json.loads(mask_jsonc(source))
+    for config in [current, *existing_configs]:
+        agents = config.get("agents") if isinstance(config, dict) else None
+        if isinstance(agents, dict) and "taskscout" in agents:
+            return source
+    rules = []
+    for config in [*existing_configs, current]:
+        if isinstance(config, dict) and isinstance(config.get("permissions"), list):
+            rules.extend(config["permissions"])
+    return register(source, ("agents", "taskscout"), taskscout_agent(script, rules))
+
+
 def main():
     config_dir, script, uv, major = sys.argv[1:]
     directory = Path(config_dir)
@@ -158,6 +226,11 @@ def main():
     updated = register(source, route, server)
     if int(major) >= 2:
         updated = require_alias_confirmation(migrate_tool_permissions(updated))
+        # Existing user-defined agents take precedence over the installed profile.
+        other_configs = [json.loads(mask_jsonc(candidate.read_text(encoding="utf-8")))
+                         for candidate in configs if candidate.is_file() and candidate.resolve() != config]
+        if not any((directory / folder / "taskscout.md").exists() for folder in ("agents", "agent")):
+            updated = register_agent(updated, script, other_configs)
     if updated == source:
         return
 
@@ -173,7 +246,7 @@ def main():
         finally:
             if pending.exists():
                 pending.unlink()
-    print(f"Registered TaskScout tools in {config}. Restart OpenCode to load them.")
+    print(f"Updated TaskScout configuration in {config}. Restart OpenCode to load it.")
 
 
 if __name__ == "__main__":

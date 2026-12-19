@@ -26,6 +26,8 @@ Choose local-only use, WingTask sync, or another supported sync service during s
 
 When `uv` is on your PATH, the installer registers the TaskScout tools with Codex, Claude Code, and OpenCode when it finds them. Restart the client after installing. If the installer reports that `uv` is missing, install it and rerun the same command.
 
+OpenCode 2 also gets a **TaskScout** primary agent for routine personal task management. Select it in the agent menu (in the terminal, `opencode run --agent taskscout "What's on my agenda today?"`). The focused agent loads compact instructions and reads detailed references on demand. Use the general Build agent for mixed requests needing research, code, or other tools.
+
 Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#running-taskscout-locally) for setup and reply troubleshooting.
 
 ## Update TaskScout
