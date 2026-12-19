@@ -15,7 +15,7 @@ import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import glossary_path, read_glossary
-from project_metadata import closeout_cycle
+from project_metadata import closeout_cycle, edit_glossary
 from task_dates import TASK_TIMESTAMP
 
 
@@ -32,12 +32,57 @@ OPEN_FILTER = "( +PENDING or +WAITING )"
 ROTATION_SIZE = 3
 AGENDA_CAPS = {"scheduled": 3, "active": 4, "next": 3}
 ROTATION_EPOCH = date(1970, 1, 1)
+SUGGESTED_WIP_LIMIT = 3
 
 
 def label(value):
     if not re.fullmatch(r"[\w.-]+", value):
         raise argparse.ArgumentTypeError("expected a project or tag name")
     return value
+
+
+def wip_choice(value):
+    if value == "unlimited":
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError("Choose a positive integer or unlimited for the WIP limit.")
+    try:
+        limit = int(value)
+    except ValueError:
+        raise ValueError("Choose a positive integer or unlimited for the WIP limit.") from None
+    if limit < 1:
+        raise ValueError("Choose a positive integer or unlimited for the WIP limit.")
+    return limit
+
+
+def configured_wip_choice(override):
+    if override is not None:
+        return override
+    glossary = read_glossary(glossary_path())
+    value = glossary.get("wip_limit", os.environ.get("TASKSCOUT_WIP_LIMIT"))
+    return wip_choice(value) if value is not None else None
+
+
+def save_wip_choice(choice):
+    if choice is None:
+        raise ValueError("Specify --wip-limit with a positive integer or unlimited.")
+    with edit_glossary() as glossary:
+        glossary["wip_limit"] = choice
+    confirmation = ("Saved an unlimited work-in-progress preference." if choice == "unlimited"
+                    else f"Saved an advisory work-in-progress limit of {choice}.")
+    return {"wip_limit": choice, "reply_to_user": confirmation}
+
+
+def wip_limit_prompt(count):
+    return {
+        "count": count,
+        "suggested_limit": SUGGESTED_WIP_LIMIT,
+        "question": (
+            f"You have {count} {'task' if count == 1 else 'tasks'} in progress. "
+            f"Would you like an advisory limit of {SUGGESTED_WIP_LIMIT}? "
+            "You can also choose another number or unlimited."
+        ),
+    }
 
 
 def run_task(executable, *args):
@@ -271,7 +316,7 @@ def project_closeouts(executable, filters, zone, today):
     return prompts
 
 
-def weekly_review(executable, filters, args, zone, today):
+def weekly_review(executable, filters, args, zone, today, choice):
     rows = export_rows(executable, filters, OPEN_FILTER, "export")
     late = overdue_rows(executable, filters)
     visible = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
@@ -288,7 +333,7 @@ def weekly_review(executable, filters, args, zone, today):
     projects = {row["project"] for row in rows if row.get("project") and not tagged(row, args.someday_tag)}
     waiting = export_rows(executable, filters, "+WAITING", "export")
     dependencies = dependency_titles(executable, late + upcoming)
-    return {
+    report = {
         "Overdue": [task_details(row, zone, dependencies) for row in late],
         "Upcoming deadlines": [
             task_details(row, zone, dependencies)
@@ -300,6 +345,9 @@ def weekly_review(executable, filters, args, zone, today):
         "Finite projects to close out": project_closeouts(executable, filters, zone, today),
         "Someday/Maybe": [row["description"] for row in someday],
     }
+    if choice is None and not filters:
+        report["wip_limit_prompt"] = wip_limit_prompt(sum(bool(row.get("start")) for row in visible))
+    return report
 
 
 def finish_report(executable, filters, action_filters, rows, zone, now, limit):
@@ -343,25 +391,30 @@ def read_reports(executable, args):
         return label_inventory(executable, args.kind, args.filter)
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days)
+    choice = configured_wip_choice(args.wip_limit) if args.mode in ("weekly", "finish", "next") else None
+    wip_limit = choice if isinstance(choice, int) else None
     if args.mode == "weekly":
-        return weekly_review(executable, filters, args, zone, today)
+        return weekly_review(executable, filters, args, zone, today, choice)
     action_filters = [f"-{tag}" for tag in (args.waiting_for_tag, args.someday_tag) if tag]
     if args.mode == "finish":
         active = export_rows(executable, filters, "+PENDING", "-WAITING", "+ACTIVE", "export")
-        return finish_report(executable, filters, action_filters, active, zone, now, args.wip_limit)
+        return finish_report(executable, filters, action_filters, active, zone, now, wip_limit)
     if args.mode == "next":
         rows = export_rows(executable, filters, "+READY", *action_filters, f"limit:{args.limit}", "export", "next")
         titles = [row["description"] for row in rows]
         if args.summary:
             report = {"tasks": titles, "overdue_count": len(overdue_rows(executable, filters))}
-            if args.wip_limit is not None:
+            if wip_limit is not None or (choice is None and not filters):
                 active = export_rows(executable, filters, "+PENDING", "-WAITING", "+ACTIVE", "export")
-                wip = {"count": len(active), "limit": args.wip_limit,
-                       "at_capacity": len(active) >= args.wip_limit}
-                if wip["at_capacity"]:
-                    finish = finish_report(executable, filters, action_filters, active, zone, now, args.wip_limit)
-                    wip["suggested_action"] = finish["suggested_action"]
-                report["work_in_progress"] = wip
+                if wip_limit is not None:
+                    wip = {"count": len(active), "limit": wip_limit,
+                           "at_capacity": len(active) >= wip_limit}
+                    if wip["at_capacity"]:
+                        finish = finish_report(executable, filters, action_filters, active, zone, now, wip_limit)
+                        wip["suggested_action"] = finish["suggested_action"]
+                    report["work_in_progress"] = wip
+                elif len(active) > SUGGESTED_WIP_LIMIT:
+                    report["wip_limit_prompt"] = wip_limit_prompt(len(active))
             return report
         return titles
 
@@ -412,7 +465,7 @@ def read_reports(executable, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "set-wip-limit"))
     parser.add_argument("--filter", default="+PENDING", help="Taskwarrior filter for the labels report")
     parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
                         help="which labels to list in the labels report")
@@ -429,15 +482,20 @@ def main():
                         help="existing tag for Someday/Maybe")
     parser.add_argument("--days", type=int, choices=range(366), default=0,
                         metavar="0–365", help="days ahead for deadline reports")
-    parser.add_argument("--wip-limit", type=int, default=os.environ.get("TASKSCOUT_WIP_LIMIT"),
-                        help="optional work-in-progress limit")
+    parser.add_argument("--wip-limit", type=wip_choice,
+                        help="positive work-in-progress limit or unlimited")
     args = parser.parse_args()
     if args.limit is None:
         args.limit = AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None else 5
     if args.limit < 1:
         parser.error("--limit must be positive")
-    if args.wip_limit is not None and args.wip_limit < 1:
-        parser.error("--wip-limit must be positive")
+    if args.mode == "set-wip-limit":
+        try:
+            result = save_wip_choice(args.wip_limit)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"{error}\n")
+        print(json.dumps(result, ensure_ascii=False))
+        return
     executable = shutil.which("task")
     if not executable:
         parser.exit(1, "Taskwarrior executable 'task' was not found on PATH.\n")

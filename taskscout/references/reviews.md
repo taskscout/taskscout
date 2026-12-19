@@ -2,9 +2,11 @@
 
 ## Work in progress
 
-For “What should I finish?”, call `in_progress` or run `task_reports.py finish`. Show visible started tasks oldest first, their age, and any blockers. Lead with the suggested action if one is available. Use an explicit work-in-progress limit only when the user has supplied one or `TASKSCOUT_WIP_LIMIT` is configured. For a one-off limit, pass `wip_limit` to `in_progress` or `next`, or use `--wip-limit N` in the CLI.
+For “What should I finish?”, call `in_progress` or run `task_reports.py finish`. Show visible started tasks oldest first, their age, and any blockers. Lead with the suggested action if one is available. An advisory work-in-progress limit can be saved by the user. For a one-off limit, pass `wip_limit` to `in_progress` or `next`, or use `--wip-limit N` in the CLI.
 
 When the next-action report shows the work-in-progress limit has been reached, show the count and limit, then the suggested task to finish or unblock before offering new work. If nothing can be continued or unblocked from the report, say so. Visible started tasks count toward the limit even while blocked. The limit is advisory.
+
+If no WIP preference is configured, the unscoped next-action report suggests a limit of three when four or more visible tasks are in progress. The unscoped weekly review also suggests a limit of three. When either report returns `wip_limit_prompt`, copy its `question` after the report divider, in place of the ordinary offer of help. Include any weekly review closeout questions in the same aside. Do not apply a limit until the user chooses one. If the user accepts three, chooses another positive integer, or chooses unlimited, call `set_wip_limit` with their choice (for example, `{"limit": 3}` or `{"limit": "unlimited"}`). Without MCP, run `scripts/task_reports.py set-wip-limit --wip-limit 3` or substitute the chosen number or `unlimited`. Render the returned `reply_to_user`. A saved choice suppresses subsequent limit prompts and can be changed whenever the user asks. For a one-off report, an explicit `wip_limit` overrides the saved preference. The private preference takes precedence over the optional `TASKSCOUT_WIP_LIMIT` environment default.
 
 ## Weekly review
 

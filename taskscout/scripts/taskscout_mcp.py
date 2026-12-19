@@ -40,6 +40,7 @@ mcp = FastMCP("taskscout", instructions=(
     "done or rescheduling them, does not qualify as report follow-up help. "
     "In the same assistant message, use a Markdown horizontal rule (--- on its own line with "
     "a blank line on each side) before a brief report follow-up. Omit the rule if there is no follow-up. "
+    "When next or review returns wip_limit_prompt, ask its question in the report aside. Call set_wip_limit only after the user chooses a number or unlimited. "
     "For weekly review closeouts, show the finish conditions in the report and ask about them in the aside. "
     "Call the metadata tools only if the user chooses to act. "
     "For a metadata correction, resolve the exact existing project or tag using the prior exchange "
@@ -174,8 +175,8 @@ def overdue(include_due_today: bool = False) -> dict:
 
 
 @mcp.tool(name="next")
-def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | None = None) -> dict:
-    """Return available next actions and overdue count. If a work-in-progress limit is set and reached, lead with the finish or unblock suggestion."""
+def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None) -> dict:
+    """Return available next actions and overdue count. If a work-in-progress limit is set and reached, lead with the finish or unblock suggestion. If wip_limit_prompt is present, ask its question after the report divider. Use set_wip_limit after the user chooses three, another positive number, or unlimited. Pass a one-off limit only if the user supplied one."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
     result = run(SCRIPTS / "task_reports.py", "next", "--summary", "--limit", str(limit), *capacity,
                  key="report", expected=dict)
@@ -185,8 +186,18 @@ def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | None = None) -> 
     return result
 
 
+@mcp.tool()
+def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
+    """Save the user's explicit work-in-progress choice across chats. Pass a positive integer for an advisory limit, or unlimited for no limit. Call only after the user chooses or confirms a value. Render the returned reply_to_user."""
+    result = run(SCRIPTS / "task_reports.py", "set-wip-limit", "--wip-limit", str(limit),
+                 key="preference", expected=dict)
+    if result["status"] == "ok":
+        result["reply_to_user"] = result["preference"].pop("reply_to_user")
+    return result
+
+
 @mcp.tool(name="in_progress")
-def finish_tasks(wip_limit: PositiveInt | None = None) -> dict:
+def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None) -> dict:
     """For “What should I finish?”, show started tasks, how long they've been in progress, blockers, and one suggested task to finish or unblock. Pass a limit only if the user supplied one."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
     return run(SCRIPTS / "task_reports.py", "finish", *capacity, key="work_in_progress", expected=dict)
@@ -194,13 +205,16 @@ def finish_tasks(wip_limit: PositiveInt | None = None) -> dict:
 
 @mcp.tool(name="review")
 def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None) -> dict:
-    """Review every overdue deadline, upcoming deadlines, deferred tasks, and projects with no available action. Pass existing Waiting For and Someday/Maybe tags when known. Show any pending finite-project closeouts with their finish conditions."""
+    """Review every overdue deadline, upcoming deadlines, deferred tasks, and projects with no available action. Pass existing Waiting For and Someday/Maybe tags when known. Show any pending finite-project closeouts with their finish conditions. If wip_limit_prompt is present, ask its question after the divider; save only an explicit choice using set_wip_limit."""
     args = []
     if waiting_for_tag:
         args.extend(["--waiting-for-tag", waiting_for_tag])
     if someday_tag:
         args.extend(["--someday-tag", someday_tag])
-    return run(SCRIPTS / "task_reports.py", "weekly", *args, key="review", expected=dict)
+    result = run(SCRIPTS / "task_reports.py", "weekly", *args, key="review", expected=dict)
+    if result["status"] == "ok" and "wip_limit_prompt" in result["review"]:
+        result["wip_limit_prompt"] = result["review"].pop("wip_limit_prompt")
+    return result
 
 
 @mcp.tool(structured_output=False)

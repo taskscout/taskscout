@@ -468,6 +468,56 @@ class ReportTests(unittest.TestCase):
             "action": "unblock", "task": "Send contract", "blocked_by": ["Get signoff"],
         })
 
+    def test_wip_limit_prompt_and_saved_preferences(self):
+        self.env.pop("TASKSCOUT_WIP_LIMIT", None)
+        glossary = Path(self.env["TASKSCOUT_LABELS"])
+        glossary.write_text('{"preferences": {"example": "keep"}}')
+        for index in range(3):
+            uuid = self.add_task(f"Started {index}", "project:work")
+            self.run_command("task", uuid, "start")
+        deferred = self.add_task("Deferred", "project:work")
+        self.run_command("task", deferred, "modify", "start:yesterday", "wait:tomorrow")
+        self.assertNotIn("wip_limit_prompt", self.report("next", "--summary"))
+        weekly = self.report("weekly")["wip_limit_prompt"]
+        self.assertEqual(weekly["count"], 3)
+        self.assertEqual(weekly["suggested_limit"], 3)
+
+        fourth = self.add_task("Started fourth", "project:work")
+        self.run_command("task", fourth, "start")
+        prompt = self.report("next", "--summary")["wip_limit_prompt"]
+        self.assertEqual(prompt["count"], 4)
+        self.assertIn("unlimited", prompt["question"])
+        self.assertEqual(self.report("weekly")["wip_limit_prompt"], prompt)
+        self.assertNotIn("wip_limit_prompt", self.report("next", "--summary", "--project", "work"))
+        self.assertNotIn("wip_limit_prompt", self.report("agenda"))
+
+        saved = self.report("set-wip-limit", "--wip-limit", "3")
+        self.assertEqual(saved["wip_limit"], 3)
+        self.assertEqual(json.loads(glossary.read_text())["preferences"], {"example": "keep"})
+        next_report = self.report("next", "--summary")
+        self.assertNotIn("wip_limit_prompt", next_report)
+        self.assertEqual(next_report["work_in_progress"]["count"], 4)
+        self.assertEqual(next_report["work_in_progress"]["limit"], 3)
+        self.assertTrue(next_report["work_in_progress"]["at_capacity"])
+        self.assertEqual(self.report("finish")["limit"], 3)
+        self.assertNotIn("wip_limit_prompt", self.report("weekly"))
+        self.assertEqual(self.report("finish", "--wip-limit", "5")["limit"], 5)
+        self.assertEqual(self.report("finish")["limit"], 3)
+
+        self.assertEqual(self.report("set-wip-limit", "--wip-limit", "unlimited")["wip_limit"], "unlimited")
+        self.env["TASKSCOUT_WIP_LIMIT"] = "2"
+        unlimited = self.report("next", "--summary")
+        self.assertNotIn("work_in_progress", unlimited)
+        self.assertNotIn("wip_limit_prompt", unlimited)
+        self.assertNotIn("wip_limit_prompt", self.report("weekly"))
+        self.assertIsNone(self.report("finish")["limit"])
+        self.assertEqual(self.report("finish", "--wip-limit", "2")["limit"], 2)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.report("set-wip-limit", "--wip-limit", "0")
+        self.assertEqual(json.loads(glossary.read_text())["wip_limit"], "unlimited")
+        self.assertEqual(self.report("set-wip-limit", "--wip-limit", "2")["wip_limit"], 2)
+        self.assertEqual(self.report("finish")["limit"], 2)
+
     def test_finish_report_with_no_started_tasks(self):
         self.env.pop("TASKSCOUT_WIP_LIMIT", None)
         self.add_task("Ready to start")

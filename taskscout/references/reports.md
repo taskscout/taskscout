@@ -71,7 +71,7 @@ python3 scripts/task_reports.py weekly
 
 Resolve the script path relative to this skill and pass its absolute path to Python. Append `--no-sync` for local-only use. For a focused agenda, pass `--reports` with the requested sections, such as `--reports scheduled due`. Pass `--project`, `--tag`, or `--limit` when requested. The limit applies to next actions. Resolve project and tag names using the user’s adopted vocabulary. If the command fails, report the error.
 
-For the standalone next-action report, show the overdue count above the returned tasks. If there is no capacity warning and you can offer a concrete step toward doing a listed task, make one offer for one task after the divider.
+For the standalone next-action report, show the overdue count above the returned tasks. If `wip_limit_prompt` is returned, ask its question after the divider. Otherwise, if there is no capacity warning and you can offer a concrete step toward doing a listed task, make one offer for one task after the divider.
 
 ### Task history and burndown
 
