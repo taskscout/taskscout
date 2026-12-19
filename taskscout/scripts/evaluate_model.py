@@ -18,6 +18,8 @@ from time import monotonic
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from configure_opencode import taskscout_agent
+
 SKILL = Path(__file__).resolve().parents[1]
 TOOLS = ("agenda", "overdue", "next", "add", "add_with_details", "find_open", "rename")
 CASES = {
@@ -104,7 +106,8 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
 
     row = by_title.get(title, {})
     expected_tool = "add" if case == "undated" else "add_with_details"
-    return ("pass" if len(replica) == 1 and row and calls == ["taskscout_" + expected_tool]
+    writes = [tool for tool in calls if tool != "taskscout_labels"]
+    return ("pass" if len(replica) == 1 and row and writes == ["taskscout_" + expected_tool]
             and (row.get("due"), row.get("wait")) == (stamp(due_hour), stamp(wait_hour))
             and not any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
             and row["status"] in ("pending", "waiting") else "incorrect or unverified task write")
@@ -163,12 +166,24 @@ def run_case(folder, case, options, zone):
                             "TASKRC": agent["TASKRC"], "TASKDATA": agent["TASKDATA"], "TASKSCOUT_SYNC": "on"},
         }}},
     }
+    if options.profile == "taskscout":
+        settings.pop("instructions")
+        settings["permissions"] = [
+            {"action": "taskscout_save_alias", "resource": "*", "effect": "deny"},
+        ]
+        settings["agents"] = {"taskscout": taskscout_agent(
+            SKILL / "scripts" / "taskscout_mcp.py", settings["permissions"])}
+        settings["automations"] = False
     (config / "opencode.json").write_text(json.dumps(settings))
     day = datetime.now(zone).date() + timedelta(days=1)
     start = monotonic()
+    command = ["opencode", "--standalone", "run", "--archived", "--format", "json",
+               "--model", settings["model"]]
+    if options.profile == "taskscout":
+        command.extend(["--agent", "taskscout"])
+    command.append(prompt.format(day=day))
     proc = subprocess.Popen(
-        ["opencode", "--standalone", "run", "--archived", "--format", "json",
-         "--model", settings["model"], prompt.format(day=day)],
+        command,
         cwd=folder, env=agent, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL, start_new_session=True, text=True,
     )
@@ -196,9 +211,12 @@ def run_case(folder, case, options, zone):
         else:
             if reply.strip() != verified_reply:
                 result = "timed confirmation differs from verified text"
+    input_counts = [part["tokens"]["input"] for part in events
+                    if isinstance(part.get("tokens", {}).get("input"), int) and part["tokens"]["input"] > 0]
     return {
         "case": case, "seconds": elapsed, "result": result,
         "tools": calls, "reply": reply, "exit": code, "verified_replica": replica,
+        "initial_input_tokens": input_counts[0] if input_counts else None,
         "reasoning_tokens": sum((part.get("tokens", {}).get("reasoning") or 0) for part in events),
         **({"client_error": stderr[-1500:]} if code and stderr else {}),
     }
@@ -213,6 +231,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--reasoning-effort", help="optional provider-specific API setting")
+    parser.add_argument("--profile", choices=("full", "taskscout"), default="full",
+                        help="full skill evaluation or focused TaskScout agent")
     parser.add_argument("--timezone", default="UTC")
     parser.add_argument("--mcp-python", default=sys.executable, help="Python executable with mcp installed")
     parser.add_argument("--case", choices=CASES, action="append", help="run selected scenarios only")
@@ -239,6 +259,7 @@ def main():
     counts = Counter(row["result"] for row in results)
     ordinary = [row["seconds"] for row in results if row["case"] != "sync_failure"]
     print(json.dumps({"model": options.model, "context": options.context, "reasoning_effort": options.reasoning_effort,
+                      "profile": options.profile,
                       "counts": counts, "median_ordinary_seconds": median(ordinary) if ordinary else None,
                       "requests": results}, indent=2))
 

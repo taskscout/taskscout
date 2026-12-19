@@ -2,6 +2,8 @@
 
 TaskScout exposes named OpenCode tools for agenda, overdue and due-today deadlines, next actions, weekly review, history and burndown, task creation, automatic label choices, open and closed task lookup, rename, completion, undo of completion and deletion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
 
+The OpenCode 2 installer also registers a **TaskScout** primary agent when no custom agent with that ID exists. It uses [compact instructions](opencode-agent.md), TaskScout tools and read access to TaskScout documentation. Select it for personal task management or use `opencode run --agent taskscout`. For mixed requests that need general-purpose tools, select Build. The installer leaves existing custom TaskScout agents intact.
+
 Use `ensure_recurring_reminder` for new recurring tasks, supplying native Taskwarrior `iter` syntax, `recurrence_type`, `first_due_date` and optional `first_due_time`. Use `change_recurrence_interval` to set or change a bounded native rule on an existing series. See [Recurring tasks](recurrence.md). Calendar-date parameters use `_date` and clock-time parameters use `_time`.
 
 The TaskScout installer registers the server when it finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The installer points the server at the installed skill so future updates use the same path.
@@ -25,7 +27,7 @@ For manual setup in OpenCode 2, merge this server into `mcp.servers`. In OpenCod
 
 Set `TASKSCOUT_TIMEZONE` in each instance’s TaskScout server environment to the user’s own IANA time zone. OpenCode passes the local day and clock time directly to TaskScout. For a bare weekday, pass the name so TaskScout resolves the first matching day on or after today in that time zone. Restart OpenCode after editing the server configuration.
 
-To verify the setup, ask OpenCode for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
+To verify the setup, select TaskScout and ask for your next two tasks. Test writes in a disposable Taskwarrior database by adding one undated task and checking the stored record.
 
 For a missing tag meaning, use `taskscout_save_tag_meaning` with `inferred: true` when automatic labeling is enabled and available examples of tag usage support a useful definition. Leave uncertain or redundant definitions unset. Use `inferred: false` when the user supplies or corrects a definition.
 
@@ -39,7 +41,7 @@ For OpenCode clients that render tool images in timeline order, set `TASKSCOUT_S
 
 For Swift-Qwen4 in LM Studio, enable **Draft MTP** with **Max Draft Tokens 2**, **Min Draft Tokens 0**, and **Drafting Probability Cutoff 0.1**. Select that loaded model instance in OpenCode.
 
-To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. One measured fresh OpenCode setup used about 13,000 input tokens after its instruction routing was streamlined. The actual count varies with enabled tools and instructions. An 8,192-token context may fail before the first reply.
+To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. An isolated Swift-Qwen4 agenda request with the focused TaskScout agent used about 8,200 input tokens. The actual count varies with enabled tools and instructions. An 8,192-token context may fail before the first reply.
 
 The default agenda shows every deadline due today, up to three overdue and scheduled tasks each, the four oldest started tasks, and three next actions. Overdue includes the most recent deadlines since yesterday began, then fills spare slots from the rotating older backlog.
 

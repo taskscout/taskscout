@@ -31,6 +31,15 @@ class EvaluationTests(unittest.TestCase):
         self.assertNotEqual(grade("chain", calls + ["taskscout_link_dependency"], "Added both tasks.",
                                   0, [], rows, rows, date(2026, 12, 19), timezone.utc), "pass")
 
+    def test_reminder_grade_allows_read_only_label_preflight(self):
+        rows = [{"uuid": str(UUID(int=1)), "description": "Call the dentist", "status": "pending",
+                 "wait": "20261220T090000Z"}]
+        calls = ["taskscout_labels", "taskscout_add_with_details"]
+        self.assertEqual(grade("reminder", calls, "Added the reminder.", 0, [], rows, rows,
+                               date(2026, 12, 20), timezone.utc), "pass")
+        self.assertNotEqual(grade("reminder", calls + ["taskscout_add"], "Added the reminder.",
+                                  0, [], rows, rows, date(2026, 12, 20), timezone.utc), "pass")
+
 
 class RotationTests(unittest.TestCase):
     def test_full_cycle_is_stable_and_covers_each_uuid_once(self):

@@ -5,9 +5,9 @@ Use OpenCode 2, Taskwarrior 3, LM Studio with an already-loaded model, and Pytho
 ```sh
 uv run --no-project --with mcp==1.30.0 python scripts/evaluate_model.py \
   --model swift-qwen4-35b-a3b --context 24576 --timezone America/Boise \
-  --repeats 3 > evaluation.json
+  --profile taskscout --repeats 3 > evaluation.json
 ```
 
 OpenCode uses a temporary profile. Each request gets a fresh synthetic Taskwarrior database and a separate replica on the local filesystem. The script verifies stored fields and dependencies against the replica and simulates one sync failure per repeat. It times each request from client launch through the final reply. The JSON report includes tool calls, replies, verified synthetic records, elapsed seconds, and reasoning-token counts if the client reports them. For timed writes, the evaluator also checks whether OpenCode displays the tool’s exact confirmation. Review other reply wording separately for accuracy and internal planning.
 
-Use `--base-url` if LM Studio is reachable at a different loopback URL. Use `--case agenda` for a quick check. Keep the same context, cases, timeout, and repeats when comparing models. Record the LM Studio runtime, quantization, speculative decoding settings, and any reasoning override. The script does not change which model LM Studio loads, measure peak memory, or change live Taskwarrior data.
+Use `--base-url` if LM Studio is reachable at a different loopback URL. Use `--case agenda` for a quick check. `--profile taskscout` runs the focused OpenCode 2 agent. `--profile full` uses the full skill as in earlier evaluations. Keep the same profile, context, cases, timeout, and repeats when comparing models or runtime settings. Record the LM Studio runtime, quantization, speculative decoding settings, and any reasoning override. The script does not change which model LM Studio loads, measure peak memory, or change live Taskwarrior data.
