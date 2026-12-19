@@ -1,6 +1,6 @@
 # Filters and date reports
 
-Use `field:value` for a field match, `field.modifier:value` for a comparison, `+tag` to include a tag, and `-tag` to exclude one. Separate filters are ANDed. Put alternatives in a parenthesized group and pass the whole group as one array element. Use relative date words such as `today`, `tomorrow`, and `friday`. For topic lookups, check descriptions, project names, and tags. Prefer virtual tags where they express the intended filter. Use `+PENDING` by default for open tasks. Include waiting tasks only when the request calls for them, using `( +PENDING or +WAITING )` when both are needed.
+Use `field:value` for a field match, `field.modifier:value` for a comparison, `+tag` to include a tag, and `-tag` to exclude one. Separate filters are ANDed. Put alternatives in a parenthesized group and pass the whole group as one array element. Use relative date words such as `today`, `tomorrow`, and `friday`. For topic lookups, check descriptions, project names, and tags. Prefer virtual tags where they express the intended filter. Use `+PENDING -WAITING` for routine reports, including overdue and deadline reports. Include waiting tasks only when the request specifically calls for them or in a dedicated deferred-work section, using `( +PENDING or +WAITING )` when both are needed.
 
 ```text
 # Open tasks in Education
@@ -32,19 +32,19 @@ For overdue tasks, call the `overdue` tool. For “due today and overdue,” cal
 
 | Request | Taskwarrior filter |
 | --- | --- |
-| Overdue | `( +PENDING or +WAITING ) +OVERDUE` |
-| Due today | `+PENDING +TODAY` |
-| Scheduled today | `+PENDING scheduled:today` |
-| In progress | `+PENDING +ACTIVE` |
+| Overdue | `+PENDING -WAITING +OVERDUE` |
+| Due today | `+PENDING -WAITING +TODAY` |
+| Scheduled today | `+PENDING -WAITING scheduled:today` |
+| In progress | `+PENDING -WAITING +ACTIVE` |
 | Waiting | `+WAITING` |
-| Blocked | `+PENDING +BLOCKED` |
+| Blocked | `+PENDING -WAITING +BLOCKED` |
 
 Use these filters with `export` after syncing. See the [Taskwarrior virtual-tag reference](https://taskwarrior.org/docs/tags/) for more filters.
 
 For today's agenda, use the user's local time zone. These filters match the entire local calendar day. Apply requested filters and leave these reports unlimited by default.
 
-- Scheduled today: `task +PENDING scheduled:today export`.
-- Due today: `task +PENDING +TODAY export`.
+- Scheduled today: `task +PENDING -WAITING scheduled:today export`.
+- Due today: `task +PENDING -WAITING +TODAY export`.
 
 Use `scheduled:` for when work is planned, `due:` for its deadline, and `wait:` for when a waiting task becomes visible. The `+SCHEDULED` tag matches any scheduled date.
 

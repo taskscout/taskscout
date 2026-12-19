@@ -20,9 +20,9 @@ from task_dates import TASK_TIMESTAMP
 
 
 REPORTS = {
-    "overdue": ("Overdue", ["+PENDING", "+OVERDUE", "export"]),
-    "due": ("Due today", ["+PENDING", "+TODAY", "export"]),
-    "scheduled": ("Scheduled today", ["+PENDING", "scheduled:today", "export"]),
+    "overdue": ("Overdue", ["+PENDING", "-WAITING", "+OVERDUE", "export"]),
+    "due": ("Due today", ["+PENDING", "-WAITING", "+TODAY", "export"]),
+    "scheduled": ("Scheduled today", ["+PENDING", "-WAITING", "scheduled:today", "export"]),
     "active": ("In progress", ["export", "active"]),
     "next": ("Up next", ["export", "next"]),
 }
@@ -141,7 +141,7 @@ def label_inventory(executable, kind, expression):
 
 
 def overdue_rows(executable, filters):
-    rows = export_rows(executable, filters, OPEN_FILTER, "+OVERDUE", "export")
+    rows = export_rows(executable, filters, *REPORTS["overdue"][1])
     return sorted(rows, key=lambda row: (row["due"], row["uuid"]))
 
 
@@ -216,7 +216,7 @@ def upcoming_deadlines(rows, late, zone, today, days):
 
 
 def deadline_report(executable, filters, zone, today, days):
-    rows = export_rows(executable, filters, OPEN_FILTER, "export")
+    rows = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
     late = overdue_rows(executable, filters)
     upcoming = upcoming_deadlines(rows, late, zone, today, days)
     dependencies = dependency_titles(executable, upcoming)
@@ -274,7 +274,8 @@ def project_closeouts(executable, filters, zone, today):
 def weekly_review(executable, filters, args, zone, today):
     rows = export_rows(executable, filters, OPEN_FILTER, "export")
     late = overdue_rows(executable, filters)
-    upcoming = upcoming_deadlines(rows, late, zone, today, 7)
+    visible = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
+    upcoming = upcoming_deadlines(visible, late, zone, today, 7)
 
     def tagged(row, tag):
         return tag is not None and tag in row.get("tags", ())
@@ -346,7 +347,7 @@ def read_reports(executable, args):
         return weekly_review(executable, filters, args, zone, today)
     action_filters = [f"-{tag}" for tag in (args.waiting_for_tag, args.someday_tag) if tag]
     if args.mode == "finish":
-        active = export_rows(executable, filters, OPEN_FILTER, "+ACTIVE", "export")
+        active = export_rows(executable, filters, "+PENDING", "-WAITING", "+ACTIVE", "export")
         return finish_report(executable, filters, action_filters, active, zone, now, args.wip_limit)
     if args.mode == "next":
         rows = export_rows(executable, filters, "+READY", *action_filters, f"limit:{args.limit}", "export", "next")
@@ -354,7 +355,7 @@ def read_reports(executable, args):
         if args.summary:
             report = {"tasks": titles, "overdue_count": len(overdue_rows(executable, filters))}
             if args.wip_limit is not None:
-                active = export_rows(executable, filters, OPEN_FILTER, "+ACTIVE", "export")
+                active = export_rows(executable, filters, "+PENDING", "-WAITING", "+ACTIVE", "export")
                 wip = {"count": len(active), "limit": args.wip_limit,
                        "at_capacity": len(active) >= args.wip_limit}
                 if wip["at_capacity"]:

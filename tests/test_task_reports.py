@@ -373,23 +373,49 @@ class ReportTests(unittest.TestCase):
 
         self.env.update(TASKSCOUT_WAITING_FOR_TAG="delegated", TASKSCOUT_SOMEDAY_TAG="later")
         next_report = self.report("next", "--summary", "--limit", "10")
-        self.assertEqual(next_report["overdue_count"], 2)
+        self.assertEqual(next_report["overdue_count"], 1)
         self.assertIn("Get approval", next_report["tasks"])
         self.assertNotIn("Blocked deadline", next_report["tasks"])
         self.assertNotIn("Hidden deadline", next_report["tasks"])
         self.assertNotIn("Delegated follow-up", next_report["tasks"])
         self.assertNotIn("Someday idea", next_report["tasks"])
-        self.assertEqual(len(self.report("agenda", "--reports", "overdue")["Overdue"]), 2)
+        self.assertEqual(self.report("agenda", "--reports", "overdue")["Overdue"], ["Blocked deadline"])
 
         review = self.report("weekly", "--waiting-for-tag", "delegated", "--someday-tag", "later")
         late = {row["description"]: row for row in review["Overdue"]}
         self.assertEqual(late["Blocked deadline"]["blocked_by"], ["Get approval"])
-        self.assertIn("wait", late["Hidden deadline"])
+        self.assertNotIn("Hidden deadline", late)
         self.assertEqual([row["description"] for row in review["Upcoming deadlines"]], ["Deadline this week"])
         self.assertEqual([row["description"] for row in review["Waiting for"]], ["Delegated follow-up"])
         self.assertEqual([row["description"] for row in review["Deferred until"]], ["Hidden deadline"])
         self.assertEqual(review["Projects without an available next action"], ["home", "permit", "vendor"])
         self.assertEqual(review["Someday/Maybe"], ["Someday idea"])
+
+    def test_waiting_tasks_are_hidden_until_their_wait_expires(self):
+        hidden = self.add_task("Hidden overdue", "due:yesterday", "wait:tomorrow")
+        self.add_task("Hidden today", "due:eod", "wait:tomorrow", "scheduled:today")
+        self.add_task("Hidden upcoming", "due:today+3d", "wait:tomorrow")
+        self.add_task("Visible overdue", "due:yesterday", "wait:today-2d")
+        self.add_task("Visible today", "due:eod")
+
+        agenda = self.report("agenda")
+        self.assertEqual(agenda["Overdue"]["count"], 1)
+        self.assertEqual([row["description"] for row in agenda["Overdue"]["tasks"]], ["Visible overdue"])
+        self.assertEqual(agenda["Due today"], ["Visible today"])
+        self.assertEqual(agenda["Scheduled today"], [])
+        self.assertEqual(agenda["omitted"], {})
+        deadlines = self.report("deadlines", "--days", "7")
+        self.assertEqual(deadlines["Overdue"], agenda["Overdue"])
+        self.assertEqual([row["description"] for row in deadlines["Due today"]], ["Visible today"])
+        self.assertEqual(deadlines["Upcoming deadlines"], [])
+        weekly = self.report("weekly")
+        self.assertEqual([row["description"] for row in weekly["Overdue"]], ["Visible overdue"])
+        self.assertEqual([row["description"] for row in weekly["Upcoming deadlines"]], ["Visible today"])
+        self.assertCountEqual([row["description"] for row in weekly["Deferred until"]],
+                              ["Hidden overdue", "Hidden today", "Hidden upcoming"])
+        self.run_command("task", hidden, "modify", "wait:today-1d")
+        self.assertCountEqual(self.report("agenda", "--reports", "overdue")["Overdue"],
+                              ["Visible overdue", "Hidden overdue"])
 
     def test_deadlines_share_the_agenda_sample_and_respect_the_window(self):
         for index in range(6):
@@ -419,28 +445,25 @@ class ReportTests(unittest.TestCase):
         self.run_command("task", available, "modify", "start:today-2d")
         self.run_command("task", deferred, "modify", "start:today-1d", "wait:tomorrow")
 
-        report = self.report("finish", "--wip-limit", "3")
-        self.assertEqual(report["count"], 3)
+        report = self.report("finish", "--wip-limit", "2")
+        self.assertEqual(report["count"], 2)
         self.assertTrue(report["at_capacity"])
-        blocked_row, available_row, deferred_row = report["tasks"]
+        blocked_row, available_row = report["tasks"]
         self.assertEqual(blocked_row["blocked_by"], ["Get signoff"])
         self.assertEqual(blocked_row["days_in_progress"], 5)
         self.assertFalse(blocked_row["can_continue"])
         self.assertEqual(available_row["description"], "Review draft")
         self.assertTrue(available_row["can_continue"])
-        self.assertEqual(deferred_row["description"], "Revisit budget")
-        self.assertIn("wait", deferred_row)
-        self.assertFalse(deferred_row["can_continue"])
         self.assertEqual(report["suggested_action"], {"action": "finish", "task": "Review draft"})
 
-        self.env["TASKSCOUT_WIP_LIMIT"] = "3"
+        self.env["TASKSCOUT_WIP_LIMIT"] = "2"
         next_report = self.report("next", "--summary")
         self.assertEqual(next_report["work_in_progress"]["suggested_action"], report["suggested_action"])
-        self.assertFalse(self.report("next", "--summary", "--wip-limit", "4")["work_in_progress"]["at_capacity"])
+        self.assertFalse(self.report("next", "--summary", "--wip-limit", "3")["work_in_progress"]["at_capacity"])
 
         self.run_command("task", available, "done")
         report = self.report("finish")
-        self.assertEqual(report["count"], 2)
+        self.assertEqual(report["count"], 1)
         self.assertEqual(report["suggested_action"], {
             "action": "unblock", "task": "Send contract", "blocked_by": ["Get signoff"],
         })
