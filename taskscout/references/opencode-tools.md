@@ -39,7 +39,7 @@ For OpenCode clients that render tool images in timeline order, set `TASKSCOUT_S
 
 For Swift-Qwen4 in LM Studio, enable **Draft MTP** with **Max Draft Tokens 2**, **Min Draft Tokens 0**, and **Drafting Probability Cutoff 0.1**. Select that loaded model instance in OpenCode.
 
-To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. Measured fresh sessions have used roughly 10,000–16,000 input tokens, depending on the enabled tools and instructions. An 8,192-token context may fail before the first reply.
+To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. One measured fresh OpenCode setup used about 13,000 input tokens after its instruction routing was streamlined. The actual count varies with enabled tools and instructions. An 8,192-token context may fail before the first reply.
 
 The default agenda shows every deadline due today, up to three overdue and scheduled tasks each, the four oldest started tasks, and three next actions. Overdue includes the most recent deadlines since yesterday began, then fills spare slots from the rotating older backlog.
 
