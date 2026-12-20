@@ -23,5 +23,6 @@ validation:
 nav:
   - Overview: index.md
   - Install: install.md
+  - Daily agenda: scheduled-agenda.md
   - Models and tools: models-and-tools.md
   - Benchmarks: benchmarks.md

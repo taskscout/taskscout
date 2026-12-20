@@ -32,6 +32,8 @@ On first install, start a chat and say **“Use TaskScout to set up Taskwarrior.
 
 Choose local-only use, WingTask sync, or another supported sync service during setup.
 
+Once TaskScout is working, you can [set up a daily agenda with notifications](scheduled-agenda.md).
+
 ## Use TaskScout from your phone
 
 **Codex.** Use the Remote tab in the ChatGPT mobile app to connect to a Codex session on your computer. [OpenAI guide](https://openai.com/index/work-with-codex-from-anywhere/)
