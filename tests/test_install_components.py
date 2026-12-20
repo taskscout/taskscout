@@ -3,10 +3,14 @@
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -47,6 +51,8 @@ class ComponentInstallTests(unittest.TestCase):
         self.mcp = self.data / "taskscout" / "mcp"
         self.server = self.mcp / "scripts" / "taskscout_mcp.py"
         self.skill_mcp = self.skill / "scripts" / "taskscout_mcp.py"
+        self.preferences = self.home / "config" / "taskscout" / "installer.conf"
+        self.launcher = self.mcp / "bin" / "taskscout-mcp"
         self.log = self.home / "registrations.log"
         self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.data),
                         XDG_CONFIG_HOME=str(self.home / "config"),
@@ -83,6 +89,41 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         return subprocess.run(["/bin/bash", str(ROOT / "install.sh"), *args],
                               env=self.env, capture_output=True, text=True, check=True)
 
+    def interactive_install(self, response=None, *args):
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["/bin/bash", str(ROOT / "install.sh"), *args], self.env)
+        output = bytearray()
+        try:
+            if response is not None:
+                os.write(terminal, response.encode())
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([terminal], [], [], 0.2)
+                if not ready:
+                    continue
+                try:
+                    data = os.read(terminal, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                output.extend(data)
+            else:
+                self.fail("Interactive installer did not finish: " + output.decode(errors="replace"))
+            _, status = os.waitpid(pid, 0)
+            pid = None
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0, output.decode(errors="replace"))
+            return output.decode(errors="replace")
+        finally:
+            if pid is not None:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            os.close(terminal)
+
+    def saved_choices(self):
+        return dict(line.split("=", 1) for line in self.preferences.read_text().splitlines())
+
     def test_skill_only_does_not_install_or_register_mcp(self):
         self.install("--skill-only")
         self.assertEqual((self.skill / "REVISION").read_text().strip(), self.revision)
@@ -93,6 +134,7 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertFalse(self.skill_mcp.exists())
         self.assertFalse(self.mcp.exists())
         self.assertFalse(self.log.exists())
+        self.assertFalse(self.preferences.exists())
         self.assertFalse((self.home / "config" / "opencode").exists())
 
     def test_mcp_only_registers_standalone_server_without_skill(self):
@@ -110,6 +152,9 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual(config["mcp"]["servers"]["taskscout"]["command"][-1], str(self.server))
         self.assertIn(str(self.mcp / "references" / "opencode-agent.md"),
                       config["agents"]["Tasks"]["system"])
+        self.assertEqual(self.saved_choices()["access"], "local")
+        self.assertEqual(self.preferences.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(self.launcher.exists())
 
     def test_combined_and_independent_updates_preserve_other_component(self):
         self.install()
@@ -134,6 +179,76 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual((self.mcp / "custom-file").read_text(), "server")
         self.assertFalse((self.skill / "custom-file").exists())
         self.assertFalse(self.skill_mcp.exists())
+
+    def test_interactive_choice_is_remembered_until_reconfigured(self):
+        output = self.interactive_install("2\n")
+        self.assertIn("How will you access TaskScout?", output)
+        self.assertEqual(self.saved_choices()["access"], "agent")
+        output = self.interactive_install()
+        self.assertNotIn("How will you access TaskScout?", output)
+        self.assertIn("remote access through your AI client", output)
+        output = self.interactive_install("1\n", "--reconfigure")
+        self.assertIn("How will you access TaskScout?", output)
+        self.assertEqual(self.saved_choices()["access"], "local")
+
+    def test_interactive_direct_install_remembers_connection_details(self):
+        output = self.interactive_install("3\n1\nmy-task-host\n")
+        self.assertIn("Choose a private direct MCP connection", output)
+        self.assertEqual(self.saved_choices(),
+                         {"access": "direct", "remote_method": "ssh", "ssh_destination": "my-task-host"})
+        output = self.interactive_install()
+        self.assertNotIn("How will you access TaskScout?", output)
+        self.assertNotIn("Choose a private direct MCP connection", output)
+        self.assertIn("ssh -T -o BatchMode=yes my-task-host", output)
+
+    def test_direct_ssh_preferences_and_launcher_survive_upgrade(self):
+        result = self.install("--non-interactive", "--access", "direct",
+                              "--remote-method", "ssh", "--ssh-destination", "scout@workstation")
+        self.assertIn("ssh -T -o BatchMode=yes scout@workstation", result.stdout)
+        self.assertEqual(self.saved_choices(), {
+            "access": "direct", "remote_method": "ssh", "ssh_destination": "scout@workstation",
+        })
+        self.assertTrue(self.launcher.is_file())
+        self.assertTrue(os.access(self.launcher, os.X_OK))
+        self.stub("uv", """printf '%s\\n' "$@" >> "$REGISTRATION_LOG" """)
+        subprocess.run([str(self.launcher)], env=self.env, check=True)
+        self.assertIn(str(self.server), self.log.read_text())
+        result = self.install("--non-interactive")
+        self.assertIn("scout@workstation", result.stdout)
+        self.assertEqual(self.saved_choices()["remote_method"], "ssh")
+        self.assertTrue(self.launcher.is_file())
+        self.install("--access", "local", "--non-interactive")
+        self.assertEqual(self.saved_choices()["access"], "local")
+        self.assertFalse(self.launcher.exists())
+
+    def test_tunnel_choice_is_retained_without_credentials(self):
+        result = self.install("--non-interactive", "--access", "direct",
+                              "--remote-method", "openai-tunnel")
+        self.assertIn("Secure MCP Tunnel stdio profile", result.stdout)
+        self.assertEqual(self.saved_choices(),
+                         {"access": "direct", "remote_method": "openai-tunnel", "ssh_destination": ""})
+        original = self.preferences.read_bytes()
+        result = self.install("--non-interactive", "--mcp-only")
+        self.assertIn("Secure MCP Tunnel stdio profile", result.stdout)
+        self.assertEqual(self.preferences.read_bytes(), original)
+
+    def test_direct_access_does_not_guess_a_method_without_a_terminal(self):
+        result = subprocess.run(["/bin/bash", str(ROOT / "install.sh"), "--non-interactive",
+                                 "--access", "direct"], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Choose --remote-method", result.stderr)
+        self.assertFalse(self.preferences.exists())
+        self.assertFalse(self.mcp.exists())
+
+    def test_installer_preferences_are_never_executed(self):
+        self.preferences.parent.mkdir(parents=True)
+        sentinel = self.home / "unexpected"
+        self.preferences.write_text(f"access=$(touch {sentinel})\n")
+        result = subprocess.run(["/bin/bash", str(ROOT / "install.sh"), "--non-interactive"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(sentinel.exists())
+        self.assertFalse(self.mcp.exists())
 
 if __name__ == "__main__":
     unittest.main()

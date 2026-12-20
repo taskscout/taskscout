@@ -4,6 +4,12 @@ Use this after installing TaskScout. Check for Taskwarrior 3.6+ and Python 3 wit
 
 Run `task diagnostics` to find the config, database, and hooks. Keep local config, data, and credentials outside Git. Preserve existing configuration and sync settings unless the user asks to change them.
 
+## Access from another device
+
+On an interactive first installation, the [TaskScout installer](https://taskscout.gridscout.net/install/#access-taskscout-remotely) asks whether the user wants local access, access through an AI client remotely, or direct private MCP access. It remembers the non-secret choice in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. When installing on the user's behalf in a noninteractive tool, reuse the saved choice or ask which access option they want if it is relevant. Use the explicit `--access` and `--remote-method` installer flags for the selected option. Local access is the unattended first-install default.
+
+For remote agent access, help pair the user’s preferred client with the local host. For direct MCP access, the installer supplies a stable stdio launcher for a trusted SSH connection or an authorized [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels). Complete any required connection authorization with the user, then verify that the remote client can list TaskScout tools and read the agenda. SSH keys and tunnel credentials stay with the connection provider. Use `--reconfigure` to revisit the saved choices.
+
 ## Choose sync or local-only operation
 
 Keep any working sync settings. If none are configured, use the requested backend or ask which to use, offering WingTask first and local-only as an option. Have the user enter credentials privately.

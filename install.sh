@@ -70,12 +70,216 @@ configure_mcp_clients() {
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--all | --skill-only | --mcp-only]
+Usage: install.sh [--all | --skill-only | --mcp-only] [access options]
 
   --all         Install or update both the TaskScout skill and MCP server (default).
   --skill-only  Install or update the agent skill and its CLI helpers.
   --mcp-only    Install or update the standalone MCP server and register clients.
+
+  --access local|agent|direct           Choose how to access TaskScout.
+  --remote-method ssh|openai-tunnel    Choose the private direct MCP connection.
+  --ssh-destination USER@HOST          Remember the SSH destination or host alias.
+  --reconfigure                       Ask again about remote access.
+  --non-interactive                    Reuse saved choices or local defaults.
 EOF
+}
+
+load_preferences() {
+  local file="$1" key value
+  if [[ -L "$file" || ( -e "$file" && ! -f "$file" ) ]]; then
+    printf 'Cannot read installer choices at %s. Move that entry before reinstalling.\n' "$file" >&2
+    return 1
+  fi
+  if [[ -f "$file" ]]; then
+    while IFS='=' read -r key value; do
+      case "$key" in
+        access) access_choice="$value" ;;
+        remote_method) remote_method="$value" ;;
+        ssh_destination) ssh_destination="$value" ;;
+      esac
+    done < "$file"
+  fi
+}
+
+ask_access() {
+  local default=1 answer
+  case "$access_choice" in
+    agent) default=2 ;;
+    direct) default=3 ;;
+  esac
+  printf '\nHow will you access TaskScout?\n' >&3
+  printf '  1. On this computer\n  2. Through an AI client remotely (e.g. a phone)\n  3. Directly from another MCP client\n' >&3
+  while true; do
+    printf 'Choose [1-3, default %s]: ' "$default" >&3
+    read -r answer <&3 || return 1
+    case "${answer:-$default}" in
+      1) access_choice=local; return 0 ;;
+      2) access_choice=agent; return 0 ;;
+      3) access_choice=direct; return 0 ;;
+      *) printf 'Enter 1, 2, or 3.\n' >&3 ;;
+    esac
+  done
+}
+
+ask_remote_method() {
+  local default=1 answer
+  if [[ "$remote_method" == openai-tunnel ]]; then
+    default=2
+  fi
+  printf '\nChoose a private direct MCP connection:\n' >&3
+  printf '  1. Authenticated SSH (stdio clients on another machine)\n  2. OpenAI Secure MCP Tunnel (supported OpenAI clients)\n' >&3
+  while true; do
+    printf 'Choose [1-2, default %s]: ' "$default" >&3
+    read -r answer <&3 || return 1
+    case "${answer:-$default}" in
+      1) remote_method=ssh; return 0 ;;
+      2) remote_method=openai-tunnel; return 0 ;;
+      *) printf 'Enter 1 or 2.\n' >&3 ;;
+    esac
+  done
+}
+
+choose_access() {
+  local file="$1" requested_access="$2" requested_method="$3" requested_destination="$4"
+  local reconfigure="$5" non_interactive="$6" interactive=false answer
+  load_preferences "$file"
+  if [[ "$non_interactive" == false && ( -t 1 || -t 2 ) ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
+    interactive=true
+  fi
+  if [[ -n "$requested_access" ]]; then
+    access_choice="$requested_access"
+  elif [[ "$reconfigure" == true || -z "$access_choice" ]]; then
+    if [[ "$interactive" == true ]]; then
+      ask_access
+    elif [[ "$reconfigure" == true ]]; then
+      printf 'Use --access to reconfigure access without a terminal.\n' >&2
+      return 1
+    else
+      access_choice=local
+    fi
+  fi
+  case "$access_choice" in
+    local|agent)
+      if [[ -n "$requested_method$requested_destination" ]]; then
+        printf 'Remote connection options require --access direct.\n' >&2
+        return 1
+      fi
+      remote_method=""
+      ssh_destination=""
+      ;;
+    direct)
+      if [[ -n "$requested_method" ]]; then
+        remote_method="$requested_method"
+      elif [[ "$reconfigure" == true || -z "$remote_method" ]]; then
+        if [[ "$interactive" == true ]]; then
+          ask_remote_method
+        else
+          printf 'Choose --remote-method ssh or openai-tunnel for direct access.\n' >&2
+          return 1
+        fi
+      fi
+      case "$remote_method" in
+        ssh)
+          if [[ -n "$requested_destination" ]]; then
+            ssh_destination="$requested_destination"
+          elif [[ "$interactive" == true && ( "$reconfigure" == true || ! -f "$file" ||
+                 ( "$requested_access" == direct && -z "$ssh_destination" ) ) ]]; then
+            printf 'SSH destination (user@host or alias; optional) [%s]: ' "$ssh_destination" >&3
+            read -r answer <&3 || return 1
+            ssh_destination="${answer:-$ssh_destination}"
+          fi
+          if [[ -n "$ssh_destination" && ! "$ssh_destination" =~ ^[[:alnum:]_][[:alnum:]_.@:+-]*$ ]]; then
+            printf 'Use an SSH host alias or user@host as the destination.\n' >&2
+            return 1
+          fi
+          ;;
+        openai-tunnel)
+          if [[ -n "$requested_destination" ]]; then
+            printf 'An SSH destination requires --remote-method ssh.\n' >&2
+            return 1
+          fi
+          ssh_destination=""
+          ;;
+        *)
+          printf 'Invalid remote method. Select --remote-method ssh or openai-tunnel.\n' >&2
+          return 1
+          ;;
+      esac
+      ;;
+    *)
+      printf 'Invalid access choice. Select --access local, agent, or direct.\n' >&2
+      return 1
+      ;;
+  esac
+  if [[ "$interactive" == true ]]; then
+    exec 3>&-
+  fi
+}
+
+save_preferences() {
+  local file="$1" pending
+  mkdir -p "$(dirname "$file")"
+  pending=$(mktemp "$(dirname "$file")/.installer-choices.XXXXXXXX")
+  printf 'access=%s\nremote_method=%s\nssh_destination=%s\n' \
+    "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
+  if ! mv -f "$pending" "$file"; then
+    rm -f "$pending"
+    return 1
+  fi
+  printf 'Installer choices saved at %s. Use --reconfigure to change them.\n' "$file"
+}
+
+stage_remote_launcher() {
+  local payload="$1" destination="$2" uv
+  uv=$(command -v uv) || uv=uv
+  mkdir -p "$payload/bin"
+  printf '#!/usr/bin/env bash\nexec %q run --no-project --with mcp==1.30.0 python %q\n' \
+    "$uv" "$destination/scripts/taskscout_mcp.py" > "$payload/bin/taskscout-mcp"
+  chmod 700 "$payload/bin/taskscout-mcp"
+}
+
+show_access_setup() {
+  local destination="$1" launcher quoted_launcher
+  case "$access_choice" in
+    local)
+      printf 'Access choice: this computer.\n'
+      ;;
+    agent)
+      printf 'Access choice: remote access through your AI client.\n'
+      printf 'Pair your device with the local agent using its supported remote connection.\n'
+      if command -v opencode >/dev/null 2>&1; then
+        printf 'OpenCode: use opencode pair to obtain a connection link.\n'
+      fi
+      if command -v codex >/dev/null 2>&1; then
+        printf 'Codex: connect to this computer from Remote in the ChatGPT app.\n'
+      fi
+      if command -v claude >/dev/null 2>&1; then
+        printf 'Claude Code: use Remote Control from a local session.\n'
+      fi
+      printf 'See https://taskscout.gridscout.net/install/#access-taskscout-remotely\n'
+      ;;
+    direct)
+      launcher="$destination/bin/taskscout-mcp"
+      printf -v quoted_launcher '%q' "$launcher"
+      printf 'Access choice: private direct MCP (%s).\n' "$remote_method"
+      if ! command -v uv >/dev/null 2>&1; then
+        printf 'Install uv on this computer before connecting the remote client.\n' >&2
+      fi
+      if [[ "$remote_method" == ssh ]]; then
+        printf 'Use your authenticated SSH connection from the other computer. The MCP stdio command is:\n'
+        printf '  ssh -T -o BatchMode=yes %q %q\n' "${ssh_destination:-user@your-host}" "$quoted_launcher"
+      else
+        printf 'Use this installed command in your private Secure MCP Tunnel stdio profile:\n'
+        printf '  %s\n' "$quoted_launcher"
+        printf 'For a new connection, authorize a tunnel in your OpenAI account, then initialize its profile:\n'
+        printf '  tunnel-client init --sample sample_mcp_stdio_local --profile taskscout --tunnel-id YOUR_TUNNEL_ID --mcp-command %q\n' "$quoted_launcher"
+        printf '  tunnel-client doctor --profile taskscout --explain\n'
+        printf '  tunnel-client run --profile taskscout\n'
+        printf 'For an existing connection, restart your configured tunnel client after updating.\n'
+      fi
+      printf 'Connection setup and verification: https://taskscout.gridscout.net/install/#access-taskscout-remotely\n'
+      ;;
+  esac
 }
 
 check_destination() {
@@ -127,18 +331,34 @@ stage_mcp() {
 }
 
 install_taskscout() {
-  local mode="${1:---all}"
-  if [[ $# -gt 1 ]]; then
-    usage >&2
+  local mode=--all requested_access="" requested_method="" requested_destination=""
+  local reconfigure=false non_interactive=false
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --all|--skill-only|--mcp-only) mode="$1"; shift ;;
+      --skill) mode=--skill-only; shift ;;
+      --mcp) mode=--mcp-only; shift ;;
+      --access|--remote-method|--ssh-destination)
+        if [[ $# -lt 2 || "$2" == --* || -z "$2" ]]; then
+          usage >&2; return 1
+        fi
+        case "$1" in
+          --access) requested_access="$2" ;;
+          --remote-method) requested_method="$2" ;;
+          --ssh-destination) requested_destination="$2" ;;
+        esac
+        shift 2
+        ;;
+      --reconfigure) reconfigure=true; shift ;;
+      --non-interactive) non_interactive=true; shift ;;
+      --help|-h) usage; return 0 ;;
+      *) usage >&2; return 1 ;;
+    esac
+  done
+  if [[ "$mode" == --skill-only && ( -n "$requested_access$requested_method$requested_destination" || "$reconfigure" == true ) ]]; then
+    printf 'Access choices apply to the TaskScout MCP installation.\n' >&2
     return 1
   fi
-  case "$mode" in
-    --all|--skill-only|--mcp-only) ;;
-    --skill) mode=--skill-only ;;
-    --mcp) mode=--mcp-only ;;
-    --help|-h) usage; return 0 ;;
-    *) usage >&2; return 1 ;;
-  esac
 
   local skills_dir="$HOME/.agents/skills"
   local skill_destination="$skills_dir/taskscout"
@@ -146,12 +366,15 @@ install_taskscout() {
   local mcp_destination="$mcp_parent/mcp"
   local repository="https://github.com/jeremyreeder/taskscout"
   local ref revision downloaded_revision
+  local preferences="${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf"
+  local access_choice="" remote_method="" ssh_destination=""
 
   if [[ "$mode" != --mcp-only ]]; then
     check_destination "$skill_destination" SKILL.md
   fi
   if [[ "$mode" != --skill-only ]]; then
     check_destination "$mcp_destination" scripts/taskscout_mcp.py
+    choose_access "$preferences" "$requested_access" "$requested_method" "$requested_destination" "$reconfigure" "$non_interactive"
   fi
 
   if ! command -v git >/dev/null 2>&1; then
@@ -183,6 +406,9 @@ install_taskscout() {
 
   if [[ "$mode" != --skill-only ]]; then
     stage_mcp "$staged_source" "$staging/mcp"
+    if [[ "$access_choice" == direct ]]; then
+      stage_remote_launcher "$staging/mcp" "$mcp_destination"
+    fi
     replace_component "$staging/mcp" "$mcp_destination" "$mcp_parent" "TaskScout MCP $revision"
   fi
 
@@ -193,6 +419,8 @@ install_taskscout() {
   fi
   if [[ "$mode" != --skill-only ]]; then
     configure_mcp_clients "$mcp_destination"
+    save_preferences "$preferences"
+    show_access_setup "$mcp_destination"
   fi
   printf 'Start a new chat or restart your client to use the installed components.\n'
 }
