@@ -2,7 +2,7 @@
 
 Use this after installing TaskScout. Check for Taskwarrior 3.6+ and Python 3 with `task --version` and `python3 --version`. Install missing prerequisites with the system package manager. On macOS, Homebrew provides both with `brew install task python`. [Install Taskwarrior](https://taskwarrior.org/download/) · [Upgrade from Taskwarrior 2](https://taskwarrior.org/docs/upgrade-3/)
 
-Run `task diagnostics` to find the config, database, and hooks. Keep local config, data, and credentials outside Git. Preserve existing configuration and sync settings unless the user asks to change them.
+Run `task diagnostics` to find the config, database, and hooks. Keep local config, data, and credentials outside Git. Preserve existing configuration and sync settings unless the user asks to change them. Ask before replacing conflicts, install authorized prerequisites and apply only requested optional settings.
 
 ## Access from another device
 

@@ -1,6 +1,6 @@
 # Report details
 
-Apply the sync and presentation conventions in [TaskScout](../SKILL.md). Sync once before the selected CLI reports. Use the user's local calendar day, requested scope and adopted project/tag vocabulary. The day filters are unlimited by default. Use `+PENDING -WAITING` for routine reports including overdue and deadlines. Include waiting tasks only when specifically requested or in a dedicated Deferred until section.
+Apply the sync conventions in [TaskScout](../SKILL.md) and [response presentation](presentation.md). Sync once before the selected CLI reports. Use the user's local calendar day, requested scope and adopted project/tag vocabulary. The day filters are unlimited by default. Use `+PENDING -WAITING` for routine reports including overdue and deadlines. Include waiting tasks only when specifically requested or in a dedicated Deferred until section.
 
 ## Direct CLI filters and report variants
 
@@ -23,6 +23,10 @@ Use `field:value` for equality, `field.modifier:value` for comparisons, `+tag`/`
 Use `scheduled:` for when work is planned, `due:` for deadlines and `wait:` for visibility. `+SCHEDULED` matches any scheduled date. Use `task export active` for the active report in JSON, and `task project:study limit:5 export next` for a scoped raw next report. Export full records or needed fields when verifying writes.
 
 For rendered CLI reports append `--render-report` to `deadlines` (or `deadlines --days 7`), `agenda --reports overdue` (add `due` for both groups), `next`, `finish`, or `weekly`. Copy the complete `reply_to_user`. Add `--task-records` or MCP `include_details: true` when custom task metadata is needed. The structured response retains task UUIDs, blocker references and closeout events for subsequent actions. For local-only append `--no-sync`.
+
+## Work in progress
+
+WIP limits are advisory. One-off: pass `wip_limit` to `in_progress`/`next` or CLI `--wip-limit N`. With no preference, unscoped next and weekly review suggest three if four or more visible tasks are in progress. Only save on user choice, via `set_wip_limit` or `task_reports.py set-wip-limit --wip-limit N` (positive integer or `unlimited`), rendering `reply_to_user`. A saved choice suppresses prompts and can be changed. A one-off overrides it. Private preference overrides `TASKSCOUT_WIP_LIMIT`.
 
 ## History and burndown
 
