@@ -46,4 +46,4 @@ On 2026-12-19, Swift-Qwen4 passed the two-turn deadline regression in **11.8 sec
 
 ## Run your own evaluation
 
-[Run the bundled model evaluation](https://github.com/gridscoutnet/taskscout/blob/main/taskscout/references/model-evaluation.md) with `--profile taskscout` to test the focused agent on your local configuration. Use the same profile, cases and repeats when comparing models or runtime settings.
+[Run the bundled model evaluation](https://github.com/taskscout/taskscout/blob/main/taskscout/references/model-evaluation.md) with `--profile taskscout` to test the focused agent on your local configuration. Use the same profile, cases and repeats when comparing models or runtime settings.

@@ -22,4 +22,4 @@ Set a context limit of **24K–48K tokens** in LM Studio and set the OpenCode mo
 
 For Swift-Qwen4 in LM Studio, enable **Draft MTP** and start with **Max Draft Tokens 2**, **Min Draft Tokens 0**, and **Drafting Probability Cutoff 0.1**. This is the recommended preset for TaskScout’s multi-step requests.
 
-If raw control markers appear in a reply, ask TaskScout to check your local model. It can offer a filter for a recognized marker. [Reply filter setup](https://github.com/jeremyreeder/taskscout/blob/main/taskscout/references/local-model-replies.md)
+If raw control markers appear in a reply, ask TaskScout to check your local model. It can offer a filter for a recognized marker. [Reply filter setup](https://github.com/taskscout/taskscout/blob/main/taskscout/references/local-model-replies.md)
