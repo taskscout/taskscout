@@ -134,7 +134,8 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertFalse(self.skill_mcp.exists())
         self.assertFalse(self.mcp.exists())
         self.assertFalse(self.log.exists())
-        self.assertFalse(self.preferences.exists())
+        self.assertEqual(self.saved_choices()["components"], "skill-only")
+        self.assertEqual(self.saved_choices()["access"], "")
         self.assertFalse((self.home / "config" / "opencode").exists())
 
     def test_mcp_only_registers_standalone_server_without_skill(self):
@@ -153,6 +154,7 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertIn(str(self.mcp / "references" / "opencode-agent.md"),
                       config["agents"]["Tasks"]["system"])
         self.assertEqual(self.saved_choices()["access"], "local")
+        self.assertEqual(self.saved_choices()["components"], "mcp-only")
         self.assertEqual(self.preferences.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.launcher.exists())
 
@@ -181,32 +183,78 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertFalse(self.skill_mcp.exists())
 
     def test_interactive_choice_is_remembered_until_reconfigured(self):
-        output = self.interactive_install("2\n")
+        output = self.interactive_install("\n2\n")
+        self.assertIn("Which TaskScout components", output)
         self.assertIn("How will you access TaskScout?", output)
+        self.assertEqual(self.saved_choices()["components"], "all")
         self.assertEqual(self.saved_choices()["access"], "agent")
-        output = self.interactive_install()
+        output = self.interactive_install("\n")
         self.assertNotIn("How will you access TaskScout?", output)
         self.assertIn("remote access through your AI client", output)
-        output = self.interactive_install("1\n", "--reconfigure")
+        output = self.interactive_install("\n1\n", "--reconfigure")
         self.assertIn("How will you access TaskScout?", output)
         self.assertEqual(self.saved_choices()["access"], "local")
 
     def test_interactive_direct_install_remembers_connection_details(self):
-        output = self.interactive_install("3\n1\nmy-task-host\n")
+        output = self.interactive_install("\n3\n\nmy-task-host\n")
         self.assertIn("Choose a private direct MCP connection", output)
         self.assertEqual(self.saved_choices(),
-                         {"access": "direct", "remote_method": "ssh", "ssh_destination": "my-task-host"})
-        output = self.interactive_install()
+                         {"components": "all", "access": "direct", "remote_method": "ssh", "ssh_destination": "my-task-host"})
+        output = self.interactive_install("\n")
         self.assertNotIn("How will you access TaskScout?", output)
         self.assertNotIn("Choose a private direct MCP connection", output)
         self.assertIn("ssh -T -o BatchMode=yes my-task-host", output)
+        original = self.saved_choices()
+        output = self.interactive_install("\n\n\n\n", "--reconfigure")
+        self.assertIn("Choose [1-3, default 3]", output)
+        self.assertIn("Choose [1-2, default 1]", output)
+        self.assertIn("[my-task-host]", output)
+        self.assertEqual(self.saved_choices(), original)
+
+    def test_enter_selects_both_and_local_on_first_install(self):
+        output = self.interactive_install("\n\n")
+        self.assertIn("Choose [1-3, default 1]", output)
+        self.assertEqual(self.saved_choices()["components"], "all")
+        self.assertEqual(self.saved_choices()["access"], "local")
+        self.assertTrue(self.skill.is_dir())
+        self.assertTrue(self.server.is_file())
+
+    def test_interactive_skill_only_is_the_next_upgrade_default(self):
+        output = self.interactive_install("2\n")
+        self.assertNotIn("How will you access TaskScout?", output)
+        self.assertEqual(self.saved_choices()["components"], "skill-only")
+        self.assertFalse(self.mcp.exists())
+        output = self.interactive_install("\n")
+        self.assertIn("Choose [1-3, default 2]", output)
+        self.assertFalse(self.mcp.exists())
+        self.install("--non-interactive")
+        self.assertFalse(self.mcp.exists())
+
+    def test_explicit_component_selection_skips_prompt_and_updates_default(self):
+        self.install("--skill-only")
+        output = self.interactive_install("\n", "--mcp-only")
+        self.assertNotIn("Which TaskScout components", output)
+        self.assertEqual(self.saved_choices()["components"], "mcp-only")
+        (self.skill / "custom-file").write_text("skill")
+        output = self.interactive_install("\n")
+        self.assertIn("Choose [1-3, default 3]", output)
+        self.install("--non-interactive")
+        self.assertTrue((self.skill / "custom-file").is_file())
+
+    def test_older_install_without_component_preference_defaults_to_installed_components(self):
+        self.install("--mcp-only", "--access", "agent")
+        self.preferences.write_text("access=agent\nremote_method=\nssh_destination=\n")
+        output = self.interactive_install("\n")
+        self.assertIn("Choose [1-3, default 3]", output)
+        self.assertFalse(self.skill.exists())
+        self.assertEqual(self.saved_choices()["components"], "mcp-only")
 
     def test_direct_ssh_preferences_and_launcher_survive_upgrade(self):
         result = self.install("--non-interactive", "--access", "direct",
                               "--remote-method", "ssh", "--ssh-destination", "scout@workstation")
         self.assertIn("ssh -T -o BatchMode=yes scout@workstation", result.stdout)
         self.assertEqual(self.saved_choices(), {
-            "access": "direct", "remote_method": "ssh", "ssh_destination": "scout@workstation",
+            "components": "all", "access": "direct", "remote_method": "ssh", "ssh_destination": "scout@workstation",
         })
         self.assertTrue(self.launcher.is_file())
         self.assertTrue(os.access(self.launcher, os.X_OK))
@@ -226,11 +274,14 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
                               "--remote-method", "openai-tunnel")
         self.assertIn("Secure MCP Tunnel stdio profile", result.stdout)
         self.assertEqual(self.saved_choices(),
-                         {"access": "direct", "remote_method": "openai-tunnel", "ssh_destination": ""})
-        original = self.preferences.read_bytes()
+                         {"components": "all", "access": "direct", "remote_method": "openai-tunnel", "ssh_destination": ""})
         result = self.install("--non-interactive", "--mcp-only")
         self.assertIn("Secure MCP Tunnel stdio profile", result.stdout)
-        self.assertEqual(self.preferences.read_bytes(), original)
+        self.assertEqual(self.saved_choices(),
+                         {"components": "mcp-only", "access": "direct", "remote_method": "openai-tunnel", "ssh_destination": ""})
+        self.install("--skill-only")
+        self.assertEqual(self.saved_choices()["remote_method"], "openai-tunnel")
+        self.assertEqual(self.saved_choices()["components"], "skill-only")
 
     def test_direct_access_does_not_guess_a_method_without_a_terminal(self):
         result = subprocess.run(["/bin/bash", str(ROOT / "install.sh"), "--non-interactive",
