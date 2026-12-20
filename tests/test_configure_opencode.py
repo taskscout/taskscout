@@ -36,7 +36,7 @@ class FocusedAgentTests(unittest.TestCase):
         source = '{\n  // keep this comment\n  "model": "local/model",\n}\n'
         result = register_agent(source, SCRIPTS / "taskscout_mcp.py", [])
         self.assertIn("// keep this comment", result)
-        self.assertIn("TaskScout", json.loads(mask_jsonc(result))["agents"])
+        self.assertIn("Tasks", json.loads(mask_jsonc(result))["agents"])
         self.assertEqual(register_agent(result, SCRIPTS / "taskscout_mcp.py", []), result)
         custom = {"agents": {"taskscout": {"system": "My own instructions"}}}
         self.assertEqual(register_agent(source, SCRIPTS / "taskscout_mcp.py", [custom]), source)
@@ -45,7 +45,7 @@ class FocusedAgentTests(unittest.TestCase):
         agent = taskscout_agent(SCRIPTS / "taskscout_mcp.py")
         source = json.dumps({"agents": {"taskscout": agent}})
         result = register_agent(source, SCRIPTS / "taskscout_mcp.py", [])
-        self.assertEqual(json.loads(result)["agents"], {"TaskScout": agent})
+        self.assertEqual(json.loads(result)["agents"], {"Tasks": agent})
 
     def test_global_confirmation_instruction_preserves_existing_files(self):
         source = '{"instructions": ["existing.md"]}'

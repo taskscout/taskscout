@@ -204,22 +204,24 @@ def register_agent(source, script, existing_configs):
         agents = config.get("agents") if isinstance(config, dict) else None
         if not isinstance(agents, dict):
             continue
-        if "TaskScout" in agents:
+        if "Tasks" in agents:
             return source
-        if "taskscout" in agents:
-            legacy = agents["taskscout"]
+        for legacy_id in ("TaskScout", "taskscout"):
+            if legacy_id not in agents:
+                continue
+            legacy = agents[legacy_id]
             if config is current and isinstance(legacy, dict) and "opencode-agent.md" in legacy.get("system", ""):
                 masked = mask_jsonc(source)
                 _, start, _ = members_at(masked, masked.index("{"))["agents"]
-                _, begin, _ = members_at(masked, start)["taskscout"]
-                key = list(re.finditer(r'"taskscout"\s*:', masked[start:begin]))[-1]
-                return source[:start + key.start()] + '"TaskScout"' + source[start + key.start() + len('"taskscout"'):]
+                _, begin, _ = members_at(masked, start)[legacy_id]
+                key = list(re.finditer(r'"' + re.escape(legacy_id) + r'"\s*:', masked[start:begin]))[-1]
+                return source[:start + key.start()] + '"Tasks"' + source[start + key.start() + len(json.dumps(legacy_id)):]
             return source
     rules = []
     for config in [*existing_configs, current]:
         if isinstance(config, dict) and isinstance(config.get("permissions"), list):
             rules.extend(config["permissions"])
-    return register(source, ("agents", "TaskScout"), taskscout_agent(script, rules))
+    return register(source, ("agents", "Tasks"), taskscout_agent(script, rules))
 
 
 def main():

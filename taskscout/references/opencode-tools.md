@@ -2,7 +2,7 @@
 
 TaskScout exposes named OpenCode tools for agenda, overdue and due-today deadlines, next actions, weekly review, history and burndown, task creation, automatic label choices, open and closed task lookup, rename, completion, undo of completion and deletion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
 
-The OpenCode 2 installer also registers a **TaskScout** primary agent when no custom agent with that ID exists. It uses [compact instructions](opencode-agent.md), TaskScout tools and read access to TaskScout documentation. Select it for personal task management or use `opencode run --agent TaskScout`. For mixed requests that need general-purpose tools, select Build. The installer leaves existing custom TaskScout agents intact.
+The OpenCode 2 installer also registers a **Tasks** primary agent when no custom agent with that ID exists. It uses [compact instructions](opencode-agent.md), TaskScout tools and read access to TaskScout documentation. Select it for personal task management or use `opencode run --agent Tasks`. For mixed requests that need general-purpose tools, select Build. The installer leaves existing custom TaskScout agents intact.
 
 Use `ensure_recurring_reminder` for new recurring tasks, supplying native Taskwarrior `iter` syntax, `recurrence_type`, `first_due_date` and optional `first_due_time`. Use `change_recurrence_interval` to set or change a bounded native rule on an existing series. See [Recurring tasks](recurrence.md). Calendar-date parameters use `_date` and clock-time parameters use `_time`.
 
