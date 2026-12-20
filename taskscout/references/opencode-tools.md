@@ -46,14 +46,14 @@ The installer includes the [global confirmation instructions](opencode-confirmat
 The default agenda shows every deadline due today, up to three overdue and scheduled tasks each, the four oldest started tasks, and three next actions. Overdue includes the most recent deadlines since yesterday began, then fills spare slots from the rotating older backlog.
 
 - Copy the script-generated `reply_to_user` verbatim. It includes section headings, task bullets, and omission bullets. A single extra task is shown directly. Request `include_details` for custom reports requiring task metadata.
-- End after the complete rendered report, including any supplied questions. Add other content when the user explicitly requests it.
+- End after the complete rendered report. For a successful agenda with listed tasks, add exactly one concrete offer to help with one listed task as a closing question. Include at most one closing aside in any response. Add other content when the user explicitly requests it.
 - All task reports return `reply_to_user` as complete Markdown and associate each listed task’s description with its verified UUID in structured data. Keep UUIDs and closeout events for follow-ups. If a task was omitted or the mapping is no longer available, use `find_open`. Leave project-definition prompts out of the agenda.
 
 Use the overdue tool for the complete list or weekly review to see deadlines, deferred work, and projects that need a next action.
 
 If you already use tags for delegated follow-ups or Someday/Maybe, set `TASKSCOUT_WAITING_FOR_TAG` or `TASKSCOUT_SOMEDAY_TAG` in the server environment to their names. The weekly review surfaces those lists, and routine next-action results skip them.
 
-Successful MCP task writes can return a `project_definition_prompt` when an active project needs a definition. After giving the verified task result, ask one short project-definition question in a separate paragraph without an “Optional” prefix. For an explicit definition review, call `pending_project_metadata` with `review=true`. Weekly review includes pending finite-project closeouts. Only call `confirm_project_closeout` or `snooze_project_closeout` when the user chooses to act. The default closeout snooze is seven days.
+Successful MCP task writes can return a `project_definition_prompt` when an active project needs a definition. After giving the verified task result, ask one short project-definition question in a separate paragraph without an “Optional” prefix, covering only the missing scope and/or completion criteria. For an explicit definition review, call `pending_project_metadata` with `review=true`. Weekly review includes pending finite-project closeouts. Only call `confirm_project_closeout` or `snooze_project_closeout` when the user chooses to act. The default closeout snooze is seven days.
 
 Ask what’s due today or coming due soon to see deadlines with the same overdue count and rotating sample as the daily agenda. The default upcoming window runs through the next seven days.
 

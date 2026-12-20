@@ -74,6 +74,8 @@ class VerifiedReplyTests(unittest.TestCase):
     def test_report_exact_and_custom_fallback(self):
         payload = {"status": "ok", "reply_to_user": "**Due today**\n\n- Pay bill"}
         messages = [user("What's on my agenda today?"), *call("taskscout_agenda", payload)]
+        self.assertIsNone(standalone_confirmation({"messages": messages}))
+        messages = [user("What tasks are due today?"), *call("taskscout_deadlines", payload)]
         self.assertEqual(standalone_confirmation({"messages": messages}), payload["reply_to_user"])
         messages[-2]["tool_calls"][0]["function"]["arguments"] = '{"include_details":true}'
         self.assertIsNone(standalone_confirmation({"messages": messages}))

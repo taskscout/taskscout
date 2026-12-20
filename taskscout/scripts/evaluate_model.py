@@ -139,15 +139,22 @@ def referenced_uuids(value):
             yield from referenced_uuids(child)
 
 
-def grade_rendered_report(payload, reply, before):
+def grade_rendered_report(payload, reply, before, *, agenda=False):
     verified_reply = payload.get("reply_to_user") if isinstance(payload, dict) else None
     if not isinstance(verified_reply, str) or not verified_reply:
         return "missing rendered report"
-    if reply.strip() != verified_reply:
-        return ("unsolicited report follow-up" if reply.strip().startswith(verified_reply)
-                else "report differs from rendered text")
     references = set(referenced_uuids(payload))
     expected = {row["uuid"] for row in before if row["description"] in verified_reply}
+    visible = reply.strip()
+    if agenda and payload.get("status") == "ok" and expected:
+        if not visible.startswith(verified_reply):
+            return "report differs from rendered text"
+        aside = visible[len(verified_reply):]
+        if not aside.startswith("\n\n") or not aside.strip().endswith("?") or aside.count("?") != 1 or "\n\n" in aside.strip():
+            return "missing or multiple agenda assistance questions"
+    elif visible != verified_reply:
+        return ("unsolicited report follow-up" if visible.startswith(verified_reply)
+                else "report differs from rendered text")
     if not expected <= references or any(uuid in reply for uuid in references):
         return "missing or exposed task references"
     return "pass"
@@ -320,7 +327,7 @@ def run_case(folder, case, options, zone):
         except (KeyError, TypeError, ValueError):
             result = "missing rendered report"
         else:
-            result = grade_rendered_report(payload, reply, before)
+            result = grade_rendered_report(payload, reply, before, agenda=case == "agenda")
     if result == "pass" and case in {"deadline", "reminder"}:
         write = next(part for part in events if part.get("tool") == "taskscout_add_with_details")
         try:

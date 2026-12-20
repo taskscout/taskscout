@@ -521,7 +521,7 @@ def section(heading, bullets):
 def report_text(sections, empty="No matching tasks.", questions=()):
     text = "\n\n".join(sections) or empty
     if questions:
-        text += "\n\n---\n\n" + "\n\n".join(questions)
+        text += "\n\n---\n\n" + questions[0]
     return text
 
 
