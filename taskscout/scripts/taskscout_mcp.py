@@ -21,7 +21,7 @@ mcp = FastMCP("taskscout", instructions=(
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
-    "For one successful task write, copy reply_to_user as a plain paragraph. "
+    "For any report (including errors) or one successful write, the entire final answer is reply_to_user verbatim. Stop there. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
     "When a new action is needed for a known existing task, create the new action first, then "
@@ -31,16 +31,13 @@ mcp = FastMCP("taskscout", instructions=(
     "question in a separate paragraph without an Optional prefix. Ground it in the example tasks. If they suggest only "
     "part of the scope, ask for clarification before proposing a finish condition. "
     "Use only plain, unitalicized task descriptions in ordinary lists, including agenda and next. Italicize task titles in prose and dependency references. "
-    "Reports are read-only. Offer follow-up help in text and wait for the user to request action before calling any write tool. "
-    "For ordinary reports, copy reply_to_user verbatim, including any supplied questions. Request details only for custom reports. Keep task UUIDs and closeout events in context. "
+    "Reports are read-only. Never act without the user’s request. "
+    "Copy the entire report, including supplied questions. Request details only for custom reports. Keep task UUIDs and closeout events in context. "
     "Omit fields without applicable values. Separate inline-code tags with spaces. "
     "Label blocked_by as depends on and show its open prerequisite titles. "
     "Use report headings without counts and copy any supplied overflow_bullets at the end of the section. "
-    "Offer help only with a feasible step toward doing a listed task, such as research or drafting. "
-    "Skip the offer when you cannot name such a step. List management, including marking tasks "
-    "done or rescheduling them, does not qualify as report follow-up help. "
-    "For an optional report follow-up, copy aside_prefix verbatim before the offer. Omit it if there is no follow-up. "
-    "If reply_to_user already includes questions, end after them. Call set_wip_limit only after the user chooses a number or unlimited. "
+    "End the response after the rendered report or verified confirmations. Never append unsolicited offers or closing questions. "
+    "Call set_wip_limit only after the user chooses a number or unlimited. "
     "Call the metadata tools only if the user chooses to act. "
     "For a metadata correction, resolve the exact existing project or tag using the prior exchange "
     "and list_labels when needed. Apply a short correction to the preceding label or field when "
@@ -121,6 +118,10 @@ def rendered_report(mode, *args, include_details=False):
                    key="report", expected=dict)
     if response["status"] == "ok":
         response.update(response.pop("report"))
+    elif response["message"].startswith("Taskwarrior sync failed"):
+        response["reply_to_user"] = "Taskwarrior sync failed. I couldn't generate the report."
+    else:
+        response["reply_to_user"] = "TaskScout couldn't generate the report."
     return response
 
 
@@ -133,7 +134,7 @@ def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, in
 
 @mcp.tool()
 def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0, include_details: bool = False) -> dict:
-    """For due today (0) or coming due soon (7), including a rotating overdue sample. Copy reply_to_user. For a full overdue list use overdue. Set include_details for custom task metadata. Offer help only with a Due today task for a today-only request."""
+    """For due today (0) or coming due soon (7), including a rotating overdue sample. Copy reply_to_user and stop. For a full overdue list use overdue. Set include_details for custom task metadata."""
     return rendered_report("deadlines", "--days", str(days_ahead), include_details=include_details)
 
 
@@ -507,7 +508,10 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
 
 @mcp.tool()
 def add_with_details(
-    title: str,
+    title: Annotated[str, Field(description=(
+        "Copy the user’s action phrase verbatim, preserving articles and prepositions. "
+        "Capitalize the first letter and remove request framing and timing."
+    ))],
     deadline_date: Annotated[
         str,
         Field(description=(
@@ -548,11 +552,11 @@ def add_with_details(
     when the user asks to leave the task unlabeled.
     “Remind me to do X by the end of the day” means deadline_date=today only.
     Set reminder fields only for a separately requested notification time.
-    Keep timing out of the title. Pass the intended date
+    Preserve the action phrase exactly, including words like the or a. Keep timing out of the title. Pass the intended date
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
-    On success, return reply_to_user verbatim before any separate project definition question.
+    On success, output only reply_to_user and any returned project_definition_prompt; then stop.
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
