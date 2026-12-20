@@ -64,13 +64,13 @@ These commands require Python 3, Taskwarrior on PATH, and a configured sync back
 
 | Request | Script and arguments |
 | --- | --- |
-| Undated task | `write_task.py add "Call the dentist"` |
-| Dated reminder | `add_reminder.py "Call the dentist" tomorrow --timezone Europe/London --time 09:00` |
+| Undated task | `write_task.py add "Call dentist"` |
+| Dated reminder | `add_reminder.py "Call dentist" tomorrow --timezone Europe/London --time 09:00` |
 | Date-only deadline | `write_task.py add "Submit the annual packet" --due eoy --timezone Europe/London` |
 | Deadline and reminder | `write_task.py add "File the renewal" --due eoy --wait tomorrow --wait-time 09:00 --timezone Europe/London` |
 | Recurring reminder | `write_task.py add "Check the printer" --iter P3D --repeat-type fixed+ --due 2026-12-18 --due-time 09:00 --timezone America/Boise` |
 | Successor in a chain | `write_task.py add "Print the signs" --depends UUID` |
-| Find an open task by title | `find_open_tasks.py "Call the dentist"` |
+| Find an open task by title | `find_open_tasks.py "Call dentist"` |
 | Rename an open task | `write_task.py modify UUID --title "Reschedule the dentist appointment"` |
 
 Run a helper through Python and pass each argument separately when the client supports it. Use the user's time zone and omit the time option for a date-only reminder. The dated reminder uses a Taskwarrior wait date. Use the direct recipes for fields the helpers do not accept.
@@ -94,6 +94,6 @@ Translate each example into a separate direct invocation. Treat the displayed qu
 
 For routine synced writes and lookups, use the [verified Python helpers](#verified-python-helpers). For a single verified write, use the helper’s `confirmation` text verbatim. For multiple writes, summarize the confirmed changes once. Keep command planning out of the reply.
 
-**Direct CLI fallback for an undated task.** For “Remind me to call the dentist,” run `task rc.verbose=new-uuid,footnote add -- "Call the dentist"`. Sync immediately after attempting the add when a backend is configured. Export the returned UUID and confirm the verified task in one sentence, then end the reply. Leave all omitted fields unset. Skip questions and offers about optional details before and after the add.
+**Direct CLI fallback for an undated task.** For “Remind me to call the dentist,” run `task rc.verbose=new-uuid,footnote add -- "Call dentist"`. Sync immediately after attempting the add when a backend is configured. Export the returned UUID and confirm the verified task in one sentence, then end the reply. Leave all omitted fields unset. Skip questions and offers about optional details before and after the add.
 
 See [Task operations](#task-operations) when creating and starting a task, renaming, setting up recurrence, or extending a dependency chain. For hands-on use or installation of `tasksh`, see [Manual use](#manual-use).

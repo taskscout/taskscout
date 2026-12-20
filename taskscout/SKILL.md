@@ -39,7 +39,7 @@ Create only when a new entry is requested or clearly implied. Use supplied infor
 
 ### Titles and labels
 
-Preserve exact supplied titles. By default use concise imperative titles with initial capitalization, `&` where natural, and enough parent context for subtasks (e.g. `Portfolio: Math`). Follow [private naming and labeling conventions](references/setup.md#private-label-metadata).
+Preserve titles explicitly named or quoted by the user. For new tasks inferred from conversation, prefer concise imperative wording with initial capitalization and omit unnecessary articles (e.g. `Mail card`, `Call dentist`). Retain articles that carry meaning or belong to names. Use `&` where natural and enough parent context for subtasks (e.g. `Portfolio: Math`). Follow [private naming and labeling conventions](references/setup.md#private-label-metadata).
 
 Apply established project/tag conventions or user-approved automatic labeling. Before a new task, call `labels` or consult [automatic labeling](references/setup.md#automatic-labels). When enabled, reuse one fitting observed project and appropriate tags based on their meanings. Pass `labels`, or repeated CLI `--labels`. `needs_labels` means no write occurred: repeat with identical task details and selected labels (or `[]`). If choices are unavailable, continue with the requested details. For explicit unlabeled tasks use `no_auto_labels` or `--no-auto-labels`. Ask before introducing a label. Confirm assigned labels. For tag meaning inference or taxonomy changes, use [project and label metadata](references/project-metadata.md).
 

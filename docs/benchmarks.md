@@ -30,15 +30,15 @@ With a disposable database of 36 synthetic tasks, the median script runtime for 
 | In progress | 13.8 s · Pass | 5.3 s · Pass |
 | Weekly review | 8.5 s · Pass | 9.6 s · Pass |
 | Undated task | 36.5 s · Pass | 7.5 s · Pass |
-| Timed deadline | 25.1 s · Pass | 11.6 s · Pass |
+| Timed deadline | 92.5 s · Pass | 11.6 s · Pass |
 | Timed reminder | 40.5 s · Pass | 34.1 s · Pass |
 | Rename | 20.1 s · Pass | 35.0 s · Pass |
 | Dependency chain | 59.3 s · Pass | 54.8 s · Pass |
 | Simulated sync failure | 58.4 s · Pass | 8.3 s · Pass |
 
-Both models passed all 12 scenarios, including six exact rendered-report checks, timed writes, dependency creation, renaming and stopping on a simulated sync failure. The median elapsed time across the six report scenarios was **11.2 seconds for Swift-Qwen4** and **6.0 seconds for Gemma**. Across the eleven ordinary scenarios it was **25.1 seconds** and **9.6 seconds**, respectively.
+Both models passed all 12 scenarios, including six exact rendered-report checks, timed writes, dependency creation, renaming and stopping on a simulated sync failure. The median elapsed time across the six report scenarios was **11.2 seconds for Swift-Qwen4** and **6.0 seconds for Gemma**. Across the eleven ordinary scenarios it was **25.6 seconds** and **9.6 seconds**, respectively.
 
-The evaluator checks the selected tool, read-only report state, exact rendered replies (including sync failures), task references, saved task titles and dates, and replica consistency. The sync-failure case was retested after adding the explicit error response. The displayed results are the latest single run for each scenario. Prompt-cache conditions were uncontrolled.
+The evaluator checks the selected tool, read-only report state, exact rendered replies (including sync failures), task references, saved task titles and dates, and replica consistency. Inferred titles may omit unnecessary articles, while explicitly supplied titles are checked exactly. The sync-failure case was retested after adding the explicit error response; Qwen’s timed deadline was rerun after clarifying inferred-title preferences. The displayed results are the latest single run for each scenario. Prompt-cache conditions were uncontrolled.
 
 ## Run your own evaluation
 

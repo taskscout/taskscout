@@ -376,7 +376,7 @@ def pending_label_selection(labels, no_auto_labels):
 @mcp.tool(name="add")
 def add_undated(
     title: Annotated[str, Field(description=(
-        "Concise action. When linking to another task, omit a purpose phrase that only "
+        "Concise imperative action; omit unnecessary articles and preserve titles explicitly named or quoted by the user and meaningful names. When linking to another task, omit a purpose phrase that only "
         "names that task. For 'buy stamps for the card', pass 'Buy stamps'."
     ))],
     no_auto_labels: bool = False,
@@ -509,7 +509,7 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
 @mcp.tool()
 def add_with_details(
     title: Annotated[str, Field(description=(
-        "Copy the user’s action phrase verbatim, preserving articles and prepositions. "
+        "Concise imperative title. Omit unnecessary articles while preserving meaning, names, and titles explicitly named or quoted by the user. "
         "Capitalize the first letter and remove request framing and timing."
     ))],
     deadline_date: Annotated[
@@ -552,7 +552,7 @@ def add_with_details(
     when the user asks to leave the task unlabeled.
     “Remind me to do X by the end of the day” means deadline_date=today only.
     Set reminder fields only for a separately requested notification time.
-    Preserve the action phrase exactly, including words like the or a. Keep timing out of the title. Pass the intended date
+    Prefer concise action titles without unnecessary articles; preserve explicitly named or quoted titles and meaningful wording. Keep timing out of the title. Pass the intended date
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
