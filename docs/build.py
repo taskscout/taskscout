@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     with tempfile.TemporaryDirectory(prefix="taskwarrior-docs-") as directory:
         staging = Path(directory)
-        for name in ("index.md", "install.md", "models-and-tools.md", "benchmarks.md"):
+        for name in ("index.md", "install.md", "scheduled-agenda.md", "models-and-tools.md", "benchmarks.md"):
             shutil.copyfile(ROOT / "docs" / name, staging / name)
         shutil.copytree(ROOT / "docs/assets", staging / "assets")
         shutil.copyfile(ROOT / "install.sh", staging / "install.sh")
