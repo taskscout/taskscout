@@ -4,7 +4,7 @@ TaskScout can help you arrange a daily agenda report at the time you choose. Ask
 
 > Send me my TaskScout agenda every day at 8:30 AM and notify me on my phone when it's ready.
 
-Choose your own time and notification preference. Your report includes today's agenda and, when it lists tasks, one specific offer of assistance.
+Choose your own time and notification preference. If you ask for a daily report without specifying delivery, TaskScout will offer a completion notification. Your report includes today's agenda and, when it lists tasks, one specific offer of assistance.
 
 ## Set up the schedule
 

@@ -19,7 +19,7 @@ from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
-    "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time and notification method. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
+    "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "For a timing follow-up to a saved ordinary task, use update_timing with the verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
