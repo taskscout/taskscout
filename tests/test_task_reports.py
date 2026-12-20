@@ -44,6 +44,23 @@ class EvaluationTests(unittest.TestCase):
         self.assertNotEqual(grade("chain", calls + ["taskscout_link_dependency"], "Added both tasks.",
                                   0, [], rows, rows, date(2026, 12, 19), timezone.utc), "pass")
 
+    def test_grade_accepts_concise_inferred_titles_but_checks_meaning(self):
+        day = date(2026, 12, 20)
+        calls = ["taskscout_add_with_details"]
+        for title in ("Mail card", "Mail the card"):
+            rows = [{"uuid": str(UUID(int=1)), "description": title, "status": "pending",
+                     "due": "20261220T160000Z"}]
+            self.assertEqual(grade("deadline", calls, title, 0, [], rows, rows, day, timezone.utc), "pass")
+        rows[0]["description"] = "Mail package"
+        self.assertNotEqual(grade("deadline", calls, "Mail package", 0, [], rows, rows, day, timezone.utc), "pass")
+        rows = [{"uuid": str(UUID(int=1)), "description": "Call dentist", "status": "pending",
+                 "wait": "20261220T090000Z"}]
+        self.assertEqual(grade("reminder", calls, "Call dentist", 0, [], rows, rows, day, timezone.utc), "pass")
+        paint = {"uuid": str(UUID(int=1)), "description": "Buy paint", "status": "pending"}
+        fence = {"uuid": str(UUID(int=2)), "description": "Paint fence", "status": "pending", "depends": [paint["uuid"]]}
+        self.assertEqual(grade("chain", ["taskscout_add", "taskscout_add_with_details"], "Created tasks", 0,
+                               [], [paint, fence], [paint, fence], day, timezone.utc), "pass")
+
     def test_reminder_grade_allows_read_only_label_preflight(self):
         rows = [{"uuid": str(UUID(int=1)), "description": "Call the dentist", "status": "pending",
                  "wait": "20261220T090000Z"}]

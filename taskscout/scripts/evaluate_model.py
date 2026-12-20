@@ -99,15 +99,15 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
     if case == "chain":
         writes = [tool for tool in calls if tool not in ("taskscout_find_open", "taskscout_labels")]
         paint = by_title.get("buy paint", {})
-        fence = by_title.get("paint the fence", {})
+        fence = by_title.get("paint fence") or by_title.get("paint the fence", {})
         return ("pass" if len(replica) == 2 and paint and fence and not paint.get("depends")
                 and fence.get("depends") == [paint["uuid"]] and all(r["status"] == "pending" for r in replica)
                 and len(writes) == 2 and all(c in ("taskscout_add", "taskscout_add_with_details") for c in writes)
                 else "incorrect dependency chain")
-    title, due_hour, wait_hour = {
-        "undated": ("buy stamps", None, None),
-        "deadline": ("mail the card", 16, None),
-        "reminder": ("call the dentist", None, 9),
+    titles, due_hour, wait_hour = {
+        "undated": (("buy stamps",), None, None),
+        "deadline": (("mail card", "mail the card"), 16, None),
+        "reminder": (("call dentist", "call the dentist"), None, 9),
     }[case]
 
     def stamp(hour):
@@ -115,7 +115,7 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
             return None
         return datetime.combine(day, time(hour), zone).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
-    row = by_title.get(title, {})
+    row = next((by_title[title] for title in titles if title in by_title), {})
     expected_tool = "add" if case == "undated" else "add_with_details"
     if (len(replica) != 1 or not row
             or (row.get("due"), row.get("wait")) != (stamp(due_hour), stamp(wait_hour))
