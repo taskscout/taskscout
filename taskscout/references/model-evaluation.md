@@ -1,6 +1,6 @@
 # Evaluate a local model
 
-Use OpenCode 2, Taskwarrior 3, LM Studio with an already-loaded model, and Python 3.10 or later. Run from the installed skill directory. Set `--context` to the context configured in LM Studio and `--timezone` to an IANA time zone. The model ID is the one reported by LM Studio’s `/v1/models` endpoint.
+Use OpenCode 2, Taskwarrior 3, LM Studio with an already-loaded model, and Python 3.10 or later. Run from the installed skill or MCP directory with the MCP component installed. Set `--context` to the context configured in LM Studio and `--timezone` to an IANA time zone. The model ID is the one reported by LM Studio’s `/v1/models` endpoint.
 
 ```sh
 uv run --no-project --with mcp==1.30.0 python scripts/evaluate_model.py \

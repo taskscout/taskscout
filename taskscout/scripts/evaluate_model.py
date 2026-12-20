@@ -22,6 +22,16 @@ from zoneinfo import ZoneInfo
 from configure_opencode import taskscout_agent
 
 SKILL = Path(__file__).resolve().parents[1]
+
+
+def mcp_script_path(directory):
+    script = directory / "scripts" / "taskscout_mcp.py"
+    if script.is_file():
+        return script
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return data / "taskscout" / "mcp" / "scripts" / "taskscout_mcp.py"
+
+
 TOOLS = ("agenda", "overdue", "deadlines", "next", "in_progress", "review", "add", "add_with_details", "update_timing", "find_open", "rename", "labels")
 REPORT_TOOLS = frozenset(("agenda", "overdue", "deadlines", "next", "in_progress", "review"))
 CASES = {
@@ -259,7 +269,7 @@ def run_case(folder, case, options, zone):
         ] + [{"action": "taskscout_" + tool, "resource": "*", "effect": "allow"} for tool in TOOLS],
         "mcp": {"servers": {"taskscout": {
             "type": "local", "codemode": False,
-            "command": [options.mcp_python, "-u", "-B", str(SKILL / "scripts" / "taskscout_mcp.py")],
+            "command": [options.mcp_python, "-u", "-B", str(options.mcp_script)],
             "environment": {"TASKSCOUT_TIMEZONE": options.timezone, "TASKSCOUT_LABELS": agent["TASKSCOUT_LABELS"],
                             "TASKRC": agent["TASKRC"], "TASKDATA": agent["TASKDATA"], "TASKSCOUT_SYNC": "on"},
         }}},
@@ -273,7 +283,7 @@ def run_case(folder, case, options, zone):
             {"action": "taskscout_save_alias", "resource": "*", "effect": "deny"},
         ]
         settings["agents"] = {"Tasks": taskscout_agent(
-            SKILL / "scripts" / "taskscout_mcp.py", settings["permissions"])}
+            options.mcp_script, settings["permissions"])}
         settings["automations"] = False
     (config / "opencode.json").write_text(json.dumps(settings))
     day = datetime.now(zone).date() + timedelta(days=1)
@@ -376,6 +386,9 @@ def main():
         if not shutil.which(program):
             parser.error(f"install {program} and put it on PATH")
     options.mcp_python = shutil.which(options.mcp_python) or str(Path(options.mcp_python).absolute())
+    options.mcp_script = mcp_script_path(SKILL)
+    if not options.mcp_script.is_file():
+        parser.error("install the TaskScout MCP component with --mcp-only or --all")
     if subprocess.run([options.mcp_python, "-c", "import mcp"], capture_output=True).returncode:
         parser.error("install mcp in the environment selected by --mcp-python")
     zone = ZoneInfo(options.timezone)
