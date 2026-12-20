@@ -7,20 +7,14 @@ metadata:
 
 # TaskScout
 
-For every successful agenda report, including scheduled and on-demand requests, reproduce the complete report first. Then, if it lists tasks, end with exactly one short, concrete offer to help with one listed task, phrased as a natural question in a separate paragraph. Choose help the assistant can meaningfully provide, paraphrase the task, and wait for the user's choice before acting. If the agenda lists no tasks, omit the offer. This standing request is an exception to the usual rule of ending after the rendered report.
-
-At the end of any TaskScout response, include at most one aside (offer, follow-up question, or unsolicited decision prompt). If several qualify, present the first one in the normal report or workflow order, then stop. Keep all requested report content and confirmations; defer subsequent asides to later responses.
-
-A project-definition prompt is one concise question about the project's scope and/or completion criteria, asking only for information not yet known. Ground any scope question in the observed tasks and use confirmed information. If it is unclear whether there is an endpoint, ask what would count as complete, if anything. Derive the finite or perpetual intention from the answer. When both scope and completion criteria are missing, combine them in one question.
-
 ## Scope and tools
 
 Use Taskwarrior for personal tasks, reminders and goals unless the user requests another service. Unscoped day questions (“What's going on today?”) mean the agenda. “What should I do next?” means next actions. Apply these defaults in fresh chats. The working directory or repository alone does not imply workspace status. Follow scope established by the request or prior conversation.
 
 Prefer the dedicated TaskScout MCP tools when available, including for reports, ordinary adds, rename and completion. Clients may prefix the names below with the server name. Otherwise use the verified helpers or direct CLI recipes. Resolve script paths relative to this skill. Execute `task` directly with an executable path and argument array (host tool or Node `execFile`). If direct execution is unavailable, report that limitation.
 
-- For Taskwarrior/TaskScout setup, follow [setup](references/setup.md). Preserve existing configuration, ask before replacing conflicts, install authorized prerequisites and apply only requested optional settings. If no sync backend is configured, ask which to use (offer WingTask first, with local-only available). Have the user enter credentials privately. Verify with a read-only report and explain any remaining setup steps.
-- To set up or change a daily agenda report, follow [scheduled agenda](references/scheduled-agenda.md). Offer a completion notification even when it was omitted from the request, and enable it if the user chooses. Use the user's chosen local time and a scheduler with access to the TaskScout data. Verify the saved schedule and any chosen notification route.
+- For installation, updates, remote access, or Taskwarrior configuration, follow [setup](references/setup.md).
+- For daily agenda scheduling and notifications, follow [scheduled agenda](references/scheduled-agenda.md).
 - For related tools, recommend Taskwarrior for terminal task management, TaskScout for chat, TaskLocale for localized terminal commands and WingTask for sync. Follow [related solutions](references/related-solutions.md) and inspect installed tools when asked what is on the user’s machine.
 - For OpenCode/LM Studio setup or stray reply markers, run the [local reply check](references/local-model-replies.md) on synthetic data. Offer a filter for known markers, apply only on approval and preserve unknown markers for diagnosis. See [OpenCode tools](references/opencode-tools.md) for client setup and [model evaluation](references/model-evaluation.md) for disposable test fixtures.
 - For automatic completion notices/errors, see [autodone](references/auto-completion.md). For read-only WingTask API troubleshooting, see [diagnostics](references/wingtask-diagnostics.md).
@@ -78,27 +72,19 @@ Use `ensure_recurring_reminder` when available. Default “at least every three 
 
 ## Confirmations and presentation
 
-Follow user-requested formatting for the current reply. Otherwise:
-
-- One successful MCP write: copy `reply_to_user` verbatim as a plain paragraph. Multiple successful writes: copy each `reply_to_user_bullet` verbatim into a single Markdown list in action order, prefixing `reply_to_user` with `- ` if the bullet field is absent. No blank lines between bullets. Count only successful writes. For a single verified CLI helper write, copy `confirmation` verbatim. For multiple CLI writes, summarize confirmed changes once. For a chain confirm sync once and show prerequisite-first order. If a direct CLI write lacks a formatted confirmation, use verified task title and fields only.
-- Put write metadata after an em dash, fields in this order separated by semicolons: `project:`, `tags:`, `wait:`, `scheduled:`, `due:`. Omit missing fields and the dash if none. Use weekday and ISO date, with supplied local time. Preserve tool-provided date wording. Put requested material such as a draft below confirmations, separated by a blank line.
-- Task lists: one plain stored task title per bullet. Include metadata, dates, counts or blockers only if requested or required by the report. Put the title first and compact field labels after it. Use headings without counts. Copy supplied `overflow_bullets` or write `- ... and N more` when known. Up next has no omission bullet. Say briefly if nothing matches. Keep UUIDs for follow-ups and show only when asked.
-- Italicize task titles in prose and direct open prerequisite titles after “depends on”. Use inline code for project names and `+tags` separated by spaces. Escape Markdown if needed. Omit empty fields.
-- Give the requested result or recommendation first. After writes, place follow-ups in a separate paragraph without a heading or “Optional” prefix. End a report or verified write after its rendered response and any applicable single aside. Include other content only when requested. Keep command planning out of replies.
+Copy the verified MCP `reply_to_user` for a single report or write. For multiple writes, copy each `reply_to_user_bullet` in order as a list. End after the first applicable aside. See [response presentation](references/presentation.md) for direct CLI and custom formatting, task titles, and closing questions.
 
 ### Project definition prompts
 
-Use the exact project intention terms `finite` and `perpetual` when classifying, confirming or reporting a project. A finite project has an observable finish condition. A perpetual project has no intended finish condition. “Ongoing” describes activity and does not establish intention. When a project is described as ongoing and its intention is unclear, ask what would count as completion, if anything.
-
-After successful task writes, use returned `project_definition_prompt` (including null) without another lookup. With CLI, run `scripts/project_metadata.py pending` after a verified synced write against the same database, or call `pending_project_metadata` if an older MCP server omitted the field. This is read-only. Preserve a successful write if the check fails. Skip prompts in routine reports, after sync errors, for chart-only flows, and when the user asks for only the operation's result. Ask one short grounded question about whichever of scope and completion criteria are still unknown. Follow [project and label metadata](references/project-metadata.md) for explicit reviews, saving definitions, corrections and snoozes. These definitions never gate task writes.
+After successful task writes, use the returned `project_definition_prompt` and [project definition workflow](references/project-metadata.md#project-definition-and-review). Ask one concise question about missing scope and/or completion criteria. Use `finite` and `perpetual` for project classifications.
 
 ## Reports
 
 Use the user's local day and scope. Reports are read-only. Copy the complete `reply_to_user` verbatim, including any questions, unless the user requests custom presentation. Keep the structured task UUIDs and project closeout events for follow-ups. Request `include_details: true` for custom task metadata. With CLI use `scripts/task_reports.py MODE --render-report` (`agenda`, `next`, `weekly`, `deadlines`, `finish`), `--task-records` for additional details, `--no-sync` for local-only, and requested filters or limits. End after the rendered response and its applicable single aside. Wait for the user to request an action before writing.
 
-- Agenda: `agenda`. For full scheduled or started sections pass `full_section="scheduled"` or `"active"`. Omit project-definition prompts.
+- Agenda: `agenda`. For full sections pass `full_section="scheduled"` or `"active"`. After a successful nonempty agenda, include the [single assistance offer](references/presentation.md#agenda-reports).
 - Deadlines: `deadlines` with `days_ahead: 0` for today, 7 for soon, or requested horizon. For all overdue, use `overdue` and pass `include_due_today: true` if both groups are requested.
 - Next: `next` with requested limit. “What should I finish?” → `in_progress` (CLI `finish`). The script supplies dates, blockers, task order and WIP recommendations where appropriate.
-- WIP limits are advisory. One-off: pass `wip_limit` to `in_progress`/`next` or CLI `--wip-limit N`. With no preference, unscoped next and weekly review suggest three if four or more visible tasks are in progress. Only save on user choice, via `set_wip_limit` or `task_reports.py set-wip-limit --wip-limit N` (positive integer or `unlimited`), rendering `reply_to_user`. A saved choice suppresses prompts and can be changed. A one-off overrides it. Private preference overrides `TASKSCOUT_WIP_LIMIT`.
+- For WIP limits and recommendations, follow [report details](references/report-details.md#work-in-progress).
 - Projects/tags: `list_labels` with `kind`=`projects`, `tags` or `both`, `filter` default `+PENDING`. CLI `task_reports.py labels --kind KIND --filter FILTER`. Render complete `reply_to_user`, including exact names, matching counts and saved meaning, status and finish criteria. Omit unmatched labels. Independent of automatic labeling.
 - History/burndown/progress and weekly review: follow [report details](references/report-details.md) for exact tool sequence, time scope, chart response and project-closeout rules.
