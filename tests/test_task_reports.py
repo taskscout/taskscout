@@ -623,6 +623,27 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.report("set-wip-limit", "--wip-limit", "2")["wip_limit"], 2)
         self.assertEqual(self.report("finish")["limit"], 2)
 
+    def test_timing_correction_keeps_same_task_and_verifies_local_date(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        uuid = self.add_task("Fix sample printer", "project:repair", "+service")
+        local = datetime.now(ZoneInfo("America/Boise")).date()
+        monday = local + timedelta(days=(-local.weekday()) % 7)
+        command = [sys.executable, str(SCRIPTS / "write_task.py"), "modify", uuid,
+                   "--expect-title", "Fix sample printer", "--timezone", "America/Boise", "--due", "Monday"]
+        result = json.loads(self.run_command(*command))
+        self.assertEqual(result["uuid"], uuid)
+        from datetime import time
+        self.assertEqual(result["due_local"], datetime.combine(monday, time(23, 59, 59), ZoneInfo("America/Boise")).isoformat())
+        self.assertEqual(result["project"], "repair")
+        self.assertEqual(result["tags"], ["service"])
+        self.assertIn(f"due: Monday, {monday.isoformat()}", result["confirmation"])
+        self.assertEqual(len(json.loads(self.run_command("task", "export"))), 1)
+        bad = list(command); bad[bad.index("--expect-title") + 1] = "Wrong title"; bad[-1] = "Tuesday"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_command(*bad)
+        self.assertEqual(json.loads(self.run_command("task", uuid, "export"))[0]["due"], result["due"])
+
     def test_sync_failure_stops_before_rendering(self):
         self.add_task("Pay the bill")
         sync_dir = Path(self.env["TASKRC"]).parent / "sync"

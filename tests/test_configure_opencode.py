@@ -9,7 +9,7 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from configure_opencode import mask_jsonc, register_agent, taskscout_agent
+from configure_opencode import mask_jsonc, register_agent, taskscout_agent, register_confirmation_instructions
 
 
 class FocusedAgentTests(unittest.TestCase):
@@ -36,10 +36,24 @@ class FocusedAgentTests(unittest.TestCase):
         source = '{\n  // keep this comment\n  "model": "local/model",\n}\n'
         result = register_agent(source, SCRIPTS / "taskscout_mcp.py", [])
         self.assertIn("// keep this comment", result)
-        self.assertIn("taskscout", json.loads(mask_jsonc(result))["agents"])
+        self.assertIn("TaskScout", json.loads(mask_jsonc(result))["agents"])
         self.assertEqual(register_agent(result, SCRIPTS / "taskscout_mcp.py", []), result)
         custom = {"agents": {"taskscout": {"system": "My own instructions"}}}
         self.assertEqual(register_agent(source, SCRIPTS / "taskscout_mcp.py", [custom]), source)
+
+    def test_installed_legacy_agent_is_renamed_without_changing_settings(self):
+        agent = taskscout_agent(SCRIPTS / "taskscout_mcp.py")
+        source = json.dumps({"agents": {"taskscout": agent}})
+        result = register_agent(source, SCRIPTS / "taskscout_mcp.py", [])
+        self.assertEqual(json.loads(result)["agents"], {"TaskScout": agent})
+
+    def test_global_confirmation_instruction_preserves_existing_files(self):
+        source = '{"instructions": ["existing.md"]}'
+        result = register_confirmation_instructions(source, SCRIPTS / "taskscout_mcp.py", [])
+        instructions = json.loads(mask_jsonc(result))["instructions"]
+        self.assertEqual(instructions[0], "existing.md")
+        self.assertTrue(instructions[1].endswith("opencode-confirmations.md"))
+        self.assertEqual(register_confirmation_instructions(result, SCRIPTS / "taskscout_mcp.py", []), result)
 
     def test_installer_v2_registers_agent_and_v1_preserves_config(self):
         for version in ("1", "2"):

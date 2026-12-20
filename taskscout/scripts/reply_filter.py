@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from verified_replies import direct_confirmation, direct_response
+
 KNOWN_PREFIXES = ("<|channel>thought\n<channel|>",)
 
 
@@ -123,6 +125,16 @@ class Handler(BaseHTTPRequestHandler):
     def forward(self):
         size = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(size) if size else None
+        if getattr(self, "direct_taskscout_replies", False):
+            if confirmation := direct_confirmation(self.path, body):
+                content_type, payload = direct_response(*confirmation)
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.end_headers()
+                self.wfile.write(payload)
+                self.wfile.flush()
+                print("TaskScout verified reply rendered directly", flush=True)
+                return
         marker = reply_prefix(self.path, body, self.rules)
         headers = {
             key: self.headers[key]
@@ -180,6 +192,7 @@ def main():
     serve.add_argument("--upstream", required=True, type=loopback_origin)
     serve.add_argument("--rules", required=True, type=Path)
     serve.add_argument("--port", type=int, default=1236)
+    serve.add_argument("--direct-taskscout-replies", action="store_true", help="render verified standalone TaskScout results directly")
     args = parser.parse_args()
     try:
         if args.command == "probe":
@@ -190,6 +203,7 @@ def main():
                 parser.error("the filter and upstream must use different ports")
             Handler.rules = load_rules(args.rules)
             Handler.upstream = args.upstream
+            Handler.direct_taskscout_replies = args.direct_taskscout_replies
             ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
     except (OSError, ValueError) as error:
         parser.exit(1, f"Reply filter: {error}\n")

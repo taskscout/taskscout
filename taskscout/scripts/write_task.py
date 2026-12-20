@@ -245,21 +245,19 @@ def main(stack):
     interval_options.add_argument("--iter", help="Native Taskwarrior iteration rule (prefer ISO 8601 durations)")
     interval_options.add_argument("--repeat-days", type=int, help="Legacy recurrence interval in days")
     add.add_argument("--repeat-type", choices=("chained", "fixed", "fixed+"), default="chained")
-    add.add_argument("--due", help=DAY_HELP)
-    add.add_argument("--due-time", type=time.fromisoformat)
-    add.add_argument("--wait", help=DAY_HELP)
-    add.add_argument("--wait-time", type=time.fromisoformat)
-    add.add_argument("--scheduled", help=DAY_HELP)
-    add.add_argument("--scheduled-time", type=time.fromisoformat)
     add.add_argument("--no-auto-labels", action="store_true", help="skip judgment-based labeling for this task")
     add.add_argument("--labels", action="append", default=[], metavar="LABEL",
                      help="judgment-selected project name or tag, repeatable")
-    add.add_argument("--timezone", help="IANA time zone, required with --due, --wait, or --scheduled")
     add.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
     update = commands.add_parser("modify")
     update.add_argument("uuid", type=UUID)
     update.add_argument("--title")
+    update.add_argument("--expect-title")
     for command in (add, update):
+        for field in ("due", "wait", "scheduled"):
+            command.add_argument(f"--{field}", help=DAY_HELP)
+            command.add_argument(f"--{field}-time", type=time.fromisoformat)
+        command.add_argument("--timezone", help="IANA time zone, required with date fields")
         command.add_argument("--project")
         command.add_argument("--start", action="store_true")
     correction = commands.add_parser("change-recurrence-type")
@@ -294,11 +292,9 @@ def main(stack):
             if not re.fullmatch(r"[\w.-]+", args.project):
                 parser.error("invalid project")
             expected["project"] = args.project
-        if args.operation == "modify" and not expected and not args.start:
-            parser.error("specify a field to change or --start")
 
     zone = None
-    if args.operation == "add":
+    if args.operation in ("add", "modify"):
         date_fields = (
             ("due", args.due, args.due_time, time(23, 59, 59)),
             ("wait", args.wait, args.wait_time, time.min),
@@ -316,7 +312,12 @@ def main(stack):
                 if clock is None:
                     date_only.add(f"{field}_local")
                 expected[field] = task_timestamp(local_datetime(day, clock or default, zone, now))
-        if args.depends:
+        if args.operation == "modify":
+            if not expected and not args.start:
+                parser.error("specify a field to change or --start")
+            if any(field in expected for field in ("due", "wait", "scheduled")) and not args.expect_title:
+                parser.error("--expect-title is required for timing corrections")
+        elif args.depends:
             expected["depends"] = list(dict.fromkeys(map(str, args.depends)))
 
     cadence = {}
@@ -423,6 +424,12 @@ def main(stack):
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
+        if args.operation == "modify" and args.expect_title is not None:
+            if before["description"] != args.expect_title:
+                raise ValueError("Title does not match the supplied UUID.")
+            if any(field in expected for field in ("due", "wait", "scheduled")) and (
+                    before["status"] == "iterative" or before.get("parent") or before.get("recur")):
+                raise ValueError("Use the recurrence workflow for timing changes to recurring tasks.")
         if args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")

@@ -181,18 +181,45 @@ def taskscout_agent(script, global_rules=()):
         "permissions": permissions,
     }
 
+def register_confirmation_instructions(source, script, existing_configs):
+    path = str(Path(script).parent.parent / "references" / "opencode-confirmations.md")
+    masked = mask_jsonc(source)
+    member = members_at(masked, masked.index("{")).get("instructions")
+    if any(path in config["instructions"] for config in existing_configs if isinstance(config, dict)
+           and isinstance(config.get("instructions"), list)):
+        return source
+    if member is None:
+        return register(source, ("instructions",), [path])
+    instructions, begin, end = member
+    if not isinstance(instructions, list) or path in instructions:
+        return source
+    insertion = len(masked[:end - 1].rstrip())
+    return source[:insertion] + ("," if instructions else "") + "\n    " + json.dumps(path) + source[insertion:]
+
+
 
 def register_agent(source, script, existing_configs):
     current = json.loads(mask_jsonc(source))
     for config in [current, *existing_configs]:
         agents = config.get("agents") if isinstance(config, dict) else None
-        if isinstance(agents, dict) and "taskscout" in agents:
+        if not isinstance(agents, dict):
+            continue
+        if "TaskScout" in agents:
+            return source
+        if "taskscout" in agents:
+            legacy = agents["taskscout"]
+            if config is current and isinstance(legacy, dict) and "opencode-agent.md" in legacy.get("system", ""):
+                masked = mask_jsonc(source)
+                _, start, _ = members_at(masked, masked.index("{"))["agents"]
+                _, begin, _ = members_at(masked, start)["taskscout"]
+                key = list(re.finditer(r'"taskscout"\s*:', masked[start:begin]))[-1]
+                return source[:start + key.start()] + '"TaskScout"' + source[start + key.start() + len('"taskscout"'):]
             return source
     rules = []
     for config in [*existing_configs, current]:
         if isinstance(config, dict) and isinstance(config.get("permissions"), list):
             rules.extend(config["permissions"])
-    return register(source, ("agents", "taskscout"), taskscout_agent(script, rules))
+    return register(source, ("agents", "TaskScout"), taskscout_agent(script, rules))
 
 
 def main():
@@ -231,6 +258,7 @@ def main():
                          for candidate in configs if candidate.is_file() and candidate.resolve() != config]
         if not any((directory / folder / "taskscout.md").exists() for folder in ("agents", "agent")):
             updated = register_agent(updated, script, other_configs)
+        updated = register_confirmation_instructions(updated, script, other_configs)
     if updated == source:
         return
 
