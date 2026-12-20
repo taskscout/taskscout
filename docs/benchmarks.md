@@ -1,30 +1,40 @@
 # Local benchmarks
 
-TaskScout’s OpenCode evaluation runs synthetic requests against a disposable Taskwarrior database and checks results against a separate sync replica. Elapsed times include model processing, tool calls and the final reply.
+TaskScout’s OpenCode evaluation runs synthetic requests against a disposable Taskwarrior database and checks results against a separate sync replica. Elapsed times include client startup, model processing, tool calls and the final reply. Agenda and timed-write checks also verify the exact script-generated response.
 
-## Swift-Qwen4 with the focused TaskScout agent
+## Tested configurations
 
-The December 19, 2026 evaluation used Swift-Qwen4-35B-A3B IQ2_XXS in LM Studio’s llama.cpp runtime, OpenCode 2.6.4, a 49,152-token context and default reasoning. The recommended MTP preset is **2 max draft tokens, 0 min draft tokens, 0.1 drafting probability cutoff**.
+The December 19, 2026 evaluation used OpenCode 2.6.4 and the focused TaskScout agent, with default reasoning and the reply filter. One model ran at a time on a 15-core ARM64 CPU with a 16-core GPU and 48 GB of shared RAM. The inference budget was 24 GB. Peak memory was unmeasured.
 
-The focused TaskScout agent uses a compact system prompt, reads detailed references on demand and limits available tools to TaskScout and documentation reading. In an isolated agenda test the initial prompt dropped to **8,226 input tokens**, 49% fewer than the full-skill evaluation. A separate request inspection found 29 tool definitions in the focused profile compared with 44 in the full evaluation profile.
+| Model | Runtime | Context |
+| --- | --- | ---: |
+| Swift-Qwen4-35B-A3B IQ2_XXS | LM Studio llama.cpp | 49,152 tokens |
+| Gemma 4 26B A4B QAT (4-bit) | LM Studio MLX | 24,576 tokens |
 
-### Performance and accuracy
+The recommended Swift-Qwen4 MTP preset is **2 max draft tokens, 0 min draft tokens, 0.1 drafting probability cutoff**.
 
-| Scenario | Focused agent | Time reduction vs. full profile | Result |
-| --- | ---: | ---: | --- |
-| Agenda | 56.3 s | 62% | Passed |
-| Timed reminder | 11.0 s | 93% | Passed |
-| Dependency chain | 67.7 s | 56% | Passed |
-| Simulated sync failure | 59.5 s | 2% | Passed |
+## Agenda efficiency
 
-The median elapsed time for the three ordinary requests was **56.3 seconds**, an observed reduction of 63%. All replica checks passed, including correct dependency creation, the exact timed confirmation after retesting and stopping on sync failure. These are single-run results per scenario, including a reminder retest. The full-profile comparison comes from earlier runs with the same model and context. Prompt-cache conditions were uncontrolled, and differences in elapsed time can reflect cache reuse as well as the smaller prompt.
+The agenda script selects, sorts and deduplicates tasks, then produces the complete Markdown report. The model receives the rendered report and verified task references, with additional metadata available on request. The tool keeps each listed task’s title and UUID available for follow-up actions. In a synthetic agenda with 19 listed tasks, the compact response was 2,347 bytes, 29% smaller than the full record-based output from the same fixture. The local report script took a median of 0.083 seconds over three runs, excluding sync.
 
-## Gemma 4 26B
+## Performance and accuracy
 
-Gemma 4 26B A4B QAT (4-bit MLX), with TaskScout’s tools and the reply filter, took **2.6–6.9 seconds** per request. All eight requests used the intended tools. Replica checks verified dates, a rename and a dependency chain. Gemma stopped on simulated sync failure.
+| Scenario | Swift-Qwen4 | Gemma 4 26B |
+| --- | ---: | ---: |
+| Agenda | 18.3 s · Pass | 24.5 s · Fail |
+| Due today and overdue | 5.8 s · Pass | 6.2 s · Pass |
+| Next tasks | 10.9 s · Pass | 5.0 s · Pass |
+| Undated task | 40.3 s · Pass | 23.9 s · Pass |
+| Timed deadline | 100.3 s · Fail | 10.3 s · Fail |
+| Timed reminder | 61.3 s · Pass | 9.8 s · Fail |
+| Rename | 31.5 s · Pass | 27.0 s · Pass |
+| Dependency chain | 120.7 s · Pass | 8.1 s · Pass |
+| Simulated sync failure | 28.1 s · Pass | 24.7 s · Pass |
 
-This evaluation ran on a 15-core ARM64 CPU with a 16-core GPU, 48 GB of shared RAM and a 24 GB inference budget. Different model configurations, hardware and cache conditions affect performance.
+Swift-Qwen4 passed eight of nine scenarios. Its timed-deadline result saved the correct due time but shortened the requested task title. Gemma passed six of nine scenarios. It reproduced the agenda body and saved the correct timed tasks, but added generic or malformed follow-ups that failed the strict response checks. Both models passed the combined deadline report after routing and read-only instructions were tightened.
+
+The median elapsed time across the eight ordinary requests, including failed presentation or state checks, was **35.9 seconds for Swift-Qwen4** and **10.0 seconds for Gemma**. Each displayed timing is the latest single run for that scenario, including targeted retests after instruction changes. Prompt-cache conditions were uncontrolled.
 
 ## Run your own evaluation
 
-[Run the bundled model evaluation](https://github.com/gridscoutnet/taskscout/blob/main/taskscout/references/model-evaluation.md) with `--profile taskscout` to test the focused agent on your local configuration. Use the same profile, cases and repeats when comparing runtime settings.
+[Run the bundled model evaluation](https://github.com/gridscoutnet/taskscout/blob/main/taskscout/references/model-evaluation.md) with `--profile taskscout` to test the focused agent on your local configuration. Use the same profile, cases and repeats when comparing models or runtime settings.

@@ -18,7 +18,7 @@ These setups use Taskwarrior to store tasks. Use WingTask or another Taskwarrior
 
 Set a context limit of **24K–48K tokens** in LM Studio and set the OpenCode model limit to match. Start with 24K for everyday task management and increase to 48K for longer conversations, complex requests, or research, if available memory permits. Select the focused **TaskScout** agent in OpenCode 2 for routine task management. It uses a compact prompt and a restricted tool set, with detailed TaskScout references read on demand. The starting context varies with enabled tools and instructions.
 
-**Swift-Qwen4** is the preferred local model. **Gemma 4 26B** is a smaller download and also passed the multi-action TaskScout example with the reply filter enabled. [Tested configurations and benchmark results](benchmarks.md)
+**Swift-Qwen4** is the preferred local model. **Gemma 4 26B** is a smaller download and generally faster in the latest TaskScout evaluation, although its extra follow-up text caused several strict response checks to fail. [Tested configurations and benchmark results](benchmarks.md)
 
 For Swift-Qwen4 in LM Studio, enable **Draft MTP** and start with **Max Draft Tokens 2**, **Min Draft Tokens 0**, and **Drafting Probability Cutoff 0.1**. This is the recommended preset for TaskScout’s multi-step requests.
 

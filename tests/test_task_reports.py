@@ -13,7 +13,7 @@ from uuid import UUID
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from task_reports import rotating_overdue
+from task_reports import render_agenda, rotating_overdue
 from write_task import validate_iteration_change
 from evaluate_model import grade
 
@@ -39,6 +39,16 @@ class EvaluationTests(unittest.TestCase):
                                date(2026, 12, 20), timezone.utc), "pass")
         self.assertNotEqual(grade("reminder", calls + ["taskscout_add"], "Added the reminder.",
                                   0, [], rows, rows, date(2026, 12, 20), timezone.utc), "pass")
+
+
+class AgendaRenderingTests(unittest.TestCase):
+    def test_empty_agenda_and_literal_titles(self):
+        self.assertEqual(render_agenda({"Due today": [], "omitted": {}})["reply_to_user"],
+                         "No matching tasks.")
+        rows = [{"description": title, "uuid": str(UUID(int=index))}
+                for index, title in enumerate(["# heading", "1. first step", "- literal", "Read *book*"], 1)]
+        self.assertEqual(render_agenda({"Due today": rows})["reply_to_user"],
+                         "**Due today**\n\n- \\# heading\n- 1\\. first step\n- \\- literal\n- Read \\*book\\*")
 
 
 class RotationTests(unittest.TestCase):
@@ -244,6 +254,25 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(scheduled["description"], "Mail thank-you card")
         self.assertEqual(scheduled["project"], "family")
         self.assertIn("scheduled", scheduled)
+
+    def test_rendered_agenda_preserves_sections_overflow_and_task_references(self):
+        uuid = self.add_task("Pay water bill", "due:eod", "scheduled:today")
+        for index in range(5):
+            self.add_task(f"Scheduled {index}", "scheduled:today")
+        result = self.report("agenda", "--render-agenda")
+        agenda = result["agenda"]
+        self.assertEqual(agenda["Due today"], [{"uuid": uuid, "description": "Pay water bill"}])
+        self.assertEqual(agenda["omitted"], {"Scheduled today": 2})
+        self.assertEqual(result["reply_to_user"],
+                         "**Due today**\n\n- Pay water bill\n\n**Scheduled today**\n\n"
+                         + "\n".join(f"- {row['description']}" for row in agenda["Scheduled today"])
+                         + "\n- ... and 2 more")
+        detailed = self.report("agenda", "--render-agenda", "--task-records")
+        self.assertIn("due", detailed["agenda"]["Due today"][0])
+        self.assertEqual(detailed["reply_to_user"], result["reply_to_user"])
+        full = self.report("agenda", "--reports", "scheduled", "--render-agenda")
+        self.assertEqual(len(full["agenda"]["Scheduled today"]), 6)
+        self.assertNotIn("and 2 more", full["reply_to_user"])
 
     def test_link_preserves_existing_prerequisites_and_is_idempotent(self):
         card = self.add_task("Mail thank-you card")

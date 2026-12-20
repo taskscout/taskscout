@@ -464,6 +464,36 @@ def read_reports(executable, args):
     return agenda
 
 
+def render_agenda(report, include_details=False):
+    """Build the ready-to-display agenda and retain verified references for follow-up."""
+    sections = []
+    records = {}
+    omitted = report.get("omitted", {})
+    for heading, rows in report.items():
+        if heading == "omitted":
+            continue
+        if isinstance(rows, dict):
+            rows = rows["tasks"]
+        records[heading] = rows if include_details else [
+            {key: row[key] for key in ("uuid", "description", "blocked_by") if key in row}
+            for row in rows
+        ]
+        if not rows:
+            continue
+        bullets = []
+        for row in rows:
+            title = " ".join(row["description"].splitlines())
+            title = re.sub(r"([\\*_`\[\]~<>&#])", r"\\\1", title)
+            title = re.sub(r"^(\d{1,9})?([-+.)])(?=\s|$)", r"\1\\\2", title)
+            bullets.append(f"- {title}")
+        if count := omitted.get(heading):
+            bullets.append(f"- ... and {count} more")
+        sections.append(f"**{heading}**\n\n" + "\n".join(bullets))
+    if "omitted" in report:
+        records["omitted"] = omitted
+    return {"agenda": records, "reply_to_user": "\n\n".join(sections) or "No matching tasks."}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "set-wip-limit"))
@@ -476,6 +506,7 @@ def main():
     parser.add_argument("--limit", type=int, help="maximum number of next actions to show")
     parser.add_argument("--reports", nargs="+", choices=REPORTS)
     parser.add_argument("--task-records", action="store_true", help="include UUIDs and task details in agenda sections")
+    parser.add_argument("--render-agenda", action="store_true", help="include ready-to-display agenda Markdown and task references")
     parser.add_argument("--summary", action="store_true", help="include the overdue count with next actions")
     parser.add_argument("--waiting-for-tag", type=label, default=os.environ.get("TASKSCOUT_WAITING_FOR_TAG"),
                         help="existing tag for delegated follow-ups")
@@ -486,6 +517,11 @@ def main():
     parser.add_argument("--wip-limit", type=wip_choice,
                         help="positive work-in-progress limit or unlimited")
     args = parser.parse_args()
+    if args.render_agenda and args.mode != "agenda":
+        parser.error("--render-agenda requires agenda")
+    include_details = args.task_records
+    if args.render_agenda:
+        args.task_records = True
     if args.limit is None:
         args.limit = AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None else 5
     if args.limit < 1:
@@ -502,6 +538,8 @@ def main():
         parser.exit(1, "Taskwarrior executable 'task' was not found on PATH.\n")
     try:
         result = read_reports(executable, args)
+        if args.render_agenda:
+            result = render_agenda(result, include_details=include_details)
     except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, ZoneInfoNotFoundError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))

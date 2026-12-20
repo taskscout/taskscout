@@ -106,11 +106,13 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
 
     row = by_title.get(title, {})
     expected_tool = "add" if case == "undated" else "add_with_details"
+    if (len(replica) != 1 or not row
+            or (row.get("due"), row.get("wait")) != (stamp(due_hour), stamp(wait_hour))
+            or any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
+            or row["status"] not in ("pending", "waiting")):
+        return "incorrect or unverified task write"
     writes = [tool for tool in calls if tool != "taskscout_labels"]
-    return ("pass" if len(replica) == 1 and row and writes == ["taskscout_" + expected_tool]
-            and (row.get("due"), row.get("wait")) == (stamp(due_hour), stamp(wait_hour))
-            and not any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
-            and row["status"] in ("pending", "waiting") else "incorrect or unverified task write")
+    return "pass" if writes == ["taskscout_" + expected_tool] else "unexpected tool calls"
 
 
 def run_case(folder, case, options, zone):
@@ -202,6 +204,17 @@ def run_case(folder, case, options, zone):
     calls = [part["tool"] for part in events if part.get("type") == "tool"]
     reply = " ".join(part["text"] for part in events if part.get("type") == "text")
     result = grade(case, calls, reply, code, before, local, replica, day, zone)
+    if result == "pass" and case == "agenda":
+        report = next(part for part in events if part.get("tool") == "taskscout_agenda")
+        try:
+            verified_reply = json.loads(report["state"]["output"])["reply_to_user"]
+        except (KeyError, TypeError, ValueError):
+            result = "missing rendered agenda"
+        else:
+            if not reply.strip().startswith(verified_reply):
+                result = "agenda differs from rendered report"
+            elif reply.strip() != verified_reply and not reply.strip().startswith(verified_reply + "\n\n---\n\n"):
+                result = "malformed agenda follow-up"
     if result == "pass" and case in {"deadline", "reminder"}:
         write = next(part for part in events if part.get("tool") == "taskscout_add_with_details")
         try:
