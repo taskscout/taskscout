@@ -42,6 +42,13 @@ class EvaluationTests(unittest.TestCase):
 
 
 class AgendaRenderingTests(unittest.TestCase):
+    def test_duplicate_titles_keep_distinct_task_ids(self):
+        rows = [{"description": "Call vendor", "uuid": str(UUID(int=i))} for i in (1, 2)]
+        result = render_agenda({"Due today": rows})
+        self.assertEqual(result["agenda"]["Due today"], rows)
+        self.assertEqual(result["reply_to_user"].count("- Call vendor"), 2)
+        self.assertNotIn(rows[0]["uuid"], result["reply_to_user"])
+
     def test_empty_agenda_and_literal_titles(self):
         self.assertEqual(render_agenda({"Due today": [], "omitted": {}})["reply_to_user"],
                          "No matching tasks.")
@@ -585,6 +592,76 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(json.loads(glossary.read_text())["wip_limit"], "unlimited")
         self.assertEqual(self.report("set-wip-limit", "--wip-limit", "2")["wip_limit"], 2)
         self.assertEqual(self.report("finish")["limit"], 2)
+
+    def test_rendered_deadline_report_identifies_empty_due_group(self):
+        late = self.add_task("Renew permit", "due:yesterday")
+        report = self.report("deadlines", "--render-report")
+        self.assertIn("**Due today**\n\nNo tasks due today.", report["reply_to_user"])
+        self.assertIn("**Overdue**", report["reply_to_user"])
+        self.assertEqual(report["reports"]["Overdue"][0]["uuid"], late)
+
+    def test_rendered_deadline_and_full_overdue_retain_task_and_blocker_ids(self):
+        blocker = self.add_task("Get signoff")
+        late = self.add_task("Send contract", "due:yesterday", f"depends:{blocker}")
+        due = self.add_task("Pay bill", "due:eod")
+        for index in range(5):
+            self.add_task(f"Older {index}", "due:today-7d")
+        report = self.report("deadlines", "--render-report")
+        self.assertEqual(report["reports"]["Due today"], [{"description": "Pay bill", "uuid": due}])
+        self.assertIn("**Due today**", report["reply_to_user"])
+        self.assertIn("due: ", report["reply_to_user"])
+        self.assertIn("depends on: *Get signoff*", report["reply_to_user"])
+        self.assertIn("- ... and 3 more", report["reply_to_user"])
+        row = next(row for row in report["reports"]["Overdue"] if row["uuid"] == late)
+        self.assertEqual(row["blocked_by_refs"], [{"uuid": blocker, "description": "Get signoff"}])
+        full = self.report("agenda", "--reports", "overdue", "due", "--render-report")
+        self.assertEqual(len(full["reports"]["Overdue"]), 6)
+        self.assertNotIn("and 3 more", full["reply_to_user"])
+        for uuid in (blocker, late, due):
+            self.assertNotIn(uuid, full["reply_to_user"])
+        detailed = self.report("deadlines", "--render-report", "--task-records")
+        self.assertIn("due", detailed["reports"]["Due today"][0])
+        self.assertEqual(detailed["reply_to_user"], report["reply_to_user"])
+
+    def test_rendered_next_finish_and_weekly_include_recommendations_and_questions(self):
+        blocker = self.add_task("Get signoff")
+        blocked = self.add_task("Send contract", f"depends:{blocker}", "project:contract")
+        self.run_command("task", blocked, "modify", "start:today-5d")
+        active = self.add_task("Review draft", "project:contract")
+        self.run_command("task", active, "modify", "start:today-2d")
+        late = self.add_task("Pay bill", "due:yesterday")
+        deferred = self.add_task("Call vendor", "wait:tomorrow")
+        someday = self.add_task("Learn guitar", "+later")
+        completed = self.add_task("Submit application", "project:application")
+        self.run_command("task", completed, "done")
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({"projects": {"application": {
+            "intention": "finite", "meaning": "Apply", "finish_condition": "Application submitted"
+        }}}))
+        next_report = self.report("next", "--render-report", "--wip-limit", "2")
+        self.assertTrue(next_report["reply_to_user"].startswith("2 in progress (advisory limit: 2)."))
+        self.assertIn("Finish *Review draft* first.", next_report["reply_to_user"])
+        self.assertIn("1 overdue task.", next_report["reply_to_user"])
+        self.assertEqual(next_report["work_in_progress"]["suggested_action"]["uuid"], active)
+        self.assertIn(blocker, {row["uuid"] for row in next_report["tasks"]})
+        finish = self.report("finish", "--render-report", "--wip-limit", "2")
+        self.assertIn("in progress: 5 days", finish["reply_to_user"])
+        self.assertIn("depends on: *Get signoff*", finish["reply_to_user"])
+        self.assertEqual(finish["work_in_progress"]["tasks"][0]["uuid"], blocked)
+        for i in range(2):
+            uuid = self.add_task(f"Started {i}")
+            self.run_command("task", uuid, "start")
+        weekly = self.report("weekly", "--render-report", "--someday-tag", "later")
+        self.assertIn("`application` — done when: Application submitted", weekly["reply_to_user"])
+        self.assertIn("Has `application` met its finish condition", weekly["reply_to_user"])
+        self.assertIn(weekly["wip_limit_prompt"]["question"], weekly["reply_to_user"])
+        self.assertEqual(weekly["reply_to_user"].count("\n\n---\n\n"), 1)
+        self.assertEqual(weekly["review"]["Deferred until"][0]["uuid"], deferred)
+        self.assertEqual(weekly["review"]["Overdue"][0]["uuid"], late)
+        self.assertEqual(weekly["review"]["Someday/Maybe"][0]["uuid"], someday)
+        closeout = weekly["review"]["Finite projects to close out"][0]
+        self.assertNotIn(closeout["event"], weekly["reply_to_user"])
+        for uuid in (active, blocked, blocker, late, deferred, someday):
+            self.assertNotIn(uuid, weekly["reply_to_user"])
 
     def test_finish_report_with_no_started_tasks(self):
         self.env.pop("TASKSCOUT_WIP_LIMIT", None)

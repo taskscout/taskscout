@@ -41,13 +41,13 @@ For OpenCode clients that render tool images in timeline order, set `TASKSCOUT_S
 
 For Swift-Qwen4 in LM Studio, enable **Draft MTP** with **Max Draft Tokens 2**, **Min Draft Tokens 0**, and **Drafting Probability Cutoff 0.1**. Select that loaded model instance in OpenCode.
 
-To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. The latest Swift-Qwen4 agenda check with the focused TaskScout agent used 8,194 initial input tokens. The actual count varies with enabled tools and instructions. An 8,192-token context may fail before the first reply.
+To compare local models against the same set of synthetic requests, run the [TaskScout model evaluation](model-evaluation.md). For LM Studio, start with a 24,576-token context and match it in OpenCode. The latest Swift-Qwen4 agenda check with the focused TaskScout agent used 8,192 initial input tokens. The actual count varies with enabled tools and instructions. An 8,192-token context may fail before the first reply.
 
 The default agenda shows every deadline due today, up to three overdue and scheduled tasks each, the four oldest started tasks, and three next actions. Overdue includes the most recent deadlines since yesterday began, then fills spare slots from the rotating older backlog.
 
 - Copy the script-generated `reply_to_user` verbatim. It includes section headings, task bullets, and omission bullets. A single extra task is shown directly. Request `include_details` for custom reports requiring task metadata.
 - Optionally add one specific offer advancing a listed task after the report divider. Choose from Due today when present.
-- The `agenda` field associates each listed task’s description with its verified UUID. Keep this mapping in context for follow-ups and omit it from the displayed report. If a task was omitted or the mapping is no longer available, use `find_open`. Leave project-definition prompts out of the agenda.
+- All task reports return `reply_to_user` as complete Markdown and associate each listed task’s description with its verified UUID in structured data. Keep UUIDs and closeout events for follow-ups. If a task was omitted or the mapping is no longer available, use `find_open`. Leave project-definition prompts out of the agenda.
 
 Use the overdue tool for the complete list or weekly review to see deadlines, deferred work, and projects that need a next action.
 

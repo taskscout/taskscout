@@ -13,17 +13,22 @@ The December 19, 2026 evaluation used OpenCode 2.6.4 and the focused TaskScout a
 
 The recommended Swift-Qwen4 MTP preset is **2 max draft tokens, 0 min draft tokens, 0.1 drafting probability cutoff**.
 
-## Agenda efficiency
+## Report efficiency
 
-The agenda script selects, sorts and deduplicates tasks, then produces the complete Markdown report. The model receives the rendered report and verified task references, with additional metadata available on request. The tool keeps each listed task’s title and UUID available for follow-up actions. In a synthetic agenda with 19 listed tasks, the compact response was 2,347 bytes, 29% smaller than the full record-based output from the same fixture. The local report script took a median of 0.083 seconds over three runs, excluding sync.
+The Python script generates complete Markdown for the agenda, deadlines, overdue list, next actions, in-progress tasks and weekly review. Each result carries verified task and blocker UUIDs for follow-ups. Weekly reviews also retain project closeout events. Models can request additional task metadata.
+
+With a disposable database of 36 synthetic tasks, the median script runtime for each of the six reports was **0.065–0.094 seconds** over three runs, excluding sync. The JSON responses, including the rendered Markdown and task references, ranged from 877 to 2,807 bytes.
 
 ## Performance and accuracy
 
 | Scenario | Swift-Qwen4 | Gemma 4 26B |
 | --- | ---: | ---: |
-| Agenda | 18.3 s · Pass | 24.5 s · Fail |
-| Due today and overdue | 5.8 s · Pass | 6.2 s · Pass |
-| Next tasks | 10.9 s · Pass | 5.0 s · Pass |
+| Agenda | 59.4 s · Pass | 24.9 s · Pass |
+| Due today | 23.3 s · Pass | 30.2 s · Fail |
+| Due today and overdue | 38.7 s · Pass | 8.0 s · Pass |
+| Next tasks | 25.0 s · Pass | 10.7 s · Pass |
+| In progress | 6.3 s · Pass | 28.3 s · Pass |
+| Weekly review | 26.1 s · Pass | 10.8 s · Pass |
 | Undated task | 40.3 s · Pass | 23.9 s · Pass |
 | Timed deadline | 100.3 s · Fail | 10.3 s · Fail |
 | Timed reminder | 61.3 s · Pass | 9.8 s · Fail |
@@ -31,9 +36,11 @@ The agenda script selects, sorts and deduplicates tasks, then produces the compl
 | Dependency chain | 120.7 s · Pass | 8.1 s · Pass |
 | Simulated sync failure | 28.1 s · Pass | 24.7 s · Pass |
 
-Swift-Qwen4 passed eight of nine scenarios. Its timed-deadline result saved the correct due time but shortened the requested task title. Gemma passed six of nine scenarios. It reproduced the agenda body and saved the correct timed tasks, but added generic or malformed follow-ups that failed the strict response checks. Both models passed the combined deadline report after routing and read-only instructions were tightened.
+Swift-Qwen4 passed all six rendered-report checks. Gemma passed five, reproducing the due-today report body but adding a follow-up with a malformed divider. The median elapsed times across the six report scenarios were **25.5 seconds for Swift-Qwen4** and **17.9 seconds for Gemma**.
 
-The median elapsed time across the eight ordinary requests, including failed presentation or state checks, was **35.9 seconds for Swift-Qwen4** and **10.0 seconds for Gemma**. Each displayed timing is the latest single run for that scenario, including targeted retests after instruction changes. Prompt-cache conditions were uncontrolled.
+In the latest write checks, Qwen saved the correct timed deadline but shortened the requested title. Gemma saved the correct timed tasks but appended unsolicited closing questions, failing the strict confirmation checks.
+
+The report benchmark verifies the selected tool, read-only task state, exact rendered report text, and task references. Write and sync scenarios retain their latest checks from the preceding update. Each displayed timing is the latest single run for the scenario, including targeted retests after instruction changes. Prompt-cache conditions were uncontrolled.
 
 ## Run your own evaluation
 

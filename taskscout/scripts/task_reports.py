@@ -204,14 +204,22 @@ def rotating_overdue(rows, today, size=ROTATION_SIZE):
     return ordered[start:start + size]
 
 
-def task_details(row, zone, dependencies):
+def task_details(row, zone, dependencies, include_uuid=False):
     details = {"description": row["description"]}
-    for field in ("due", "wait"):
+    if include_uuid:
+        details["uuid"] = row["uuid"]
+        details.update({field: row[field] for field in ("status", "project", "tags", "depends", "priority") if field in row})
+    for field in (("due", "wait", "scheduled", "start") if include_uuid else ("due", "wait")):
         if value := row.get(field):
             details[field] = local_timestamp(value, zone).isoformat()
     blockers = [dependencies[uuid] for uuid in row.get("depends", ()) if uuid in dependencies]
     if blockers:
         details["blocked_by"] = blockers
+        if include_uuid:
+            details["blocked_by_refs"] = [
+                {"uuid": uuid, "description": dependencies[uuid]}
+                for uuid in row.get("depends", ()) if uuid in dependencies
+            ]
     return details
 
 
@@ -223,14 +231,7 @@ def dependency_titles(executable, rows):
 
 
 def agenda_record(row, zone, dependencies=None):
-    record = {"uuid": row["uuid"], "status": row["status"], **task_details(row, zone, dependencies or {})}
-    for field in ("project", "depends"):
-        if field in row:
-            record[field] = row[field]
-    for field in ("scheduled", "start"):
-        if row.get(field):
-            record[field] = local_timestamp(row[field], zone).isoformat()
-    return record
+    return task_details(row, zone, dependencies or {}, include_uuid=True)
 
 
 def overdue_summary(executable, late, zone, today, include_records=False, compact=False):
@@ -260,17 +261,17 @@ def upcoming_deadlines(rows, late, zone, today, days):
     )
 
 
-def deadline_report(executable, filters, zone, today, days):
+def deadline_report(executable, filters, zone, today, days, include_records=False):
     rows = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
     late = overdue_rows(executable, filters)
     upcoming = upcoming_deadlines(rows, late, zone, today, days)
     dependencies = dependency_titles(executable, upcoming)
-    report = {"Due today": [], "Overdue": overdue_summary(executable, late, zone, today)}
+    report = {"Due today": [], "Overdue": overdue_summary(executable, late, zone, today, include_records)}
     if days:
         report["Upcoming deadlines"] = []
     for row in upcoming:
         heading = "Due today" if local_timestamp(row["due"], zone).date() == today else "Upcoming deadlines"
-        report[heading].append(task_details(row, zone, dependencies))
+        report[heading].append(task_details(row, zone, dependencies, include_records))
     return report
 
 
@@ -334,16 +335,17 @@ def weekly_review(executable, filters, args, zone, today, choice):
     waiting = export_rows(executable, filters, "+WAITING", "export")
     dependencies = dependency_titles(executable, late + upcoming)
     report = {
-        "Overdue": [task_details(row, zone, dependencies) for row in late],
+        "Overdue": [task_details(row, zone, dependencies, args.task_records) for row in late],
         "Upcoming deadlines": [
-            task_details(row, zone, dependencies)
+            task_details(row, zone, dependencies, args.task_records)
             for row in upcoming
         ],
-        "Waiting for": [task_details(row, zone, {}) for row in waiting_for],
-        "Deferred until": [task_details(row, zone, {}) for row in waiting if row["uuid"] not in excluded],
+        "Waiting for": [task_details(row, zone, {}, args.task_records) for row in waiting_for],
+        "Deferred until": [task_details(row, zone, {}, args.task_records) for row in waiting if row["uuid"] not in excluded],
         "Projects without an available next action": sorted(projects - available_projects),
         "Finite projects to close out": project_closeouts(executable, filters, zone, today),
-        "Someday/Maybe": [row["description"] for row in someday],
+        "Someday/Maybe": [task_details(row, zone, {}, True) if args.task_records else row["description"]
+                          for row in someday],
     }
     active_count = sum(bool(row.get("start")) for row in visible)
     if choice is None and not filters and active_count > SUGGESTED_WIP_LIMIT:
@@ -351,7 +353,7 @@ def weekly_review(executable, filters, args, zone, today, choice):
     return report
 
 
-def finish_report(executable, filters, action_filters, rows, zone, now, limit):
+def finish_report(executable, filters, action_filters, rows, zone, now, limit, include_records=False):
     ready_ids = set()
     if rows:
         ready = export_rows(executable, filters, "+ACTIVE", "+READY", *action_filters, "export")
@@ -360,7 +362,7 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit):
     tasks = []
     for row in sorted(rows, key=lambda row: (row["start"], row["uuid"])):
         started = local_timestamp(row["start"], zone)
-        details = task_details(row, zone, dependencies)
+        details = task_details(row, zone, dependencies, include_records)
         if scheduled := row.get("scheduled"):
             details["scheduled"] = local_timestamp(scheduled, zone).isoformat()
         tasks.append({
@@ -369,12 +371,20 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit):
             "days_in_progress": max(0, (now.astimezone(timezone.utc) - started.astimezone(timezone.utc)).days),
             "can_continue": row["uuid"] in ready_ids,
         })
-    suggested = next(({"action": "finish", "task": task["description"]}
-                      for task in tasks if task["can_continue"]), None)
-    if suggested is None:
-        suggested = next(({"action": "unblock", "task": task["description"],
-                           "blocked_by": task["blocked_by"]}
-                          for task in tasks if task.get("blocked_by")), None)
+    candidate = next((task for task in tasks if task["can_continue"]), None)
+    action = "finish"
+    if candidate is None:
+        candidate = next((task for task in tasks if task.get("blocked_by")), None)
+        action = "unblock"
+    suggested = None
+    if candidate is not None:
+        suggested = {"action": action, "task": candidate["description"]}
+        if action == "unblock":
+            suggested["blocked_by"] = candidate["blocked_by"]
+        if include_records:
+            suggested["uuid"] = candidate["uuid"]
+            if action == "unblock":
+                suggested["blocked_by_refs"] = candidate["blocked_by_refs"]
     return {
         "count": len(rows), "limit": limit, "at_capacity": limit is not None and len(rows) >= limit,
         "tasks": tasks, "suggested_action": suggested,
@@ -391,7 +401,7 @@ def read_reports(executable, args):
     if args.mode == "labels":
         return label_inventory(executable, args.kind, args.filter)
     if args.mode == "deadlines":
-        return deadline_report(executable, filters, zone, today, args.days)
+        return deadline_report(executable, filters, zone, today, args.days, args.task_records)
     choice = configured_wip_choice(args.wip_limit) if args.mode in ("weekly", "finish", "next") else None
     wip_limit = choice if isinstance(choice, int) else None
     if args.mode == "weekly":
@@ -399,10 +409,10 @@ def read_reports(executable, args):
     action_filters = [f"-{tag}" for tag in (args.waiting_for_tag, args.someday_tag) if tag]
     if args.mode == "finish":
         active = export_rows(executable, filters, "+PENDING", "-WAITING", "+ACTIVE", "export")
-        return finish_report(executable, filters, action_filters, active, zone, now, wip_limit)
+        return finish_report(executable, filters, action_filters, active, zone, now, wip_limit, args.task_records)
     if args.mode == "next":
         rows = export_rows(executable, filters, "+READY", *action_filters, f"limit:{args.limit}", "export", "next")
-        titles = [row["description"] for row in rows]
+        titles = [agenda_record(row, zone) if args.task_records else row["description"] for row in rows]
         if args.summary:
             report = {"tasks": titles, "overdue_count": len(overdue_rows(executable, filters))}
             if wip_limit is not None or (choice is None and not filters):
@@ -411,7 +421,7 @@ def read_reports(executable, args):
                     wip = {"count": len(active), "limit": wip_limit,
                            "at_capacity": len(active) >= wip_limit}
                     if wip["at_capacity"]:
-                        finish = finish_report(executable, filters, action_filters, active, zone, now, wip_limit)
+                        finish = finish_report(executable, filters, action_filters, active, zone, now, wip_limit, args.task_records)
                         wip["suggested_action"] = finish["suggested_action"]
                     report["work_in_progress"] = wip
                 elif len(active) > SUGGESTED_WIP_LIMIT:
@@ -443,10 +453,11 @@ def read_reports(executable, args):
                 export_rows(executable, filters, *ready, *limit, *command))
         if compact and report == "active":
             rows.sort(key=lambda row: (row["start"], row["uuid"]))
+        dependencies = dependency_titles(executable, rows) if args.task_records and report in ("due", "overdue") else {}
         titles = []
         for row in rows:
             if row["uuid"] not in seen:
-                titles.append(agenda_record(row, zone) if args.task_records else row["description"])
+                titles.append(agenda_record(row, zone, dependencies) if args.task_records else row["description"])
                 seen.add(row["uuid"])
         cap = args.limit if report == "next" else AGENDA_CAPS.get(report) if compact else None
         if cap is not None:
@@ -464,34 +475,172 @@ def read_reports(executable, args):
     return agenda
 
 
-def render_agenda(report, include_details=False):
-    """Build the ready-to-display agenda and retain verified references for follow-up."""
-    sections = []
-    records = {}
-    omitted = report.get("omitted", {})
+def markdown_text(value):
+    value = " ".join(value.splitlines())
+    value = re.sub(r"([\\*_`\[\]~<>&#])", r"\\\1", value)
+    return re.sub(r"^(\d{1,9})?([-+.)])(?=\s|$)", r"\1\\\2", value)
+
+
+def compact_task(row, include_details):
+    return row if include_details else {
+        key: row[key] for key in ("uuid", "description", "blocked_by", "blocked_by_refs") if key in row
+    }
+
+
+def display_date(value, field):
+    local = datetime.fromisoformat(value)
+    result = local.date().isoformat()
+    if (field == "due" and (local.hour, local.minute, local.second) == (23, 59, 59)
+            or field != "due" and not (local.hour or local.minute or local.second)):
+        return result
+    return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
+
+
+def task_bullet(row, *, dates=False, age=False):
+    fields = []
+    if age:
+        days = row["days_in_progress"]
+        fields.append(f"in progress: {days} {'day' if days == 1 else 'days'}")
+    if dates:
+        for field in ("wait", "scheduled", "due"):
+            if value := row.get(field):
+                fields.append(f"{field}: {display_date(value, field)}")
+    if (dates or age) and row.get("blocked_by"):
+        fields.append("depends on: " + ", ".join(f"*{markdown_text(title)}*" for title in row["blocked_by"]))
+    title = markdown_text(row["description"])
+    return f"- {title}" + (" — " + " · ".join(fields) if fields else "")
+
+
+def section(heading, bullets):
+    return f"**{heading}**\n\n" + "\n".join(bullets)
+
+
+def report_text(sections, empty="No matching tasks.", questions=()):
+    text = "\n\n".join(sections) or empty
+    if questions:
+        text += "\n\n---\n\n" + "\n\n".join(questions)
+    return text
+
+
+def render_sections(report, include_details=False, dates=False):
+    sections, records = [], {}
+    omitted = dict(report.get("omitted", {}))
     for heading, rows in report.items():
         if heading == "omitted":
             continue
         if isinstance(rows, dict):
+            total = rows["count"]
             rows = rows["tasks"]
-        records[heading] = rows if include_details else [
-            {key: row[key] for key in ("uuid", "description", "blocked_by") if key in row}
-            for row in rows
-        ]
+            if total > len(rows):
+                omitted[heading] = total - len(rows)
+        records[heading] = [compact_task(row, include_details) for row in rows]
         if not rows:
+            if dates:
+                message = {"Due today": "No tasks due today.", "Overdue": "No overdue tasks.",
+                           "Upcoming deadlines": "No upcoming deadlines."}[heading]
+                sections.append(section(heading, [message]))
             continue
-        bullets = []
-        for row in rows:
-            title = " ".join(row["description"].splitlines())
-            title = re.sub(r"([\\*_`\[\]~<>&#])", r"\\\1", title)
-            title = re.sub(r"^(\d{1,9})?([-+.)])(?=\s|$)", r"\1\\\2", title)
-            bullets.append(f"- {title}")
+        bullets = [task_bullet(row, dates=dates) for row in rows]
         if count := omitted.get(heading):
             bullets.append(f"- ... and {count} more")
-        sections.append(f"**{heading}**\n\n" + "\n".join(bullets))
-    if "omitted" in report:
+        sections.append(section(heading, bullets))
+    if omitted or "omitted" in report:
         records["omitted"] = omitted
-    return {"agenda": records, "reply_to_user": "\n\n".join(sections) or "No matching tasks."}
+    return sections, records
+
+
+def render_agenda(report, include_details=False, dates=False):
+    """Build the ready-to-display agenda and retain verified references for follow-up."""
+    sections, records = render_sections(report, include_details, dates)
+    return {"agenda": records, "reply_to_user": report_text(sections)}
+
+
+def wip_status(report):
+    return f"{report['count']} in progress (advisory limit: {report['limit']})."
+
+
+def recommendation(action):
+    if action is None:
+        return "No started task is currently available to finish or unblock."
+    title = f"*{markdown_text(action['task'])}*"
+    if action["action"] == "finish":
+        return f"Finish {title} first."
+    blockers = ", ".join(f"*{markdown_text(title)}*" for title in action["blocked_by"])
+    return f"Unblock {title} by addressing {blockers}."
+
+
+def render_next(report, include_details=False):
+    sections = []
+    if (wip := report.get("work_in_progress")) and wip["at_capacity"]:
+        sections.extend([wip_status(wip), recommendation(wip["suggested_action"])])
+    count = report["overdue_count"]
+    sections.append(f"{count} overdue {'task' if count == 1 else 'tasks'}.")
+    rows = report["tasks"]
+    sections.append(section("Up next", [task_bullet(row) for row in rows]) if rows else "No available next actions.")
+    prompt = report.get("wip_limit_prompt")
+    return {**report, "tasks": [compact_task(row, include_details) for row in rows],
+            "reply_to_user": report_text(sections, questions=[prompt["question"]] if prompt else [])}
+
+
+def render_finish(report, include_details=False):
+    rows = report["tasks"]
+    sections = []
+    if report["at_capacity"]:
+        sections.append(wip_status(report))
+    if rows:
+        sections.append(recommendation(report["suggested_action"]))
+        sections.append(section("In progress", [task_bullet(row, dates=True, age=True) for row in rows]))
+    return {"work_in_progress": {**report, "tasks": [compact_task(row, include_details) for row in rows]},
+            "reply_to_user": report_text(sections, "No tasks in progress.")}
+
+
+def render_weekly(report, include_details=False):
+    sections, records, questions = [], {}, []
+    prompt = report.get("wip_limit_prompt")
+    for heading, rows in report.items():
+        if heading == "wip_limit_prompt":
+            continue
+        if heading == "Projects without an available next action":
+            records[heading] = rows
+            bullets = [f"- {inline_code(name)}" for name in rows]
+        elif heading == "Finite projects to close out":
+            records[heading] = rows  # Keep the closeout event available for the user's decision.
+            bullets = [f"- {inline_code(row['project'])} — done when: {markdown_text(row['finish_condition'])}" for row in rows]
+            questions.extend(f"Has {inline_code(row['project'])} met its finish condition, or does it need another action?" for row in rows)
+        else:
+            records[heading] = [compact_task(row, include_details) for row in rows]
+            bullets = [task_bullet(row, dates=heading != "Someday/Maybe") for row in rows]
+        if bullets:
+            sections.append(section(heading, bullets))
+    response = {"review": records}
+    if prompt:
+        response["wip_limit_prompt"] = prompt
+        questions.append(prompt["question"])
+    response["reply_to_user"] = report_text(sections, "No tasks or projects need review.", questions)
+    return response
+
+
+def render_report(mode, report, include_details, selected_reports=None):
+    if mode == "agenda":
+        dates = bool(selected_reports and "overdue" in selected_reports
+                     and set(selected_reports) <= {"due", "overdue"})
+        result = render_agenda(report, include_details, dates)
+        if dates:
+            result["reports"] = result.pop("agenda")
+    elif mode == "deadlines":
+        sections, records = render_sections(report, include_details, dates=True)
+        result = {"reports": records, "reply_to_user": report_text(sections)}
+    elif mode == "next":
+        result = render_next(report, include_details)
+    elif mode == "finish":
+        result = render_finish(report, include_details)
+    elif mode == "weekly":
+        result = render_weekly(report, include_details)
+    else:
+        return report
+    if "\n- " in result["reply_to_user"] and "\n\n---\n\n" not in result["reply_to_user"]:
+        result["aside_prefix"] = "\n\n---\n\n"
+    return result
 
 
 def main():
@@ -505,8 +654,8 @@ def main():
     parser.add_argument("--tag", type=label, action="append", default=[])
     parser.add_argument("--limit", type=int, help="maximum number of next actions to show")
     parser.add_argument("--reports", nargs="+", choices=REPORTS)
-    parser.add_argument("--task-records", action="store_true", help="include UUIDs and task details in agenda sections")
-    parser.add_argument("--render-agenda", action="store_true", help="include ready-to-display agenda Markdown and task references")
+    parser.add_argument("--task-records", action="store_true", help="include UUIDs and task details in reports")
+    parser.add_argument("--render-report", "--render-agenda", action="store_true", help="include ready-to-display Markdown and task references")
     parser.add_argument("--summary", action="store_true", help="include the overdue count with next actions")
     parser.add_argument("--waiting-for-tag", type=label, default=os.environ.get("TASKSCOUT_WAITING_FOR_TAG"),
                         help="existing tag for delegated follow-ups")
@@ -517,11 +666,11 @@ def main():
     parser.add_argument("--wip-limit", type=wip_choice,
                         help="positive work-in-progress limit or unlimited")
     args = parser.parse_args()
-    if args.render_agenda and args.mode != "agenda":
-        parser.error("--render-agenda requires agenda")
     include_details = args.task_records
-    if args.render_agenda:
+    if args.render_report:
         args.task_records = True
+        if args.mode == "next":
+            args.summary = True
     if args.limit is None:
         args.limit = AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None else 5
     if args.limit < 1:
@@ -538,8 +687,8 @@ def main():
         parser.exit(1, "Taskwarrior executable 'task' was not found on PATH.\n")
     try:
         result = read_reports(executable, args)
-        if args.render_agenda:
-            result = render_agenda(result, include_details=include_details)
+        if args.render_report:
+            result = render_report(args.mode, result, include_details, args.reports)
     except (RuntimeError, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, ZoneInfoNotFoundError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
