@@ -23,7 +23,7 @@ mcp = FastMCP("taskscout", instructions=(
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
     "For one successful task write, copy reply_to_user as a plain paragraph. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
-    "Put any requested draft after the confirmations. "
+    "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
     "When a new action is needed for a known existing task, create the new action first, then "
     "link the existing task to it using link_dependency. For stamps for a card that is already "
     "on the agenda, Buy stamps is the new action and Mail thank-you card depends on it. "
@@ -31,6 +31,7 @@ mcp = FastMCP("taskscout", instructions=(
     "question in a separate paragraph without an Optional prefix. Ground it in the example tasks. If they suggest only "
     "part of the scope, ask for clarification before proposing a finish condition. "
     "Use only plain, unitalicized task descriptions in ordinary lists, including agenda and next. Italicize task titles in prose and dependency references. "
+    "Reports are read-only. Offer follow-up help in text and wait for the user to request action before calling any write tool. "
     "Start with the requested report. Use compact fields when the user requests details or a dedicated report requires them. "
     "Omit fields without applicable values. Separate inline-code tags with spaces. "
     "Label blocked_by as depends on and show its open prerequisite titles. "
@@ -117,31 +118,22 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
 
 
 @mcp.tool()
-def agenda(full_section: Literal["scheduled", "active"] | None = None) -> dict:
-    """Summarize the agenda. For a general agenda request, call with no arguments.
+def agenda(full_section: Literal["scheduled", "active"] | None = None, include_details: bool = False) -> dict:
+    """For a general agenda, call without arguments and copy reply_to_user verbatim.
 
-    Set full_section only when the user explicitly asks for the complete
-    scheduled or active section.
-
-    - Use headings without counts, including Overdue. Put only the plain task description on each bullet.
-    - For every truncated section, copy its final `... and N more` bullet
-      from overflow_bullets instead of showing a total. A single extra task is shown directly.
-      Up next is a shortlist. Give it no omission bullet.
-    - After the Markdown divider, offer a concrete step toward doing one listed task if feasible.
-      Choose from Due today when it has tasks. Give no alternatives or general offer.
-    - Keep task UUIDs for follow-ups and out of the reply.
-
-    Use overdue for the full overdue list, or full_section for all scheduled
-    or started tasks.
+    Set full_section for all scheduled or started tasks, or use overdue for all overdue.
+    Set include_details only when task metadata is requested, and adapt the report to that request.
+    Keep UUIDs for follow-ups. Stop after reply_to_user unless you can name a concrete
+    action advancing one listed task. Give that offer after a blank line, ---, and a blank
+    line, choosing from Due today when present. Never add a generic offer of help.
     """
     args = ["--reports", full_section] if full_section else []
-    response = run(SCRIPTS / "task_reports.py", "agenda", "--task-records", *args, key="agenda", expected=dict)
-    if not full_section and response["status"] == "ok":
-        report = response["agenda"]
-        report["Overdue"] = report["Overdue"]["tasks"]
-        response["overflow_bullets"] = {
-            heading: f"- ... and {count} more" for heading, count in report["omitted"].items()
-        }
+    if include_details:
+        args.append("--task-records")
+    response = run(SCRIPTS / "task_reports.py", "agenda", "--render-agenda", *args,
+                   key="report", expected=dict)
+    if response["status"] == "ok":
+        response.update(response.pop("report"))
     return response
 
 
@@ -171,7 +163,7 @@ def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0) -> dict:
 
 @mcp.tool()
 def overdue(include_due_today: bool = False) -> dict:
-    """List all overdue tasks, oldest deadline first. For due today and overdue, set include_due_today to true. A deadline that passed earlier today appears under Overdue."""
+    """List all overdue tasks, oldest deadline first. For “due today or overdue” or both groups, set include_due_today=true. A deadline that passed earlier today appears under Overdue."""
     reports = ["overdue", "due"] if include_due_today else ["overdue"]
     return run(SCRIPTS / "task_reports.py", "agenda", "--reports", *reports,
                key="reports", expected=dict)
