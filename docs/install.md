@@ -108,7 +108,7 @@ cat "${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp/REVISION"
 For an update check, compare the recorded hash with the first field in this command’s output.
 
 ```sh
-git ls-remote https://github.com/jeremyreeder/taskscout.git refs/heads/main
+git ls-remote https://github.com/taskscout/taskscout.git refs/heads/main
 ```
 
 The file records the downloaded commit, so local edits can still differ from that commit.

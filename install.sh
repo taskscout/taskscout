@@ -373,7 +373,7 @@ install_taskscout() {
   local skill_destination="$skills_dir/taskscout"
   local mcp_parent="${XDG_DATA_HOME:-$HOME/.local/share}/taskscout"
   local mcp_destination="$mcp_parent/mcp"
-  local repository="https://github.com/jeremyreeder/taskscout"
+  local repository="https://github.com/taskscout/taskscout"
   local ref revision downloaded_revision
   local preferences="${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf"
   local saved_components="" access_choice="" remote_method="" ssh_destination=""
