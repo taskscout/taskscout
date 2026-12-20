@@ -6,6 +6,8 @@ With Git installed, run this command to install or update both TaskScout compone
 curl -fsSL https://taskscout.gridscout.net/install.sh | bash
 ```
 
+On the first interactive installation, the installer asks how you intend to access TaskScout. It remembers this choice for later upgrades. An unattended first installation uses local access, with both components installed.
+
 ## Install either component independently
 
 The **TaskScout Skill** provides agent instructions, workflows, and Taskwarrior CLI helpers. Install it without registering an MCP server:
@@ -42,6 +44,34 @@ Once TaskScout is working, you can [set up a daily agenda with notifications](sc
 
 **OpenCode.** Run OpenCode on your computer and connect from your phone with the third-party app **Unofficial OpenCode Client**. [App Store](https://apps.apple.com/app/id6799246544) · [Google Play](https://play.google.com/store/apps/details?id=dev.opencode.mobile)
 
+## Access TaskScout remotely
+
+Choose the access option that fits your setup:
+
+- **On this computer (default).** MCP clients start the local TaskScout server over stdio.
+- **Through an AI client remotely.** Connect your phone or another computer to the agent already running on the Taskwarrior host. The installer identifies available AI clients and describes their remote connection options.
+- **Directly from another MCP client.** The installer provides a stable stdio launcher and lets you choose authenticated SSH or an OpenAI Secure MCP Tunnel. These use private connections to the computer that holds your Taskwarrior data.
+
+For direct access with SSH, first establish a trusted SSH connection to the Taskwarrior host from the other computer. When you choose SSH, the installer displays a command suitable for a stdio MCP client, using your chosen destination and the installed launcher.
+
+```sh
+curl -fsSL https://taskscout.gridscout.net/install.sh | bash -s -- \
+  --access direct --remote-method ssh --ssh-destination user@workstation
+```
+
+Use a reachable SSH host or alias, verify its host key, and arrange noninteractive authentication in your SSH client. The installer uses your existing SSH access.
+
+For supported OpenAI clients, choose a private Secure MCP Tunnel:
+
+```sh
+curl -fsSL https://taskscout.gridscout.net/install.sh | bash -s -- \
+  --access direct --remote-method openai-tunnel
+```
+
+The installer displays the installed command to use in your tunnel's stdio configuration. Complete the tunnel's account authorization, associate it with your client, and verify that its tools are reachable. See [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels). Keep your SSH or tunnel connection within your own authorized account and restart any separately managed tunnel client after an update.
+
+To connect remotely via an existing AI client, choose `--access agent`; for local access choose `--access local`. These flags work for unattended installations too.
+
 ## Dedicated MCP tools
 
 When installing the MCP component, if `uv` is on your PATH, the installer registers the TaskScout tools with Codex, Claude Code, and OpenCode when it finds them. Restart the client after installing. If the installer reports that `uv` is missing, install it and rerun the MCP installation.
@@ -61,6 +91,10 @@ Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#runnin
 ## Update TaskScout
 
 Run the same command or select `--skill-only` or `--mcp-only` to update one component independently. Each installed component has its own revision and backup. Your Taskwarrior data, sync settings, and private metadata stay in place.
+
+The installer stores non-secret access choices in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. Subsequent MCP installations reuse them. Use `--reconfigure` in a terminal to choose again, or provide explicit access options as shown above. Use `--non-interactive` for an unattended upgrade that uses the saved choices (or local access on first install).
+
+SSH keys, passwords, and tunnel credentials are maintained by the connection provider. To discontinue an independently configured remote connection, revoke or stop it through that provider.
 
 ## Check the installed revision
 
