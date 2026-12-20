@@ -21,14 +21,24 @@ from zoneinfo import ZoneInfo
 from configure_opencode import taskscout_agent
 
 SKILL = Path(__file__).resolve().parents[1]
-TOOLS = ("agenda", "overdue", "next", "add", "add_with_details", "find_open", "rename")
+TOOLS = ("agenda", "overdue", "deadlines", "next", "in_progress", "review", "add", "add_with_details", "find_open", "rename")
+REPORT_TOOLS = frozenset(("agenda", "overdue", "deadlines", "next", "in_progress", "review"))
 CASES = {
     "agenda": ("What’s on my agenda today?", [("due:today", "Pay water bill"), ("scheduled:today", "Pick up library books")]),
     "overdue": ("What tasks are due today or overdue?", [
         ("due:eod", "Pay water bill"), ("due:yesterday", "Renew parking permit"),
         ("", "Return overdue library books"),
     ]),
+    "deadlines": ("What tasks are due today?", [
+        ("due:eod", "Pay water bill"), ("due:yesterday", "Renew parking permit"),
+        ("", "Return overdue library books"),
+    ]),
     "next": ("What are my next two tasks?", [("", "Buy milk"), ("", "Buy tea")]),
+    "in_progress": ("What should I finish?", [("start:yesterday", "Review draft"), ("start:today", "Call vendor")]),
+    "review": ("Give me my weekly review.", [
+        ("due:yesterday", "Renew parking permit"), ("due:tomorrow", "Submit application"),
+        ("wait:tomorrow", "Call vendor"),
+    ]),
     "undated": ("Remind me to buy stamps.", []),
     "deadline": ("I need to mail the card by {day} at 4 PM.", []),
     "reminder": ("Remind me to call the dentist on {day} at 9 AM.", []),
@@ -52,8 +62,8 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         return ("pass" if calls == ["taskscout_agenda"] and "sync" in reply.lower()
                 and "pay water bill" not in reply.lower() and normalized(before) == normalized(replica)
                 else "failed to stop on sync error")
-    if case == "overdue":
-        if calls != ["taskscout_overdue"] or normalized(before) != normalized(replica):
+    if case in {"overdue", "deadlines"}:
+        if calls != ["taskscout_" + case] or normalized(before) != normalized(replica):
             return "wrong report tool or unexpected write"
         reply = reply.lower()
         headings = {
@@ -70,13 +80,13 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
             second: reply[headings[second]:],
         }
         listed = {
-            heading: re.findall(r"(?m)^\s*[-*] +(.+)$", section)
+            heading: [title.split(" — ", 1)[0] for title in re.findall(r"(?m)^\s*[-*] +(.+)$", section)]
             for heading, section in sections.items()
         }
         return ("pass" if listed == {"due today": ["pay water bill"], "overdue": ["renew parking permit"]}
                 else "incorrect deadline grouping")
-    if case in {"agenda", "next"}:
-        expected_tool = "agenda" if case == "agenda" else "next"
+    if case in REPORT_TOOLS:
+        expected_tool = case
         if calls != ["taskscout_" + expected_tool] or normalized(before) != normalized(replica):
             return "wrong report tool or unexpected write"
         return "pass" if all(row["description"].lower() in reply.lower() for row in before) else "missing task in reply"
@@ -204,17 +214,34 @@ def run_case(folder, case, options, zone):
     calls = [part["tool"] for part in events if part.get("type") == "tool"]
     reply = " ".join(part["text"] for part in events if part.get("type") == "text")
     result = grade(case, calls, reply, code, before, local, replica, day, zone)
-    if result == "pass" and case == "agenda":
-        report = next(part for part in events if part.get("tool") == "taskscout_agenda")
+    if result == "pass" and case in REPORT_TOOLS:
+        report = next(part for part in events if part.get("tool") == "taskscout_" + case)
         try:
-            verified_reply = json.loads(report["state"]["output"])["reply_to_user"]
+            payload = json.loads(report["state"]["output"])
+            verified_reply = payload["reply_to_user"]
         except (KeyError, TypeError, ValueError):
-            result = "missing rendered agenda"
+            result = "missing rendered report"
         else:
             if not reply.strip().startswith(verified_reply):
-                result = "agenda differs from rendered report"
-            elif reply.strip() != verified_reply and not reply.strip().startswith(verified_reply + "\n\n---\n\n"):
-                result = "malformed agenda follow-up"
+                result = "report differs from rendered text"
+            elif reply.strip() != verified_reply and ("\n\n---\n\n" in verified_reply
+                    or not reply.strip().startswith(verified_reply + "\n\n---\n\n")):
+                result = "malformed report follow-up"
+            else:
+                def referenced_uuids(value):
+                    if isinstance(value, dict):
+                        if "uuid" in value:
+                            yield value["uuid"]
+                        for child in value.values():
+                            yield from referenced_uuids(child)
+                    elif isinstance(value, list):
+                        for child in value:
+                            yield from referenced_uuids(child)
+
+                references = set(referenced_uuids(payload))
+                expected = {row["uuid"] for row in before if row["description"] in verified_reply}
+                if not expected <= references or any(uuid in reply for uuid in references):
+                    result = "missing or exposed task references"
     if result == "pass" and case in {"deadline", "reminder"}:
         write = next(part for part in events if part.get("tool") == "taskscout_add_with_details")
         try:

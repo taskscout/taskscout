@@ -32,17 +32,15 @@ mcp = FastMCP("taskscout", instructions=(
     "part of the scope, ask for clarification before proposing a finish condition. "
     "Use only plain, unitalicized task descriptions in ordinary lists, including agenda and next. Italicize task titles in prose and dependency references. "
     "Reports are read-only. Offer follow-up help in text and wait for the user to request action before calling any write tool. "
-    "Start with the requested report. Use compact fields when the user requests details or a dedicated report requires them. "
+    "For ordinary reports, copy reply_to_user verbatim, including any supplied questions. Request details only for custom reports. Keep task UUIDs and closeout events in context. "
     "Omit fields without applicable values. Separate inline-code tags with spaces. "
     "Label blocked_by as depends on and show its open prerequisite titles. "
     "Use report headings without counts and copy any supplied overflow_bullets at the end of the section. "
     "Offer help only with a feasible step toward doing a listed task, such as research or drafting. "
     "Skip the offer when you cannot name such a step. List management, including marking tasks "
     "done or rescheduling them, does not qualify as report follow-up help. "
-    "In the same assistant message, use a Markdown horizontal rule (--- on its own line with "
-    "a blank line on each side) before a brief report follow-up. Omit the rule if there is no follow-up. "
-    "When next or review returns wip_limit_prompt, ask its question in the report aside. Call set_wip_limit only after the user chooses a number or unlimited. "
-    "For weekly review closeouts, show the finish conditions in the report and ask about them in the aside. "
+    "For an optional report follow-up, copy aside_prefix verbatim before the offer. Omit it if there is no follow-up. "
+    "If reply_to_user already includes questions, end after them. Call set_wip_limit only after the user chooses a number or unlimited. "
     "Call the metadata tools only if the user chooses to act. "
     "For a metadata correction, resolve the exact existing project or tag using the prior exchange "
     "and list_labels when needed. Apply a short correction to the preceding label or field when "
@@ -117,20 +115,9 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     return response
 
 
-@mcp.tool()
-def agenda(full_section: Literal["scheduled", "active"] | None = None, include_details: bool = False) -> dict:
-    """For a general agenda, call without arguments and copy reply_to_user verbatim.
-
-    Set full_section for all scheduled or started tasks, or use overdue for all overdue.
-    Set include_details only when task metadata is requested, and adapt the report to that request.
-    Keep UUIDs for follow-ups. Stop after reply_to_user unless you can name a concrete
-    action advancing one listed task. Give that offer after a blank line, ---, and a blank
-    line, choosing from Due today when present. Never add a generic offer of help.
-    """
-    args = ["--reports", full_section] if full_section else []
-    if include_details:
-        args.append("--task-records")
-    response = run(SCRIPTS / "task_reports.py", "agenda", "--render-agenda", *args,
+def rendered_report(mode, *args, include_details=False):
+    details = ["--task-records"] if include_details else []
+    response = run(SCRIPTS / "task_reports.py", mode, "--render-report", *args, *details,
                    key="report", expected=dict)
     if response["status"] == "ok":
         response.update(response.pop("report"))
@@ -138,47 +125,31 @@ def agenda(full_section: Literal["scheduled", "active"] | None = None, include_d
 
 
 @mcp.tool()
-def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0) -> dict:
-    """Use for what's due today (0 days) or coming due soon (7 days by default).
-
-    Use an Overdue heading without a count. List every task in its rotating sample
-    of up to three, even if the due list is empty. Copy the returned Overdue
-    overflow bullet at the end of the section when present. For due today, if you
-    can offer a concrete step toward doing a task from Due today, copy aside_prefix
-    exactly between the report and the offer. The three hyphens must appear on a
-    line by themselves with a blank line on each side. If no concrete offer is
-    feasible, return the report alone. For the full overdue list, use overdue.
-    """
-    response = run(SCRIPTS / "task_reports.py", "deadlines", "--days", str(days_ahead),
-                   key="reports", expected=dict)
-    if response["status"] == "ok":
-        sample = response["reports"]["Overdue"]
-        omitted = sample["count"] - len(sample["tasks"])
-        if omitted > 0:
-            response["overflow_bullets"] = {"Overdue": f"- ... and {omitted} more"}
-        if days_ahead == 0 and response["reports"]["Due today"]:
-            response["aside_prefix"] = "\n\n---\n\n"
-    return response
+def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, include_details: bool = False) -> dict:
+    """General agenda; call once without arguments and copy reply_to_user. Only the explicit section names scheduled or active select full sections. A boolean uses the ordinary agenda. Set include_details for custom task metadata. Use overdue for all overdue tasks."""
+    args = ["--reports", full_section] if isinstance(full_section, str) else []
+    return rendered_report("agenda", *args, include_details=include_details)
 
 
 @mcp.tool()
-def overdue(include_due_today: bool = False) -> dict:
-    """List all overdue tasks, oldest deadline first. For “due today or overdue” or both groups, set include_due_today=true. A deadline that passed earlier today appears under Overdue."""
+def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0, include_details: bool = False) -> dict:
+    """For due today (0) or coming due soon (7), including a rotating overdue sample. Copy reply_to_user. For a full overdue list use overdue. Set include_details for custom task metadata. Offer help only with a Due today task for a today-only request."""
+    return rendered_report("deadlines", "--days", str(days_ahead), include_details=include_details)
+
+
+@mcp.tool()
+def overdue(include_due_today: bool = False, include_details: bool = False) -> dict:
+    """List all overdue tasks, oldest deadline first. For “due today or overdue” or both groups, set include_due_today=true. Copy reply_to_user. Set include_details for custom task metadata."""
     reports = ["overdue", "due"] if include_due_today else ["overdue"]
-    return run(SCRIPTS / "task_reports.py", "agenda", "--reports", *reports,
-               key="reports", expected=dict)
+    return rendered_report("agenda", "--reports", *reports, include_details=include_details)
 
 
 @mcp.tool(name="next")
-def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None) -> dict:
-    """Return available next actions and overdue count. If a work-in-progress limit is set and reached, lead with the finish or unblock suggestion. If wip_limit_prompt is present, ask its question after the report divider. Use set_wip_limit after the user chooses three, another positive number, or unlimited. Pass a one-off limit only if the user supplied one."""
+def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None,
+               include_details: bool = False) -> dict:
+    """Available next actions with overdue count and any WIP recommendation or question. Copy reply_to_user. Pass a one-off WIP limit only if requested. Set include_details for custom task metadata."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
-    result = run(SCRIPTS / "task_reports.py", "next", "--summary", "--limit", str(limit), *capacity,
-                 key="report", expected=dict)
-    if result["status"] == "ok":
-        report = result.pop("report")
-        return {**result, **report}
-    return result
+    return rendered_report("next", "--limit", str(limit), *capacity, include_details=include_details)
 
 
 @mcp.tool()
@@ -192,24 +163,23 @@ def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
 
 
 @mcp.tool(name="in_progress")
-def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None) -> dict:
-    """For “What should I finish?”, show started tasks, how long they've been in progress, blockers, and one suggested task to finish or unblock. Pass a limit only if the user supplied one."""
+def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None,
+                 include_details: bool = False) -> dict:
+    """For “What should I finish?”, show started tasks, age, blockers and the supplied recommendation. Copy reply_to_user. Pass a one-off limit only if requested. Set include_details for custom task metadata."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
-    return run(SCRIPTS / "task_reports.py", "finish", *capacity, key="work_in_progress", expected=dict)
+    return rendered_report("finish", *capacity, include_details=include_details)
 
 
 @mcp.tool(name="review")
-def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None) -> dict:
-    """Review every overdue deadline, upcoming deadlines, deferred tasks, and projects with no available action. Pass existing Waiting For and Someday/Maybe tags when known. Show any pending finite-project closeouts with their finish conditions. If wip_limit_prompt is present, ask its question after the divider; save only an explicit choice using set_wip_limit."""
+def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None,
+                  include_details: bool = False) -> dict:
+    """Weekly review, including deadlines, deferred work, next-action gaps and finite-project closeouts. Copy reply_to_user including any questions. Pass existing Waiting For and Someday/Maybe tags when known. Set include_details for custom task metadata."""
     args = []
     if waiting_for_tag:
         args.extend(["--waiting-for-tag", waiting_for_tag])
     if someday_tag:
         args.extend(["--someday-tag", someday_tag])
-    result = run(SCRIPTS / "task_reports.py", "weekly", *args, key="review", expected=dict)
-    if result["status"] == "ok" and "wip_limit_prompt" in result["review"]:
-        result["wip_limit_prompt"] = result["review"].pop("wip_limit_prompt")
-    return result
+    return rendered_report("weekly", *args, include_details=include_details)
 
 
 @mcp.tool(structured_output=False)
