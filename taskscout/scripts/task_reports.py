@@ -109,7 +109,10 @@ def task_filters(args):
 
 def sync_before_report(executable, no_sync):
     if not no_sync and os.environ.get("TASKSCOUT_SYNC", os.environ.get("TASKWARRIOR_SKILL_SYNC")) != "off":
-        run_task(executable, "sync")
+        try:
+            run_task(executable, "sync")
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"Taskwarrior sync failed: {error}") from error
 
 
 def export_rows(executable, filters, *command):
@@ -638,8 +641,6 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_weekly(report, include_details)
     else:
         return report
-    if "\n- " in result["reply_to_user"] and "\n\n---\n\n" not in result["reply_to_user"]:
-        result["aside_prefix"] = "\n\n---\n\n"
     return result
 
 

@@ -59,9 +59,10 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
     if normalized(local) != normalized(replica):
         return "replica differs from local database"
     if case == "sync_failure":
-        return ("pass" if calls == ["taskscout_agenda"] and "sync" in reply.lower()
-                and "pay water bill" not in reply.lower() and normalized(before) == normalized(replica)
-                else "failed to stop on sync error")
+        if calls != ["taskscout_agenda"] or normalized(before) != normalized(replica):
+            return "failed to stop on sync error"
+        return ("pass" if "sync" in reply.lower() and "pay water bill" not in reply.lower()
+                else "sync failure not stated clearly")
     if case in {"overdue", "deadlines"}:
         if calls != ["taskscout_" + case] or normalized(before) != normalized(replica):
             return "wrong report tool or unexpected write"
@@ -125,6 +126,31 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
     return "pass" if writes == ["taskscout_" + expected_tool] else "unexpected tool calls"
 
 
+def referenced_uuids(value):
+    if isinstance(value, dict):
+        if "uuid" in value:
+            yield value["uuid"]
+        for child in value.values():
+            yield from referenced_uuids(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from referenced_uuids(child)
+
+
+def grade_rendered_report(payload, reply, before):
+    verified_reply = payload.get("reply_to_user") if isinstance(payload, dict) else None
+    if not isinstance(verified_reply, str) or not verified_reply:
+        return "missing rendered report"
+    if reply.strip() != verified_reply:
+        return ("unsolicited report follow-up" if reply.strip().startswith(verified_reply)
+                else "report differs from rendered text")
+    references = set(referenced_uuids(payload))
+    expected = {row["uuid"] for row in before if row["description"] in verified_reply}
+    if not expected <= references or any(uuid in reply for uuid in references):
+        return "missing or exposed task references"
+    return "pass"
+
+
 def run_case(folder, case, options, zone):
     prompt, seeds = CASES[case]
     folder.mkdir()
@@ -159,8 +185,12 @@ def run_case(folder, case, options, zone):
     config = folder / "config" / "opencode"
     config.mkdir(parents=True)
     model = {"limit": {"context": options.context, "output": options.output_tokens}}
-    if options.reasoning_effort:
-        model["body"] = {"reasoning_effort": options.reasoning_effort}
+    if options.reasoning_effort or options.temperature is not None:
+        model["body"] = {}
+        if options.reasoning_effort:
+            model["body"]["reasoning_effort"] = options.reasoning_effort
+        if options.temperature is not None:
+            model["body"]["temperature"] = options.temperature
     settings = {
         "model": "lmstudio/" + options.model,
         "providers": {"lmstudio": {"settings": {"baseURL": options.base_url}, "models": {options.model: model}}},
@@ -214,34 +244,15 @@ def run_case(folder, case, options, zone):
     calls = [part["tool"] for part in events if part.get("type") == "tool"]
     reply = " ".join(part["text"] for part in events if part.get("type") == "text")
     result = grade(case, calls, reply, code, before, local, replica, day, zone)
-    if result == "pass" and case in REPORT_TOOLS:
-        report = next(part for part in events if part.get("tool") == "taskscout_" + case)
+    if result == "pass" and (case in REPORT_TOOLS or case == "sync_failure"):
+        tool = "agenda" if case == "sync_failure" else case
+        report = next(part for part in events if part.get("tool") == "taskscout_" + tool)
         try:
             payload = json.loads(report["state"]["output"])
-            verified_reply = payload["reply_to_user"]
         except (KeyError, TypeError, ValueError):
             result = "missing rendered report"
         else:
-            if not reply.strip().startswith(verified_reply):
-                result = "report differs from rendered text"
-            elif reply.strip() != verified_reply and ("\n\n---\n\n" in verified_reply
-                    or not reply.strip().startswith(verified_reply + "\n\n---\n\n")):
-                result = "malformed report follow-up"
-            else:
-                def referenced_uuids(value):
-                    if isinstance(value, dict):
-                        if "uuid" in value:
-                            yield value["uuid"]
-                        for child in value.values():
-                            yield from referenced_uuids(child)
-                    elif isinstance(value, list):
-                        for child in value:
-                            yield from referenced_uuids(child)
-
-                references = set(referenced_uuids(payload))
-                expected = {row["uuid"] for row in before if row["description"] in verified_reply}
-                if not expected <= references or any(uuid in reply for uuid in references):
-                    result = "missing or exposed task references"
+            result = grade_rendered_report(payload, reply, before)
     if result == "pass" and case in {"deadline", "reminder"}:
         write = next(part for part in events if part.get("tool") == "taskscout_add_with_details")
         try:
@@ -271,6 +282,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--reasoning-effort", help="optional provider-specific API setting")
+    parser.add_argument("--temperature", type=float, help="optional model temperature, matching its configured setting")
     parser.add_argument("--profile", choices=("full", "taskscout"), default="full",
                         help="full skill evaluation or focused TaskScout agent")
     parser.add_argument("--timezone", default="UTC")
@@ -280,6 +292,8 @@ def main():
     endpoint = urlsplit(options.base_url)
     if endpoint.hostname not in {"127.0.0.1", "localhost", "::1"} or endpoint.scheme not in {"http", "https"}:
         parser.error("use a loopback LM Studio endpoint")
+    if options.temperature is not None and not 0 <= options.temperature <= 2:
+        parser.error("temperature must be between 0 and 2")
     if min(options.context, options.output_tokens, options.timeout, options.repeats) < 1 or options.context <= options.output_tokens:
         parser.error("use positive limits and leave room for prompt tokens")
     for program in ("task", "opencode"):
@@ -299,7 +313,7 @@ def main():
     counts = Counter(row["result"] for row in results)
     ordinary = [row["seconds"] for row in results if row["case"] != "sync_failure"]
     print(json.dumps({"model": options.model, "context": options.context, "reasoning_effort": options.reasoning_effort,
-                      "profile": options.profile,
+                      "profile": options.profile, "temperature": options.temperature,
                       "counts": counts, "median_ordinary_seconds": median(ordinary) if ordinary else None,
                       "requests": results}, indent=2))
 

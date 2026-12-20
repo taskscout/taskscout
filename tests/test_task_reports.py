@@ -15,10 +15,23 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from task_reports import render_agenda, rotating_overdue
 from write_task import validate_iteration_change
-from evaluate_model import grade
+from evaluate_model import grade, grade_rendered_report
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_rendered_report_requires_exact_reply_and_hidden_task_reference(self):
+        task = {"description": "Pay the bill", "uuid": str(UUID(int=1))}
+        reply = "**Due today**\n\n- Pay the bill"
+        payload = {"reply_to_user": reply, "reports": {"Due today": [task]}}
+        self.assertEqual(grade_rendered_report(payload, reply, [task]), "pass")
+        self.assertEqual(grade_rendered_report(payload, reply + "\n\n---\n\nAnything else?", [task]),
+                         "unsolicited report follow-up")
+        self.assertEqual(grade_rendered_report({"reply_to_user": reply}, reply, [task]),
+                         "missing or exposed task references")
+        leaked = reply + " " + task["uuid"]
+        self.assertEqual(grade_rendered_report({**payload, "reply_to_user": leaked}, leaked, [task]),
+                         "missing or exposed task references")
+
     def test_chain_grade_allows_read_only_label_preflight(self):
         first, second = str(UUID(int=1)), str(UUID(int=2))
         rows = [
@@ -593,6 +606,17 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.report("set-wip-limit", "--wip-limit", "2")["wip_limit"], 2)
         self.assertEqual(self.report("finish")["limit"], 2)
 
+    def test_sync_failure_stops_before_rendering(self):
+        self.add_task("Pay the bill")
+        sync_dir = Path(self.env["TASKRC"]).parent / "sync"
+        sync_dir.rename(sync_dir.with_name("saved-sync"))
+        sync_dir.write_text("Unavailable")
+        result = subprocess.run([sys.executable, str(SCRIPTS / "task_reports.py"), "agenda", "--render-report"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(result.stderr.startswith("Taskwarrior sync failed"))
+        self.assertEqual(result.stdout, "")
+
     def test_rendered_deadline_report_identifies_empty_due_group(self):
         late = self.add_task("Renew permit", "due:yesterday")
         report = self.report("deadlines", "--render-report")
@@ -609,6 +633,7 @@ class ReportTests(unittest.TestCase):
         report = self.report("deadlines", "--render-report")
         self.assertEqual(report["reports"]["Due today"], [{"description": "Pay bill", "uuid": due}])
         self.assertIn("**Due today**", report["reply_to_user"])
+        self.assertNotIn("aside_prefix", report)
         self.assertIn("due: ", report["reply_to_user"])
         self.assertIn("depends on: *Get signoff*", report["reply_to_user"])
         self.assertIn("- ... and 3 more", report["reply_to_user"])
