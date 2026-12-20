@@ -4,7 +4,7 @@ TaskScout’s OpenCode evaluation runs synthetic requests against a disposable T
 
 ## Tested configurations
 
-The December 19, 2026 evaluation used OpenCode 2.6.4 and the focused TaskScout agent, with default reasoning and the reply filter. Gemma used the existing OpenCode temperature of 0.2; Swift-Qwen4 used its default temperature. One model ran at a time on a 15-core ARM64 CPU with a 16-core GPU and 48 GB of shared RAM. The inference budget was 24 GB. Peak memory was unmeasured.
+The 2026-12-19 evaluation used OpenCode 2.6.4 and the focused TaskScout agent, with default reasoning and the reply filter. Gemma used the existing OpenCode temperature of 0.2; Swift-Qwen4 used its default temperature. One model ran at a time on a 15-core ARM64 CPU with a 16-core GPU and 48 GB of shared RAM. The inference budget was 24 GB. Peak memory was unmeasured.
 
 | Model | Runtime | Context |
 | --- | --- | ---: |
