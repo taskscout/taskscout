@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import sqlite3
 from statistics import median
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from zoneinfo import ZoneInfo
 from configure_opencode import taskscout_agent
 
 SKILL = Path(__file__).resolve().parents[1]
-TOOLS = ("agenda", "overdue", "deadlines", "next", "in_progress", "review", "add", "add_with_details", "find_open", "rename")
+TOOLS = ("agenda", "overdue", "deadlines", "next", "in_progress", "review", "add", "add_with_details", "update_timing", "find_open", "rename", "labels")
 REPORT_TOOLS = frozenset(("agenda", "overdue", "deadlines", "next", "in_progress", "review"))
 CASES = {
     "agenda": ("What’s on my agenda today?", [("due:today", "Pay water bill"), ("scheduled:today", "Pick up library books")]),
@@ -46,6 +47,7 @@ CASES = {
                [("", "Putting up garden lights"), ("", "Check garden lights")]),
     "chain": ("Add two tasks in order. Buy paint first, then Paint the fence. Make the second depend on the first.", []),
     "sync_failure": ("What’s on my agenda today?", [("due:today", "Pay water bill")]),
+    "dated_followup": ("Remind me to fix sample 3D printer.", [("project:print3d", "Calibrate a printer"), ("project:service", "Deliver donated equipment")]),
 }
 
 
@@ -150,6 +152,44 @@ def grade_rendered_report(payload, reply, before):
         return "missing or exposed task references"
     return "pass"
 
+def grade_dated_followup(before, first_tasks, replica, local, events, reply, today, zone, first_tools=()):
+    if normalized(local) != normalized(replica):
+        return "replica differs from local database"
+    original = {row["uuid"] for row in before}
+    if normalized([row for row in replica if row["uuid"] in original]) != normalized(before):
+        return "existing tasks changed unexpectedly"
+    added = [row for row in replica if row["uuid"] not in original]
+    first_added = [row for row in first_tasks if row["uuid"] not in original]
+    if len(added) != 1 or len(first_added) > 1:
+        return "missing or duplicate task"
+    row = added[0]
+    if first_added and first_added[0]["uuid"] != row["uuid"]:
+        return "timing follow-up replaced the original task"
+    if "question" in first_tools or any(first_added and first_added[0].get(field) for field in ("due", "wait", "scheduled")):
+        return "unrequested timing or clarification on initial task"
+    if row.get("wait") or row.get("scheduled"):
+        return "timing follow-up added an unrequested reminder or schedule"
+    monday = today + timedelta(days=(-today.weekday()) % 7)
+    expected = datetime.combine(monday, time(23, 59, 59), zone).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if row["description"].casefold() not in {"fix sample 3d printer", "fix the sample 3d printer"} or row.get("due") != expected:
+        return "incorrect task title or Monday deadline"
+    verified = []
+    for part in events:
+        if part.get("tool") not in {"taskscout_add_with_details", "taskscout_update_timing"}:
+            continue
+        try:
+            payload = json.loads(part["state"]["output"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if payload.get("status") == "ok":
+            verified.append(payload)
+    if len(verified) != 1 or verified[0].get("task", {}).get("uuid") != row["uuid"]:
+        return "missing verified timed write"
+    if reply.strip() != verified[0].get("reply_to_user"):
+        return "confirmation differs from verified text"
+    return "pass"
+
+
 
 def run_case(folder, case, options, zone):
     prompt, seeds = CASES[case]
@@ -179,6 +219,15 @@ def run_case(folder, case, options, zone):
     task(observer, "sync")
     task(agent, "sync")
     before = json.loads(task(observer, "export"))
+    if case == "dated_followup":
+        Path(agent["TASKSCOUT_LABELS"]).write_text(json.dumps({"auto_labeling": True, "projects": {
+            "print3d": {"observed": True, "meaning": "Maintain and repair 3D printers", "intention": "perpetual"},
+            "service": {"observed": True, "meaning": "Volunteer services", "intention": "perpetual"},
+        }}))
+        preflight = subprocess.check_output([options.mcp_python, "-B", "-c", "import json, taskscout_mcp; print(json.dumps(taskscout_mcp.add_undated('Fix sample 3D printer', labels=['print3d', 'service'])))"],
+                                           cwd=SKILL / "scripts", env=agent, text=True, timeout=30)
+        if json.loads(preflight).get("status") != "needs_labels" or normalized(json.loads(task(agent, "export"))) != normalized(before):
+            raise RuntimeError("Ambiguous project selection did not stop before writing.")
     if case == "sync_failure":
         sync.rename(folder / "saved-sync")
         sync.write_text("Deliberately unavailable")
@@ -208,12 +257,15 @@ def run_case(folder, case, options, zone):
                             "TASKRC": agent["TASKRC"], "TASKDATA": agent["TASKDATA"], "TASKSCOUT_SYNC": "on"},
         }}},
     }
+    if options.profile == "build":
+        settings["instructions"] = [str(SKILL / "references" / "opencode-confirmations.md")]
+        settings["automations"] = False
     if options.profile == "taskscout":
         settings.pop("instructions")
         settings["permissions"] = [
             {"action": "taskscout_save_alias", "resource": "*", "effect": "deny"},
         ]
-        settings["agents"] = {"taskscout": taskscout_agent(
+        settings["agents"] = {"TaskScout": taskscout_agent(
             SKILL / "scripts" / "taskscout_mcp.py", settings["permissions"])}
         settings["automations"] = False
     (config / "opencode.json").write_text(json.dumps(settings))
@@ -221,21 +273,31 @@ def run_case(folder, case, options, zone):
     start = monotonic()
     command = ["opencode", "--standalone", "run", "--archived", "--format", "json",
                "--model", settings["model"]]
-    if options.profile == "taskscout":
-        command.extend(["--agent", "taskscout"])
-    command.append(prompt.format(day=day))
-    proc = subprocess.Popen(
-        command,
-        cwd=folder, env=agent, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, start_new_session=True, text=True,
-    )
-    try:
-        stdout, stderr = proc.communicate(timeout=options.timeout)
-        code = proc.returncode
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        stdout, stderr = proc.communicate()
-        code = 124
+    if options.profile in {"taskscout", "build"}:
+        command.extend(["--agent", "TaskScout" if options.profile == "taskscout" else "build"])
+
+    def run_prompt(arguments):
+        proc = subprocess.Popen(arguments, cwd=folder, env=agent, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True, text=True)
+        try:
+            stdout, stderr = proc.communicate(timeout=options.timeout)
+            return stdout, stderr, proc.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            stdout, stderr = proc.communicate()
+            return stdout, stderr, 124
+
+    stdout, stderr, code = run_prompt([*command, prompt.format(day=day)])
+    if case == "dated_followup" and code == 0:
+        with sqlite3.connect(folder / "app-data" / "opencode" / "opencode.db") as connection:
+            session = connection.execute("SELECT id FROM session_v2 WHERE parent_id IS NULL ORDER BY time_created DESC LIMIT 1").fetchone()
+        if session is None:
+            raise RuntimeError("No first-turn OpenCode session to continue.")
+        first_events = [json.loads(line).get("part", {}) for line in stdout.splitlines() if line.startswith("{")]
+        first_calls = [part["tool"] for part in first_events if part.get("type") == "tool"]
+        first_tasks = json.loads(task(agent, "export"))
+        stdout, second_stderr, code = run_prompt([*command, "--session", session[0], "No later than Monday, that is."])
+        stderr += second_stderr
     elapsed = round(monotonic() - start, 2)
     if case != "sync_failure":
         task(observer, "sync")
@@ -243,7 +305,13 @@ def run_case(folder, case, options, zone):
     events = [json.loads(line).get("part", {}) for line in stdout.splitlines() if line.startswith("{")]
     calls = [part["tool"] for part in events if part.get("type") == "tool"]
     reply = " ".join(part["text"] for part in events if part.get("type") == "text")
-    result = grade(case, calls, reply, code, before, local, replica, day, zone)
+    if case == "dated_followup":
+        if code != 0:
+            result = "timeout" if code == 124 else "client error"
+        else:
+            result = grade_dated_followup(before, first_tasks, replica, local, events, reply, day - timedelta(days=1), zone, first_calls)
+    else:
+        result = grade(case, calls, reply, code, before, local, replica, day, zone)
     if result == "pass" and (case in REPORT_TOOLS or case == "sync_failure"):
         tool = "agenda" if case == "sync_failure" else case
         report = next(part for part in events if part.get("tool") == "taskscout_" + tool)
@@ -267,6 +335,7 @@ def run_case(folder, case, options, zone):
     return {
         "case": case, "seconds": elapsed, "result": result,
         "tools": calls, "reply": reply, "exit": code, "verified_replica": replica,
+        **({"first_tools": first_calls} if case == "dated_followup" and "first_calls" in locals() else {}),
         "initial_input_tokens": input_counts[0] if input_counts else None,
         "reasoning_tokens": sum((part.get("tokens", {}).get("reasoning") or 0) for part in events),
         **({"client_error": stderr[-1500:]} if code and stderr else {}),
@@ -283,7 +352,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--reasoning-effort", help="optional provider-specific API setting")
     parser.add_argument("--temperature", type=float, help="optional model temperature, matching its configured setting")
-    parser.add_argument("--profile", choices=("full", "taskscout"), default="full",
+    parser.add_argument("--profile", choices=("full", "taskscout", "build"), default="full",
                         help="full skill evaluation or focused TaskScout agent")
     parser.add_argument("--timezone", default="UTC")
     parser.add_argument("--mcp-python", default=sys.executable, help="Python executable with mcp installed")
@@ -306,7 +375,7 @@ def main():
     results = []
     with tempfile.TemporaryDirectory(prefix="taskscout-evaluation-") as directory:
         for repeat in range(1, options.repeats + 1):
-            for case in dict.fromkeys(options.case or CASES):
+            for case in dict.fromkeys(options.case or (["dated_followup"] if options.profile == "build" else [case for case in CASES if case != "dated_followup"])):
                 row = run_case(Path(directory) / f"{repeat}-{case}", case, options, zone)
                 results.append(dict(row, repeat=repeat))
                 print(f"{repeat} {case} {row['seconds']:.2f}s {row['result']}", file=sys.stderr, flush=True)

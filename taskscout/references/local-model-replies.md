@@ -29,3 +29,7 @@ python3 scripts/reply_filter.py serve --upstream http://127.0.0.1:1234/v1 --port
 Before changing OpenCode, probe the listener at `http://127.0.0.1:1236/v1` and verify a clean reply. Back up the OpenCode configuration, then merge `"settings": {"baseURL": "http://127.0.0.1:1236/v1"}` into the matching `providers.lmstudio.models.MODEL_ID` entry. Keep the provider’s default URL and other model settings. Reload OpenCode and verify the selected model with a disposable TaskScout fixture. Restore the previous model URL if validation fails.
 
 The listener must be running whenever the model uses that URL. Use your normal user-service manager if you want it to start at login. To revert, restore the previous model URL and reload OpenCode. The filter strips only the exact configured prefix in reply text and preserves tool calls and separate reasoning fields.
+
+## Verified confirmations
+
+For OpenCode models routed through the TaskScout loopback filter, append `--direct-taskscout-replies` to the `serve` command to display verified standalone TaskScout results directly. This applies to recognized single-task requests, timing-only follow-ups and standard reports with matching tool arguments and verified results. The filter returns the tool's exact `reply_to_user` as an ordinary assistant response without calling the model again. Compound requests, custom details, unresolved project questions, unmatched dates, and other uncertain turns continue through the model normally. Enable the option only on a trusted loopback filter. The filter makes no task writes.

@@ -40,6 +40,10 @@ Both models passed all 12 scenarios, including six exact rendered-report checks,
 
 The evaluator checks the selected tool, read-only report state, exact rendered replies (including sync failures), task references, saved task titles and dates, and replica consistency. Inferred titles may omit unnecessary articles, while explicitly supplied titles are checked exactly. The sync-failure case was retested after adding the explicit error response; Qwen’s timed deadline was rerun after clarifying inferred-title preferences. The displayed results are the latest single run for each scenario. Prompt-cache conditions were uncontrolled.
 
+## Build-agent deadline follow-up
+
+On 2026-12-19, Swift-Qwen4 passed the two-turn deadline regression in **11.8 seconds** using the Build agent and direct verified confirmations. The test rejects multiple project selections before writing, creates one undated task, and updates that same UUID with Monday’s local end-of-day deadline. The final reply matches the verified confirmation exactly. The earlier focused-agent benchmark results above are the latest measurements for those scenarios.
+
 ## Run your own evaluation
 
 [Run the bundled model evaluation](https://github.com/gridscoutnet/taskscout/blob/main/taskscout/references/model-evaluation.md) with `--profile taskscout` to test the focused agent on your local configuration. Use the same profile, cases and repeats when comparing models or runtime settings.

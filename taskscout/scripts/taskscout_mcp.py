@@ -19,9 +19,9 @@ from lookup_aliases import glossary_path, read_glossary
 
 mcp = FastMCP("taskscout", instructions=(
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
-    "Handle all requested task actions before replying. Use find_open then complete with "
+    "For a timing follow-up to a saved ordinary task, use update_timing with the verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
-    "For any report (including errors) or one successful write, the entire final answer is reply_to_user verbatim. Stop there. "
+    "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Never recalculate or reinterpret its verified local weekday and date. Stop there. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
     "When a new action is needed for a known existing task, create the new action first, then "
@@ -357,17 +357,20 @@ def label_choices() -> dict:
 
 
 def pending_label_selection(labels, no_auto_labels):
-    if labels is not None or no_auto_labels:
+    if no_auto_labels:
         return None
     choices = label_choices()
     if not choices.get("enabled"):
+        return None
+    projects = {entry["name"] for entry in choices.get("projects", [])}
+    if labels is not None and len(set(labels) & projects) <= 1:
         return None
     return {
         **choices,
         "status": "needs_labels",
         "message": (
             "No task was written. Call the same add tool again with the same task "
-            "details. In labels, copy the exact name field of one fitting project "
+            "details. Choose at most one project. In labels, copy the exact name field of one fitting project "
             "and any fitting tags. Pass labels: [] if none fit."
         ),
     }
@@ -589,6 +592,34 @@ def add_with_details(
     for label in labels or []:
         args.extend(["--labels", label])
     return run(WRITE, *args, "--", title, key="task", expected=dict)
+
+
+@mcp.tool()
+def update_timing(
+    uuid: UUID,
+    expected_title: str,
+    deadline_date: str = "",
+    deadline_time: str = "",
+    reminder_date: str = "",
+    reminder_time: str = "",
+    scheduled_date: str = "",
+    scheduled_time: str = "",
+) -> dict:
+    """Correct timing on one verified existing ordinary task; e.g. a user adds a deadline after creating it. Use its UUID and exact stored title. Pass only changed date fields, using named weekdays verbatim and local HH:MM when specified. Preserves all other fields. On success copy reply_to_user exactly."""
+    dates = (("--due", deadline_date, deadline_time), ("--wait", reminder_date, reminder_time),
+             ("--scheduled", scheduled_date, scheduled_time))
+    if not any(day for _, day, _ in dates) or any(clock and not day for _, day, clock in dates):
+        return {"status": "error", "message": "Provide at least one changed date; a clock time needs a date."}
+    zone = os.environ.get("TASKSCOUT_TIMEZONE")
+    if not zone:
+        return {"status": "error", "message": "TaskScout's local server time zone is not configured."}
+    args = ["modify", str(uuid), "--expect-title", expected_title, "--timezone", zone]
+    for flag, day, clock in dates:
+        if day:
+            args.extend([flag, day])
+        if clock:
+            args.extend([flag + "-time", clock])
+    return run(WRITE, *args, key="task", expected=dict)
 
 
 @mcp.tool()
