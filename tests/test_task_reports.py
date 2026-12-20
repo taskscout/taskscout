@@ -32,6 +32,19 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(grade_rendered_report({**payload, "reply_to_user": leaked}, leaked, [task]),
                          "missing or exposed task references")
 
+    def test_agenda_grade_requires_one_assistance_question(self):
+        task = {"description": "Review draft", "uuid": str(UUID(int=1))}
+        reply = "**Due today**\n\n- Review draft"
+        payload = {"status": "ok", "reply_to_user": reply, "agenda": {"Due today": [task]}}
+        offer = "\n\nWant me to review the draft for clarity?"
+        self.assertEqual(grade_rendered_report(payload, reply + offer, [task], agenda=True), "pass")
+        self.assertEqual(grade_rendered_report(payload, reply, [task], agenda=True),
+                         "missing or multiple agenda assistance questions")
+        self.assertEqual(grade_rendered_report(payload, reply + offer + " Or should I help with another task?",
+                                              [task], agenda=True), "missing or multiple agenda assistance questions")
+        empty = {"status": "ok", "reply_to_user": "No matching tasks.", "agenda": {}}
+        self.assertEqual(grade_rendered_report(empty, empty["reply_to_user"], [], agenda=True), "pass")
+
     def test_chain_grade_allows_read_only_label_preflight(self):
         first, second = str(UUID(int=1)), str(UUID(int=2))
         rows = [
@@ -716,7 +729,8 @@ class ReportTests(unittest.TestCase):
         weekly = self.report("weekly", "--render-report", "--someday-tag", "later")
         self.assertIn("`application` — done when: Application submitted", weekly["reply_to_user"])
         self.assertIn("Has `application` met its finish condition", weekly["reply_to_user"])
-        self.assertIn(weekly["wip_limit_prompt"]["question"], weekly["reply_to_user"])
+        self.assertNotIn(weekly["wip_limit_prompt"]["question"], weekly["reply_to_user"])
+        self.assertEqual(weekly["reply_to_user"].split("\n\n---\n\n")[1].count("?"), 1)
         self.assertEqual(weekly["reply_to_user"].count("\n\n---\n\n"), 1)
         self.assertEqual(weekly["review"]["Deferred until"][0]["uuid"], deferred)
         self.assertEqual(weekly["review"]["Overdue"][0]["uuid"], late)

@@ -221,6 +221,8 @@ def standalone_confirmation(request):
     if name in REPORTS:
         if payload.get("status") not in {"ok", "error"}:
             return None
+        if name == "taskscout_agenda" and payload.get("status") == "ok":
+            return None  # The model must provide the agenda assistance offer.
         return reply if report_scope_matches(name, clean_prompt(user), arguments) else None
     if name not in WRITES or payload.get("status") != "ok":
         return None

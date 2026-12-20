@@ -1,6 +1,6 @@
 # Local benchmarks
 
-TaskScout’s OpenCode evaluation runs synthetic requests against a disposable Taskwarrior database and checks results against a separate sync replica. Elapsed times include client startup, model processing, tool calls and the final reply. Report and timed-write checks also verify the exact script-generated response.
+TaskScout’s OpenCode evaluation runs synthetic requests against a disposable Taskwarrior database and checks results against a separate sync replica. Elapsed times include client startup, model processing, tool calls and the final reply. Report and timed-write checks also verify the exact script-generated response. The current agenda check additionally requires a single closing assistance question.
 
 ## Tested configurations
 
