@@ -72,7 +72,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [--all | --skill-only | --mcp-only] [access options]
 
-  --all         Install or update both the TaskScout skill and MCP server (default).
+  --all         Install or update both the TaskScout skill and MCP server (first-install default).
   --skill-only  Install or update the agent skill and its CLI helpers.
   --mcp-only    Install or update the standalone MCP server and register clients.
 
@@ -80,7 +80,7 @@ Usage: install.sh [--all | --skill-only | --mcp-only] [access options]
   --remote-method ssh|openai-tunnel    Choose the private direct MCP connection.
   --ssh-destination USER@HOST          Remember the SSH destination or host alias.
   --reconfigure                       Ask again about remote access.
-  --non-interactive                    Reuse saved choices or local defaults.
+  --non-interactive                    Reuse saved component and access choices or first-install defaults.
 EOF
 }
 
@@ -93,12 +93,33 @@ load_preferences() {
   if [[ -f "$file" ]]; then
     while IFS='=' read -r key value; do
       case "$key" in
+        components) saved_components="$value" ;;
         access) access_choice="$value" ;;
         remote_method) remote_method="$value" ;;
         ssh_destination) ssh_destination="$value" ;;
       esac
     done < "$file"
   fi
+}
+
+ask_components() {
+  local default=1 answer
+  case "$mode" in
+    --skill-only) default=2 ;;
+    --mcp-only) default=3 ;;
+  esac
+  printf '\nWhich TaskScout components would you like to install or update?\n' >&3
+  printf '  1. Both the skill and MCP server\n  2. Skill only\n  3. MCP server only\n' >&3
+  while true; do
+    printf 'Choose [1-3, default %s]: ' "$default" >&3
+    read -r answer <&3 || return 1
+    case "${answer:-$default}" in
+      1) mode=--all; return 0 ;;
+      2) mode=--skill-only; return 0 ;;
+      3) mode=--mcp-only; return 0 ;;
+      *) printf 'Enter 1, 2, or 3.\n' >&3 ;;
+    esac
+  done
 }
 
 ask_access() {
@@ -140,12 +161,8 @@ ask_remote_method() {
 }
 
 choose_access() {
-  local file="$1" requested_access="$2" requested_method="$3" requested_destination="$4"
-  local reconfigure="$5" non_interactive="$6" interactive=false answer
-  load_preferences "$file"
-  if [[ "$non_interactive" == false && ( -t 1 || -t 2 ) ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
-    interactive=true
-  fi
+  local requested_access="$1" requested_method="$2" requested_destination="$3"
+  local reconfigure="$4" interactive="$5" previous_method="$remote_method" answer
   if [[ -n "$requested_access" ]]; then
     access_choice="$requested_access"
   elif [[ "$reconfigure" == true || -z "$access_choice" ]]; then
@@ -182,7 +199,7 @@ choose_access() {
         ssh)
           if [[ -n "$requested_destination" ]]; then
             ssh_destination="$requested_destination"
-          elif [[ "$interactive" == true && ( "$reconfigure" == true || ! -f "$file" ||
+          elif [[ "$interactive" == true && ( "$reconfigure" == true || "$previous_method" != ssh ||
                  ( "$requested_access" == direct && -z "$ssh_destination" ) ) ]]; then
             printf 'SSH destination (user@host or alias; optional) [%s]: ' "$ssh_destination" >&3
             read -r answer <&3 || return 1
@@ -211,22 +228,19 @@ choose_access() {
       return 1
       ;;
   esac
-  if [[ "$interactive" == true ]]; then
-    exec 3>&-
-  fi
 }
 
 save_preferences() {
   local file="$1" pending
   mkdir -p "$(dirname "$file")"
   pending=$(mktemp "$(dirname "$file")/.installer-choices.XXXXXXXX")
-  printf 'access=%s\nremote_method=%s\nssh_destination=%s\n' \
-    "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
+  printf 'components=%s\naccess=%s\nremote_method=%s\nssh_destination=%s\n' \
+    "${mode#--}" "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
   if ! mv -f "$pending" "$file"; then
     rm -f "$pending"
     return 1
   fi
-  printf 'Installer choices saved at %s. Use --reconfigure to change them.\n' "$file"
+  printf 'Installer choices saved at %s.\n' "$file"
 }
 
 stage_remote_launcher() {
@@ -331,8 +345,8 @@ stage_mcp() {
 }
 
 install_taskscout() {
-  local mode=--all requested_access="" requested_method="" requested_destination=""
-  local reconfigure=false non_interactive=false
+  local mode="" requested_access="" requested_method="" requested_destination=""
+  local reconfigure=false non_interactive=false interactive=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --all|--skill-only|--mcp-only) mode="$1"; shift ;;
@@ -355,11 +369,6 @@ install_taskscout() {
       *) usage >&2; return 1 ;;
     esac
   done
-  if [[ "$mode" == --skill-only && ( -n "$requested_access$requested_method$requested_destination" || "$reconfigure" == true ) ]]; then
-    printf 'Access choices apply to the TaskScout MCP installation.\n' >&2
-    return 1
-  fi
-
   local skills_dir="$HOME/.agents/skills"
   local skill_destination="$skills_dir/taskscout"
   local mcp_parent="${XDG_DATA_HOME:-$HOME/.local/share}/taskscout"
@@ -367,14 +376,43 @@ install_taskscout() {
   local repository="https://github.com/jeremyreeder/taskscout"
   local ref revision downloaded_revision
   local preferences="${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf"
-  local access_choice="" remote_method="" ssh_destination=""
+  local saved_components="" access_choice="" remote_method="" ssh_destination=""
+
+  load_preferences "$preferences"
+  if [[ "$non_interactive" == false && ( -t 0 || -t 1 || -t 2 ) ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
+    interactive=true
+  fi
+  if [[ -z "$mode" ]]; then
+    case "$saved_components" in
+      all|skill-only|mcp-only) mode="--$saved_components" ;;
+      "")
+        mode=--all
+        if [[ -f "$skill_destination/SKILL.md" && ! -f "$mcp_destination/scripts/taskscout_mcp.py" ]]; then
+          mode=--skill-only
+        elif [[ ! -f "$skill_destination/SKILL.md" && -f "$mcp_destination/scripts/taskscout_mcp.py" ]]; then
+          mode=--mcp-only
+        fi
+        ;;
+      *) printf 'Invalid saved component selection. Use --all, --skill-only, or --mcp-only.\n' >&2; return 1 ;;
+    esac
+    if [[ "$interactive" == true ]]; then
+      ask_components
+    fi
+  fi
+  if [[ "$mode" == --skill-only && -n "$requested_access$requested_method$requested_destination" ]]; then
+    printf 'Access choices apply to the TaskScout MCP installation.\n' >&2
+    return 1
+  fi
 
   if [[ "$mode" != --mcp-only ]]; then
     check_destination "$skill_destination" SKILL.md
   fi
   if [[ "$mode" != --skill-only ]]; then
     check_destination "$mcp_destination" scripts/taskscout_mcp.py
-    choose_access "$preferences" "$requested_access" "$requested_method" "$requested_destination" "$reconfigure" "$non_interactive"
+    choose_access "$requested_access" "$requested_method" "$requested_destination" "$reconfigure" "$interactive"
+  fi
+  if [[ "$interactive" == true ]]; then
+    exec 3>&-
   fi
 
   if ! command -v git >/dev/null 2>&1; then
@@ -419,7 +457,9 @@ install_taskscout() {
   fi
   if [[ "$mode" != --skill-only ]]; then
     configure_mcp_clients "$mcp_destination"
-    save_preferences "$preferences"
+  fi
+  save_preferences "$preferences"
+  if [[ "$mode" != --skill-only ]]; then
     show_access_setup "$mcp_destination"
   fi
   printf 'Start a new chat or restart your client to use the installed components.\n'

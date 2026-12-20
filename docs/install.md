@@ -1,12 +1,12 @@
 # Install TaskScout
 
-With Git installed, run this command to install or update both TaskScout components on macOS or Linux.
+With Git installed, run this command to install or update TaskScout on macOS or Linux.
 
 ```sh
 curl -fsSL https://taskscout.gridscout.net/install.sh | bash
 ```
 
-On the first interactive installation, the installer asks how you intend to access TaskScout. It remembers this choice for later upgrades. An unattended first installation uses local access, with both components installed.
+The interactive installer asks which components to install or update, defaulting to both on first installation and to the previous selection on upgrades. If you install the MCP server for the first time, it also asks how you intend to access TaskScout. Press Enter at any prompt to accept its displayed default. An unattended first installation uses local access, with both components installed.
 
 ## Install either component independently
 
@@ -92,7 +92,7 @@ Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#runnin
 
 Run the same command or select `--skill-only` or `--mcp-only` to update one component independently. Each installed component has its own revision and backup. Your Taskwarrior data, sync settings, and private metadata stay in place.
 
-The installer stores non-secret access choices in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. Subsequent MCP installations reuse them. Use `--reconfigure` in a terminal to choose again, or provide explicit access options as shown above. Use `--non-interactive` for an unattended upgrade that uses the saved choices (or local access on first install).
+The installer stores the component selection and non-secret access choices in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. Use `--all`, `--skill-only`, or `--mcp-only` to select components without a prompt. Each successful installation remembers that selection for the next upgrade. Components outside the selection remain installed. Subsequent MCP installations reuse the access choices. Use `--reconfigure` in a terminal to revisit access settings, or provide explicit access options as shown above. Use `--non-interactive` for an unattended upgrade that uses the saved choices.
 
 SSH keys, passwords, and tunnel credentials are maintained by the connection provider. To discontinue an independently configured remote connection, revoke or stop it through that provider.
 
