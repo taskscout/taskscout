@@ -60,9 +60,6 @@ Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#runnin
 
 Run the same command or select `--skill-only` or `--mcp-only` to update one component independently. Each installed component has its own revision and backup. Your Taskwarrior data, sync settings, and private metadata stay in place.
 
-When upgrading an older combined installation, the installer preserves the previously installed MCP server on a skill-only update. Existing clients that reference the MCP entry point inside the skill continue to work through a compatibility link. New client registrations use the standalone server path.
-
-
 ## Check the installed revision
 
 The installer records the full Git commit separately for each component:

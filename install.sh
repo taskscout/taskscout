@@ -126,35 +126,6 @@ stage_mcp() {
   fi
 }
 
-link_legacy_mcp() {
-  local skill="$1" server="$2" entry="$1/scripts/taskscout_mcp.py"
-  # Migrate installer-managed skill directories and preserve custom links.
-  if [[ -L "$skill" || ! -f "$skill/REVISION" || ! -d "$skill/scripts" ]]; then
-    return 0
-  fi
-  if [[ -L "$entry" ]]; then
-    if [[ "$entry" -ef "$server" ]]; then
-      return 0
-    fi
-    printf 'A custom MCP link at %s was left in place.\n' "$entry" >&2
-    return 0
-  fi
-  local backup=""
-  if [[ -e "$entry" ]]; then
-    backup=$(mktemp -d "$(dirname "$(dirname "$skill")")/.taskscout-mcp-backup.XXXXXXXX")
-    mv "$entry" "$backup/taskscout_mcp.py"
-  fi
-  if ! ln -s "$server" "$entry"; then
-    if [[ -n "$backup" ]]; then
-      mv "$backup/taskscout_mcp.py" "$entry"
-    fi
-    return 1
-  fi
-  if [[ -n "$backup" ]]; then
-    printf 'Previous MCP entry point saved at %s/taskscout_mcp.py.\n' "$backup"
-  fi
-}
-
 install_taskscout() {
   local mode="${1:---all}"
   if [[ $# -gt 1 ]]; then
@@ -173,7 +144,6 @@ install_taskscout() {
   local skill_destination="$skills_dir/taskscout"
   local mcp_parent="${XDG_DATA_HOME:-$HOME/.local/share}/taskscout"
   local mcp_destination="$mcp_parent/mcp"
-  local server="$mcp_destination/scripts/taskscout_mcp.py"
   local repository="https://github.com/jeremyreeder/taskscout"
   local ref revision downloaded_revision
 
@@ -214,25 +184,12 @@ install_taskscout() {
   if [[ "$mode" != --skill-only ]]; then
     stage_mcp "$staged_source" "$staging/mcp"
     replace_component "$staging/mcp" "$mcp_destination" "$mcp_parent" "TaskScout MCP $revision"
-  elif [[ ! -f "$server" && -f "$skill_destination/REVISION" &&
-           -f "$skill_destination/scripts/taskscout_mcp.py" &&
-           ! -L "$skill_destination/scripts/taskscout_mcp.py" ]]; then
-    # Preserve the MCP version of a legacy combined install when updating its
-    # skill independently. Existing clients retain their legacy entry point.
-    check_destination "$mcp_destination" scripts/taskscout_mcp.py
-    stage_mcp "$skill_destination" "$staging/mcp"
-    replace_component "$staging/mcp" "$mcp_destination" "$mcp_parent" "Existing TaskScout MCP"
   fi
 
   if [[ "$mode" != --mcp-only ]]; then
     rm "$staged_source/scripts/taskscout_mcp.py"
-    if [[ -f "$server" ]]; then
-      ln -s "$server" "$staged_source/scripts/taskscout_mcp.py"
-    fi
     replace_component "$staged_source" "$skill_destination" "$skills_dir/.." "TaskScout Skill $revision"
     configure_skill_clients "$skill_destination"
-  elif [[ -f "$server" ]]; then
-    link_legacy_mcp "$skill_destination" "$server"
   fi
   if [[ "$mode" != --skill-only ]]; then
     configure_mcp_clients "$mcp_destination"

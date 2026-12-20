@@ -46,7 +46,7 @@ class ComponentInstallTests(unittest.TestCase):
         self.skill = self.home / ".agents" / "skills" / "taskscout"
         self.mcp = self.data / "taskscout" / "mcp"
         self.server = self.mcp / "scripts" / "taskscout_mcp.py"
-        self.legacy = self.skill / "scripts" / "taskscout_mcp.py"
+        self.skill_mcp = self.skill / "scripts" / "taskscout_mcp.py"
         self.log = self.home / "registrations.log"
         self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.data),
                         XDG_CONFIG_HOME=str(self.home / "config"),
@@ -88,7 +88,7 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual((self.skill / "REVISION").read_text().strip(), self.revision)
         self.assertTrue((self.skill / "scripts" / "task_reports.py").is_file())
         self.assertTrue((self.home / "claude" / "skills" / "taskscout").is_symlink())
-        self.assertFalse(self.legacy.exists())
+        self.assertFalse(self.skill_mcp.exists())
         self.assertFalse(self.mcp.exists())
         self.assertFalse(self.log.exists())
         self.assertFalse((self.home / "config" / "opencode").exists())
@@ -109,42 +109,27 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
 
     def test_combined_and_independent_updates_preserve_other_component(self):
         self.install()
-        self.assertEqual(self.legacy.resolve(), self.server)
+        self.assertFalse(self.skill_mcp.exists())
+        self.assertEqual((self.skill / "REVISION").read_text().strip(), self.revision)
+        self.assertEqual((self.mcp / "REVISION").read_text().strip(), self.revision)
+        self.assertTrue(self.server.is_file())
+        evaluator_path = subprocess.check_output(
+            [sys.executable, "-B", "-c",
+             "from pathlib import Path; from evaluate_model import mcp_script_path; "
+             "print(mcp_script_path(Path.cwd().parent))"],
+            cwd=self.skill / "scripts", env=self.env, text=True).strip()
+        self.assertEqual(evaluator_path, str(self.server))
         (self.skill / "custom-file").write_text("skill")
         (self.mcp / "custom-file").write_text("server")
         self.install("--mcp-only")
         self.assertEqual((self.skill / "custom-file").read_text(), "skill")
         self.assertFalse((self.mcp / "custom-file").exists())
-        self.assertEqual(self.legacy.resolve(), self.server)
+        self.assertFalse(self.skill_mcp.exists())
         (self.mcp / "custom-file").write_text("server")
         self.install("--skill-only")
         self.assertEqual((self.mcp / "custom-file").read_text(), "server")
         self.assertFalse((self.skill / "custom-file").exists())
-        self.assertEqual(self.legacy.resolve(), self.server)
-
-    def test_skill_only_upgrade_preserves_legacy_mcp_version(self):
-        shutil.copytree(self.repo / "taskscout", self.skill)
-        (self.skill / "REVISION").write_text("legacy\n")
-        original_server = self.legacy.read_bytes() + b"\n# Legacy local server\n"
-        self.legacy.write_bytes(original_server)
-        self.install("--skill-only")
-        self.assertEqual((self.skill / "REVISION").read_text().strip(), self.revision)
-        self.assertEqual((self.mcp / "REVISION").read_text(), "legacy\n")
-        self.assertEqual(self.server.read_bytes(), original_server)
-        self.assertEqual(self.legacy.resolve(), self.server)
-        self.assertFalse(self.log.exists())
-        self.install("--mcp-only")
-        self.assertEqual((self.mcp / "REVISION").read_text().strip(), self.revision)
-        self.assertEqual(self.legacy.resolve(), self.server)
-
-    def test_mcp_only_upgrade_migrates_existing_entry_point(self):
-        shutil.copytree(self.repo / "taskscout", self.skill)
-        (self.skill / "REVISION").write_text("legacy\n")
-        self.install("--mcp-only")
-        self.assertEqual((self.skill / "REVISION").read_text(), "legacy\n")
-        self.assertEqual(self.legacy.resolve(), self.server)
-        self.assertTrue(list((self.home / ".agents").glob(".taskscout-mcp-backup.*/taskscout_mcp.py")))
-
+        self.assertFalse(self.skill_mcp.exists())
 
 if __name__ == "__main__":
     unittest.main()
