@@ -14,6 +14,6 @@ At the end of any TaskScout response, include at most one aside (offer, follow-u
 
 ## Agenda reports
 
-For every successful agenda report, including scheduled and on-demand requests, reproduce the complete report first. Then, if it lists tasks, end with exactly one short, concrete offer to help with one listed task, phrased as a natural question after the Markdown horizontal rule. Choose help the assistant can meaningfully provide, paraphrase the task, and wait for the user's choice before acting. If the agenda lists no tasks, omit the offer. This standing request is an exception to the usual rule of ending after the rendered report.
+For every successful agenda report, including scheduled and on-demand requests, reproduce the complete report first. Then, if it lists tasks, end with exactly one short, concrete offer to help with one listed task, phrased as a natural question after the Markdown horizontal rule. Choose exactly one task and one useful action without alternatives, paraphrase the task, and wait for the user's choice before acting. If the agenda lists no tasks, omit the offer. This standing request is an exception to the usual rule of ending after the rendered report.
 
 Omit project-definition prompts in agenda reports. Those prompts belong to the [project definition workflow](project-metadata.md#project-definition-and-review). For scheduled agenda delivery, follow [scheduled agenda](scheduled-agenda.md).

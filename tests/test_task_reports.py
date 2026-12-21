@@ -47,6 +47,23 @@ class EvaluationTests(unittest.TestCase):
         empty = {"status": "ok", "reply_to_user": "No matching tasks.", "agenda": {}}
         self.assertEqual(grade_rendered_report(empty, empty["reply_to_user"], [], agenda=True), "pass")
 
+    def test_agenda_grade_rejects_multiple_tasks_in_one_question(self):
+        tasks = [
+            {"description": "Print the drawer divider", "uuid": str(UUID(int=1))},
+            {"description": "Plan the holiday calendar", "uuid": str(UUID(int=2))},
+        ]
+        reply = "**Due today**\n\n- Print the drawer divider\n- Plan the holiday calendar"
+        payload = {"status": "ok", "reply_to_user": reply, "agenda": {"Due today": tasks}}
+        for question in (
+            "Want me to help knock out any of today's due tasks — like checking what printing the divider needs, or setting up a plan for the holiday calendar?",
+            "Want me to check requirements for printing the divider or plan the calendar?",
+            "Can I help you print the drawer divider and plan the holiday calendar?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(grade_rendered_report(payload, reply + "\n\n---\n\n" + question, tasks, agenda=True),
+                                 "multiple agenda assistance options")
+        self.assertEqual(grade_rendered_report(payload, reply + "\n\n---\n\nWant me to check the divider's printing requirements?", tasks, agenda=True), "pass")
+
     def test_chain_grade_allows_read_only_label_preflight(self):
         first, second = str(UUID(int=1)), str(UUID(int=2))
         rows = [
