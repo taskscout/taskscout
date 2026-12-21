@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from task_reports import render_agenda, rotating_overdue
 from write_task import validate_iteration_change
-from task_dates import display_iteration_rule, display_task_dates, TASK_TIMESTAMP
+from task_dates import display_iteration_rule, display_task_dates, display_timestamp, TASK_TIMESTAMP
 from zoneinfo import ZoneInfo
 from evaluate_model import grade, grade_rendered_report
 
@@ -76,6 +76,8 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(display_iteration_rule(task["iter"], zone), "FREQ=DAILY;UNTIL=2026-12-24T23:59:59")
         self.assertEqual(display_task_dates({"due": "20261221T160000Z"}, zone)["due"], "2026-12-21T09:00")
         self.assertEqual(display_task_dates({"due": "2026-12-21T00:00:00-07:00"}, zone)["due"], "2026-12-21")
+        self.assertEqual(display_timestamp("00:00:00", zone), "00:00")
+        self.assertEqual(display_timestamp("00:00:01", zone), "00:00:01")
 
     def test_chain_grade_allows_read_only_label_preflight(self):
         first, second = str(UUID(int=1)), str(UUID(int=2))
