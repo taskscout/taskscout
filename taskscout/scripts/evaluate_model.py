@@ -164,6 +164,9 @@ def grade_rendered_report(payload, reply, before, *, agenda=False):
         aside = suffix.removeprefix(separator)
         if not suffix.startswith(separator) or not aside.strip().endswith("?") or aside.count("?") != 1 or "\n\n" in aside.strip():
             return "missing or multiple agenda assistance questions"
+        mentioned = sum(row["uuid"] in expected and row["description"].casefold() in aside.casefold() for row in before)
+        if mentioned > 1 or re.search(r"\b(?:or|either|any of|which of)\b", aside, flags=re.IGNORECASE):
+            return "multiple agenda assistance options"
     elif visible != verified_reply:
         return ("unsolicited report follow-up" if visible.startswith(verified_reply)
                 else "report differs from rendered text")

@@ -17,7 +17,7 @@ AUTOMATIONS = "/api/experimental/automation"
 PROMPT = (
     "Use TaskScout to show my complete agenda for today. If any tasks are listed, add a Markdown "
     "horizontal rule (--- with blank lines on both sides), followed by exactly one specific, "
-    "practical offer to help with a listed task. Wait for my "
+    "practical offer to help with exactly one listed task, without alternatives. Wait for my "
     "choice before acting."
 )
 PHONE_MARKER = "[notify-phone]"
