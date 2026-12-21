@@ -20,7 +20,6 @@ PROMPT = (
     "practical offer to help with exactly one listed task, without alternatives. Wait for my "
     "choice before acting."
 )
-PHONE_MARKER = "[notify-phone]"
 
 
 def daily_trigger(clock, timezone):
@@ -93,13 +92,11 @@ def phone_route(call, directory, session):
                 levels.add(level)
     if "all" in levels:
         return "native"
-    if "attention" in levels and "scheduled-phone-alerts" in active:
-        return "attention"
     if ios_plugin:
         # A new agenda session can be paired only after it exists in the app.
         return "ios-setup"
     if "attention" in levels:
-        raise RuntimeError("Enable all notifications in OpenCode Mobile or load the optional scheduled-phone-alerts plugin for attention-only delivery.")
+        raise RuntimeError("Enable all activity notifications in OpenCode Mobile to receive scheduled agenda completion alerts.")
     raise RuntimeError("No paired, enabled phone can receive agenda alerts. Check OpenCode Mobile notification settings.")
 
 
@@ -147,16 +144,7 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
         raise RuntimeError("The agenda session could not be verified as a local Tasks session.")
     session_id = session["id"]
     prompt = existing["action"]["prompt"] if existing else PROMPT
-    lines = prompt.strip().splitlines()
-    marked = lines[-1].strip() == PHONE_MARKER
-    if marked:
-        lines.pop()
-    if notify_phone is None:
-        notify_phone = marked or ios_notification_enabled(session)
-    prompt = "\n".join(lines).rstrip()
-    route = phone_route(call, directory, session) if notify_phone else None
-    if route == "attention":
-        prompt += "\n" + PHONE_MARKER
+    route = phone_route(call, directory, session) if notify_phone or ios_notification_enabled(session) else None
     action = {"type": "prompt", "prompt": prompt, "to": {"session": session_id}}
     payload = {"trigger": trigger, "action": action}
     if existing:
@@ -179,7 +167,7 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
         "cron": saved["trigger"]["cron"],
         "timezone": saved["tz"],
         "nextDueAt": saved.get("nextDueAt"),
-        "phoneNotifications": route in ("ios", "native", "attention"),
+        "phoneNotifications": route in ("ios", "native"),
         "phoneNotificationRoute": route,
         **({"phoneNotificationSetup": "Open the saved agenda session in OpenCode on your iPhone, enable Always Notify, then rerun with --notify-phone and verify delivery."}
            if route == "ios-setup" else {}),
@@ -193,12 +181,8 @@ def main():
     parser.add_argument("--name", default="Daily TaskScout agenda", help="unique automation name")
     parser.add_argument("--directory", type=Path, default=Path.home())
     parser.add_argument("--opencode", default="opencode", help="OpenCode CLI executable")
-    notifications = parser.add_mutually_exclusive_group()
-    notifications.add_argument("--notify-phone", dest="notify_phone", action="store_true",
-                               help="use the configured official mobile notification route or optional attention alerts")
-    notifications.add_argument("--no-phone-notification", dest="notify_phone", action="store_false",
-                               help="remove the optional attention-alert marker; manage native notifications in the app")
-    parser.set_defaults(notify_phone=None)
+    parser.add_argument("--notify-phone", action="store_true",
+                        help="check the official OpenCode Mobile completion notification setup")
     args = parser.parse_args()
     try:
         executable = shutil.which(args.opencode)
