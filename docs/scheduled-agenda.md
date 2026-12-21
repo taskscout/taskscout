@@ -10,7 +10,7 @@ Choose your own time and notification preference. If you ask for a daily report 
 
 Your agent will help select an appropriate scheduler for your installation. The scheduled agent needs access to the same Taskwarrior data and settings you use for ordinary TaskScout requests. Keep the host available when your tools run locally.
 
-- **OpenCode 2:** Ask Build to configure the automation and its notification options. The scheduled prompt runs in a dedicated **Tasks** session. TaskScout also includes a phone notification plugin for compatible [OpenCode mobile connections](install.md#use-taskscout-from-your-phone).
+- **OpenCode 2:** Ask Build to configure the automation and its notification options. The scheduled prompt runs in a dedicated **Tasks** session. For the official [OpenCode Mobile app](install.md#use-taskscout-from-your-phone), allow notifications. On iPhone, use the app’s **Notifications** settings to set up its notification plugin, then turn on **Always Notify** for the agenda session. On Android, enable completion notifications in the app’s server notification settings.
 - **Codex or ChatGPT:** Ask your client to schedule a daily local task with access to TaskScout and enable completion notifications for your device. Use its Scheduled view to manage reports.
 - **Claude Code or another agent:** Use the client's local scheduler where available. Your agent can help with an operating system scheduler and a supported notification channel when necessary.
 

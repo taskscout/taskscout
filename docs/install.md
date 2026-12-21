@@ -42,7 +42,13 @@ Once TaskScout is working, you can [set up a daily agenda with notifications](sc
 
 <div class="setup-or">OR</div>
 
-**OpenCode.** Run OpenCode on your computer and connect from your phone with the third-party app **Unofficial OpenCode Client**. [App Store](https://apps.apple.com/app/id6799246544) · [Google Play](https://play.google.com/store/apps/details?id=dev.opencode.mobile)
+**OpenCode.** Install the official [OpenCode Mobile app](https://opencode.ai/mobile) on iPhone or Android. On the computer running OpenCode 2 and TaskScout, run:
+
+```sh
+opencode pair --remote
+```
+
+Scan the one-time QR code in the app or paste the pairing link. OpenTunnel provides remote access from outside your home network. Keep OpenCode running on the computer, and choose the **Tasks** agent in the mobile app. For local-network-only pairing, see the [official mobile setup guide](https://opencode.ai/mobile).
 
 ## Access TaskScout remotely
 

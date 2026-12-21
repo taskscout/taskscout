@@ -262,7 +262,8 @@ show_access_setup() {
       printf 'Access choice: remote access through your AI client.\n'
       printf 'Pair your device with the local agent using its supported remote connection.\n'
       if command -v opencode >/dev/null 2>&1; then
-        printf 'OpenCode: use opencode pair to obtain a connection link.\n'
+        printf 'OpenCode 2: install the official OpenCode Mobile app (https://opencode.ai/mobile).\n'
+        printf 'Run opencode pair --remote, then scan the QR code or paste the link in the app.\n'
       fi
       if command -v codex >/dev/null 2>&1; then
         printf 'Codex: connect to this computer from Remote in the ChatGPT app.\n'
