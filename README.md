@@ -2,7 +2,7 @@
 
 Task management in AI chat, built on Taskwarrior. No Taskwarrior experience needed.
 
-[Documentation](https://taskscout.gridscout.net/) · [Install](docs/install.md) · [Update](docs/install.md#update-taskscout) · [Skill](taskscout/SKILL.md)
+[Documentation](https://taskscout.org/) · [Install](docs/install.md) · [Update](docs/install.md#update-taskscout) · [Skill](taskscout/SKILL.md)
 
 ## Components
 

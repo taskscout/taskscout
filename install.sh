@@ -270,7 +270,7 @@ show_access_setup() {
       if command -v claude >/dev/null 2>&1; then
         printf 'Claude Code: use Remote Control from a local session.\n'
       fi
-      printf 'See https://taskscout.gridscout.net/install/#access-taskscout-remotely\n'
+      printf 'See https://taskscout.org/install/#access-taskscout-remotely\n'
       ;;
     direct)
       launcher="$destination/bin/taskscout-mcp"
@@ -291,7 +291,7 @@ show_access_setup() {
         printf '  tunnel-client run --profile taskscout\n'
         printf 'For an existing connection, restart your configured tunnel client after updating.\n'
       fi
-      printf 'Connection setup and verification: https://taskscout.gridscout.net/install/#access-taskscout-remotely\n'
+      printf 'Connection setup and verification: https://taskscout.org/install/#access-taskscout-remotely\n'
       ;;
   esac
 }
