@@ -3,7 +3,7 @@
 With Git installed, run this command to install or update TaskScout on macOS or Linux.
 
 ```sh
-curl -fsSL https://taskscout.gridscout.net/install.sh | bash
+curl -fsSL https://taskscout.org/install.sh | bash
 ```
 
 The interactive installer asks which components to install or update, defaulting to both on first installation and to the previous selection on upgrades. If you install the MCP server for the first time, it also asks how you intend to access TaskScout. Press Enter at any prompt to accept its displayed default. An unattended first installation uses local access, with both components installed.
@@ -13,7 +13,7 @@ The interactive installer asks which components to install or update, defaulting
 The **TaskScout Skill** provides agent instructions, workflows, and Taskwarrior CLI helpers. Install it without registering an MCP server:
 
 ```sh
-curl -fsSL https://taskscout.gridscout.net/install.sh | bash -s -- --skill-only
+curl -fsSL https://taskscout.org/install.sh | bash -s -- --skill-only
 ```
 
 The skill installs in `~/.agents/skills/taskscout`, a shared location that Codex, OpenCode, and other agents support. [Codex skill locations](https://developers.openai.com/api/reference/cli) · [OpenCode skill locations](https://opencode.ai/docs/skills/)
@@ -23,7 +23,7 @@ When the installer finds Claude Code on your PATH, it links the installed skill 
 The **TaskScout MCP** server exposes Taskwarrior tools to MCP clients. Install it without installing the skill:
 
 ```sh
-curl -fsSL https://taskscout.gridscout.net/install.sh | bash -s -- --mcp-only
+curl -fsSL https://taskscout.org/install.sh | bash -s -- --mcp-only
 ```
 
 The server installs in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp`, with its own runtime helpers and client instructions. It can use an existing Taskwarrior installation independently of the skill.
@@ -55,7 +55,7 @@ Choose the access option that fits your setup:
 For direct access with SSH, first establish a trusted SSH connection to the Taskwarrior host from the other computer. When you choose SSH, the installer displays a command suitable for a stdio MCP client, using your chosen destination and the installed launcher.
 
 ```sh
-curl -fsSL https://taskscout.gridscout.net/install.sh | bash -s -- \
+curl -fsSL https://taskscout.org/install.sh | bash -s -- \
   --access direct --remote-method ssh --ssh-destination user@workstation
 ```
 
@@ -64,7 +64,7 @@ Use a reachable SSH host or alias, verify its host key, and arrange noninteracti
 For supported OpenAI clients, choose a private Secure MCP Tunnel:
 
 ```sh
-curl -fsSL https://taskscout.gridscout.net/install.sh | bash -s -- \
+curl -fsSL https://taskscout.org/install.sh | bash -s -- \
   --access direct --remote-method openai-tunnel
 ```
 
