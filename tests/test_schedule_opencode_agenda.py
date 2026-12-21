@@ -7,7 +7,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from schedule_opencode_agenda import AUTOMATIONS, PHONE_MARKER, daily_trigger, schedule_agenda
+from schedule_opencode_agenda import AUTOMATIONS, PROMPT, daily_trigger, schedule_agenda
 
 
 class OpenCodeAPI:
@@ -17,9 +17,8 @@ class OpenCodeAPI:
         self.sessions = {}
         self.session_creates = 0
         self.phone_enabled = True
-        self.plugin_enabled = True
         self.ios_plugin_enabled = False
-        self.phone_level = "attention"
+        self.phone_level = "all"
         self.push_checks = 0
         self.push_api_available = True
         self.tasks_agent = True
@@ -31,12 +30,7 @@ class OpenCodeAPI:
         if route.startswith("/api/mcp?"):
             return [{"name": "taskscout", "status": {"status": "connected"}}] if self.mcp_connected else []
         if route.startswith("/api/plugin?"):
-            plugins = []
-            if self.plugin_enabled:
-                plugins.append({"id": "scheduled-phone-alerts", "state": {"status": "active"}})
-            if self.ios_plugin_enabled:
-                plugins.append({"id": "opencode-notify-callback", "state": {"status": "active"}})
-            return plugins
+            return [{"id": "opencode-notify-callback", "state": {"status": "active"}}] if self.ios_plugin_enabled else []
         if route == "/api/experimental/push":
             self.push_checks += 1
             if not self.push_api_available:
@@ -98,17 +92,16 @@ class ScheduledAgendaTests(unittest.TestCase):
         self.assertEqual(result["agent"], "Tasks")
         self.assertEqual(self.api.sessions[result["sessionID"]]["agent"], "Tasks")
         self.assertEqual(automation["action"]["to"]["session"], result["sessionID"])
-        self.assertTrue(automation["action"]["prompt"].endswith("\n" + PHONE_MARKER))
-        revised = self.schedule(trigger=daily_trigger("07:00", "America/Boise"))
+        self.assertEqual(automation["action"]["prompt"], PROMPT)
+        self.assertEqual(result["phoneNotificationRoute"], "native")
+        revised = self.schedule(True, trigger=daily_trigger("07:00", "America/Boise"))
         self.assertEqual(len(self.api.automations), 1)
         self.assertEqual(self.api.session_creates, 1)
         self.assertEqual(revised["automationID"], result["automationID"])
         self.assertEqual(revised["sessionID"], result["sessionID"])
         self.assertEqual(revised["cron"], "0 7 * * *")
         self.assertTrue(revised["phoneNotifications"])
-        self.assertEqual(automation["action"]["prompt"].count(PHONE_MARKER), 1)
-        self.schedule(False)
-        self.assertNotIn(PHONE_MARKER, automation["action"]["prompt"])
+        self.assertEqual(automation["action"]["prompt"], PROMPT)
 
     def test_does_not_switch_an_unrelated_build_session(self):
         self.api.sessions["ses_build"] = {
@@ -126,12 +119,12 @@ class ScheduledAgendaTests(unittest.TestCase):
         self.assertEqual(self.api.sessions["ses_build"]["agent"], "build")
         self.assertEqual(self.api.sessions[result["sessionID"]]["agent"], "Tasks")
 
-    def test_requires_a_loaded_plugin_and_enabled_phone_when_requested(self):
-        self.api.plugin_enabled = False
-        with self.assertRaisesRegex(RuntimeError, "plugin"):
+    def test_requires_all_activity_or_iphone_notifications_when_requested(self):
+        self.api.phone_level = "attention"
+        with self.assertRaisesRegex(RuntimeError, "Enable all activity notifications"):
             self.schedule(True)
         self.assertFalse(self.api.automations)
-        self.api.plugin_enabled = True
+        self.api.phone_level = "all"
         self.api.phone_enabled = False
         with self.assertRaisesRegex(RuntimeError, "paired"):
             self.schedule(True)
@@ -140,14 +133,13 @@ class ScheduledAgendaTests(unittest.TestCase):
         self.schedule(True)
         self.assertEqual(self.api.session_creates, 1)
 
-    def test_official_iphone_migrates_existing_attention_alert(self):
-        result = self.schedule(True)
+    def test_official_iphone_preserves_session_notification_settings(self):
+        result = self.schedule(False)
         session = self.api.sessions[result["sessionID"]]
         metadata = {"notification": {"always": True, "callbackURL": "https://example.com/private"}}
         session["metadata"] = metadata
         self.api.ios_plugin_enabled = True
         self.api.phone_enabled = False
-        self.api.plugin_enabled = False
         push_checks = self.api.push_checks
 
         updated = self.schedule(trigger=daily_trigger("07:00", "America/Boise"))
@@ -156,7 +148,7 @@ class ScheduledAgendaTests(unittest.TestCase):
         self.assertEqual(updated["sessionID"], result["sessionID"])
         self.assertEqual(updated["phoneNotificationRoute"], "ios")
         self.assertTrue(updated["phoneNotifications"])
-        self.assertNotIn(PHONE_MARKER, self.api.automations[0]["action"]["prompt"])
+        self.assertEqual(self.api.automations[0]["action"]["prompt"], PROMPT)
         self.assertEqual(self.api.push_checks, push_checks)
         self.assertEqual(session["metadata"], metadata)
         self.assertNotIn("callbackURL", str(updated))
@@ -164,12 +156,11 @@ class ScheduledAgendaTests(unittest.TestCase):
     def test_official_iphone_setup_saves_schedule_for_pairing(self):
         self.api.ios_plugin_enabled = True
         self.api.phone_enabled = False
-        self.api.plugin_enabled = False
         result = self.schedule(True)
         self.assertEqual(result["phoneNotificationRoute"], "ios-setup")
         self.assertFalse(result["phoneNotifications"])
         self.assertIn("Always Notify", result["phoneNotificationSetup"])
-        self.assertNotIn(PHONE_MARKER, self.api.automations[0]["action"]["prompt"])
+        self.assertEqual(self.api.automations[0]["action"]["prompt"], PROMPT)
         self.api.sessions[result["sessionID"]]["metadata"] = {
             "notification": {"always": True, "callbackURL": "https://example.com/private"},
         }
@@ -187,13 +178,12 @@ class ScheduledAgendaTests(unittest.TestCase):
         self.assertEqual(result["phoneNotificationRoute"], "ios-setup")
         self.assertEqual(len(self.api.automations), 1)
 
-    def test_native_all_activity_phone_needs_no_optional_plugin(self):
-        self.api.plugin_enabled = False
+    def test_native_all_activity_phone(self):
         self.api.phone_level = "all"
         result = self.schedule(True)
         self.assertTrue(result["phoneNotifications"])
         self.assertEqual(result["phoneNotificationRoute"], "native")
-        self.assertNotIn(PHONE_MARKER, self.api.automations[0]["action"]["prompt"])
+        self.assertEqual(self.api.automations[0]["action"]["prompt"], PROMPT)
 
     def test_tasks_agent_unavailable_fails_before_scheduling(self):
         self.api.tasks_agent = False
