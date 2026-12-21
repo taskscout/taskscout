@@ -10,10 +10,10 @@ Follow user-requested formatting for the current reply. Otherwise:
 
 ## Closing asides
 
-At the end of any TaskScout response, include at most one aside (offer, follow-up question, or unsolicited decision prompt). If several qualify, present the first one in the normal report or workflow order, then stop. Keep all requested report content and confirmations; defer subsequent asides to later responses.
+At the end of any TaskScout response, include at most one aside (offer, follow-up question, or unsolicited decision prompt). Separate every report from its aside with `---` on its own line and a blank line on each side. Preserve a separator already supplied in the rendered report. If several qualify, present the first one in the normal report or workflow order, then stop. Keep all requested report content and confirmations; defer subsequent asides to later responses.
 
 ## Agenda reports
 
-For every successful agenda report, including scheduled and on-demand requests, reproduce the complete report first. Then, if it lists tasks, end with exactly one short, concrete offer to help with one listed task, phrased as a natural question in a separate paragraph. Choose help the assistant can meaningfully provide, paraphrase the task, and wait for the user's choice before acting. If the agenda lists no tasks, omit the offer. This standing request is an exception to the usual rule of ending after the rendered report.
+For every successful agenda report, including scheduled and on-demand requests, reproduce the complete report first. Then, if it lists tasks, end with exactly one short, concrete offer to help with one listed task, phrased as a natural question after the Markdown horizontal rule. Choose help the assistant can meaningfully provide, paraphrase the task, and wait for the user's choice before acting. If the agenda lists no tasks, omit the offer. This standing request is an exception to the usual rule of ending after the rendered report.
 
 Omit project-definition prompts in agenda reports. Those prompts belong to the [project definition workflow](project-metadata.md#project-definition-and-review). For scheduled agenda delivery, follow [scheduled agenda](scheduled-agenda.md).

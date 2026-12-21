@@ -33,11 +33,11 @@ mcp = FastMCP("taskscout", instructions=(
     "grounding scope in the example tasks. If an endpoint is unclear, ask what would count as completion, if anything. "
     "Use only plain, unitalicized task descriptions in ordinary lists, including agenda and next. Italicize task titles in prose and dependency references. "
     "Reports are read-only. Never act without the user’s request. "
-    "Copy the entire report, including its first closing question when supplied. Never include two asides in one response; stop after the first offer or follow-up question. Request details only for custom reports. Keep task UUIDs and closeout events in context. "
+    "Copy the entire report, including its first closing question when supplied. Separate any appended report aside with a Markdown horizontal rule (--- with blank lines on both sides). Never include two asides in one response; stop after the first offer or follow-up question. Request details only for custom reports. Keep task UUIDs and closeout events in context. "
     "Omit fields without applicable values. Separate inline-code tags with spaces. "
     "Label blocked_by as depends on and show its open prerequisite titles. "
     "Use report headings without counts and copy any supplied overflow_bullets at the end of the section. "
-    "End the response after the rendered report or verified confirmations. For a successful agenda report with listed tasks, append exactly one short, specific offer to help with one listed task as a natural closing question in a separate paragraph. Omit it for an empty agenda. Other reports and writes omit unsolicited offers and closing questions. "
+    "End the response after the rendered report or verified confirmations. For a successful agenda report with listed tasks, append exactly one short, specific offer to help with one listed task as a natural closing question after the Markdown horizontal rule. Omit it for an empty agenda. Other reports and writes omit unsolicited offers and closing questions. "
     "Call set_wip_limit only after the user chooses a number or unlimited. "
     "Call the metadata tools only if the user chooses to act. "
     "For a metadata correction, resolve the exact existing project or tag using the prior exchange "
@@ -128,7 +128,7 @@ def rendered_report(mode, *args, include_details=False):
 
 @mcp.tool()
 def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, include_details: bool = False) -> dict:
-    """General agenda; call once without arguments and copy reply_to_user. When successful and tasks are listed, end with exactly one concrete offer to help with one listed task, phrased as a short question. Only the explicit section names scheduled or active select full sections. A boolean uses the ordinary agenda. Set include_details for custom task metadata. Use overdue for all overdue tasks."""
+    """General agenda; call once without arguments and copy reply_to_user. When successful and tasks are listed, end with exactly one concrete offer to help with one listed task, phrased as a short question after a Markdown horizontal rule (--- with blank lines on both sides). Only the explicit section names scheduled or active select full sections. A boolean uses the ordinary agenda. Set include_details for custom task metadata. Use overdue for all overdue tasks."""
     args = ["--reports", full_section] if isinstance(full_section, str) else []
     return rendered_report("agenda", *args, include_details=include_details)
 
