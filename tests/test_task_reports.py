@@ -71,9 +71,11 @@ class EvaluationTests(unittest.TestCase):
         task = {"due": "20261222T065959Z", "wait": "20261221T070000Z", "iter": "FREQ=DAILY;UNTIL=20261225T065959Z"}
         displayed = display_task_dates({"tasks": [task]}, zone)["tasks"][0]
         self.assertEqual(displayed["due"], "2026-12-21T23:59:59")
-        self.assertEqual(displayed["wait"], "2026-12-21T00:00:00")
+        self.assertEqual(displayed["wait"], "2026-12-21")
         self.assertEqual(displayed["iter"], task["iter"])
         self.assertEqual(display_iteration_rule(task["iter"], zone), "FREQ=DAILY;UNTIL=2026-12-24T23:59:59")
+        self.assertEqual(display_task_dates({"due": "20261221T160000Z"}, zone)["due"], "2026-12-21T09:00")
+        self.assertEqual(display_task_dates({"due": "2026-12-21T00:00:00-07:00"}, zone)["due"], "2026-12-21")
 
     def test_chain_grade_allows_read_only_label_preflight(self):
         first, second = str(UUID(int=1)), str(UUID(int=2))
@@ -386,7 +388,7 @@ class ReportTests(unittest.TestCase):
         explicit = json.loads(self.run_command(
             *base, "--wait", "tomorrow", "--wait-time", "00:00", "Check midnight job"
         ))
-        self.assertIn("at 00:00", explicit["confirmation"])
+        self.assertNotIn("00:00", explicit["confirmation"])
 
     def test_native_bounded_recurrence_keeps_time_and_ends(self):
         writer = (sys.executable, str(SCRIPTS / "write_task.py"))
@@ -415,27 +417,28 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(len(rows), 7)
         self.assertTrue(all(row["status"] == "completed" for row in rows))
 
-    def test_successor_wait_uses_prior_deadline_for_every_iteration_type(self):
+    def test_initial_wait_is_advanced_by_taskwarrior_for_every_iteration_type(self):
         writer = (sys.executable, str(SCRIPTS / "write_task.py"))
         for kind in ("fixed", "fixed+", "chained"):
-            for day in ("yesterday", "tomorrow"):
+            for day in ("past", "future"):
                 with self.subTest(kind=kind, day=day):
                     title = f"Recurring {kind.replace('+', ' skipping')} {day}"
-                    deadline = (datetime.now(ZoneInfo("America/Boise")).date() + timedelta(days=-1 if day == "yesterday" else 1)).isoformat()
+                    deadline = (datetime.now(ZoneInfo("America/Boise")).date() + timedelta(days=-5 if day == "past" else 1)).isoformat()
                     original = json.loads(self.run_command(*writer, "add", "--timezone", "America/Boise",
                         "--iter", "P3D", "--repeat-type", kind, "--due", deadline, title))
-                    self.assertNotIn("wait", original)
-                    self.run_command(*writer, "done", original["uuid"])
+                    initial = (datetime.strptime(original["due"], TASK_TIMESTAMP) - timedelta(days=3) + timedelta(seconds=1)).strftime(TASK_TIMESTAMP)
+                    self.assertEqual(original["wait"], initial)
+                    self.run_command("task", original["uuid"], "done")
                     rows = json.loads(self.run_command("task", f"description.is:{title}", "export"))
                     successor, = [row for row in rows if row["status"] == "iterative"]
-                    wait = (datetime.strptime(original["due"], TASK_TIMESTAMP) + timedelta(seconds=1)).strftime(TASK_TIMESTAMP)
-                    self.assertEqual(successor["wait"], wait)
-                    if day == "tomorrow":
-                        waiting = json.loads(self.run_command("task", successor["uuid"], "+WAITING", "export"))
-                        self.assertEqual(len(waiting), 1)
+                    expected = (datetime.strptime(successor["due"], TASK_TIMESTAMP) - timedelta(days=3) + timedelta(seconds=1)).strftime(TASK_TIMESTAMP)
+                    self.assertEqual(successor["wait"], expected)
+                    if kind == "fixed":
+                        prior_deadline_plus_one = (datetime.strptime(original["due"], TASK_TIMESTAMP) + timedelta(seconds=1)).strftime(TASK_TIMESTAMP)
+                        self.assertEqual(successor["wait"], prior_deadline_plus_one)
                     self.run_command(*writer, "done", original["uuid"])
                     verified, = json.loads(self.run_command("task", successor["uuid"], "export"))
-                    self.assertEqual(verified["wait"], wait)
+                    self.assertEqual(verified["wait"], expected)
 
     def test_native_iteration_corrections_preserve_rule_and_due_time(self):
         writer = (sys.executable, str(SCRIPTS / "write_task.py"))

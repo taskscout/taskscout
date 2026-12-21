@@ -68,7 +68,7 @@ Example: “I paid that bill. Remind me to buy stamps for the card. Please draft
 
 ### Recurring reminders
 
-Use `ensure_recurring_reminder` when available. Default “at least every three days” to `chained`, “every three days” to `fixed`, and “every three days, skip missed dates” to `fixed+`. Honor explicit types without asking again. Use ISO durations for unbounded intervals, native recurrence rules for bounded series, `first_due_date` and optional `first_due_time`. For corrections use `change_recurrence_type` or `change_recurrence_interval` with verified current UUID and exact title. Read [Recurring tasks](references/recurrence.md) for native cadence syntax, end conditions, legacy conversion, conflicts and verification. Reuse returned UUIDs and supplied timing. Complete iterative tasks through `complete` or `write_task.py done UUID` so the successor waits until one second after the completed occurrence’s deadline.
+Use `ensure_recurring_reminder` when available. Default “at least every three days” to `chained`, “every three days” to `fixed`, and “every three days, skip missed dates” to `fixed+`. Honor explicit types without asking again. Use ISO durations for unbounded intervals, native recurrence rules for bounded series, `first_due_date` and optional `first_due_time`. For corrections use `change_recurrence_type` or `change_recurrence_interval` with verified current UUID and exact title. Read [Recurring tasks](references/recurrence.md) for native cadence syntax, end conditions, legacy conversion, conflicts and verification. Reuse returned UUIDs and supplied timing. Set the initial wait one native interval before the first due date plus one second; Taskwarrior advances it on completion.
 
 ## Confirmations and presentation
 

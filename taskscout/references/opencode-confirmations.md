@@ -6,4 +6,4 @@ For a request to schedule an agenda, follow the installed TaskScout `references/
 
 “Remind me to X” alone creates an undated task with `taskscout_add`; do not ask for or invent a date. Use timed tools only for explicitly requested timing. A later timing detail for an already saved task updates the verified UUID with `taskscout_update_timing` and its exact stored title. If the earlier add did not write a task, create it with the requested timing. On `needs_labels`, no write occurred; select at most one project and any fitting tags. Use named weekdays verbatim in date arguments. Stop on actual sync or timed-write failures.
 
-Display dates as `YYYY-MM-DD` and local timestamps as `YYYY-MM-DDTHH:MM:SS`, omitting `Z`. Preserve native Taskwarrior date syntax in tool arguments.
+Display local dates as `YYYY-MM-DD` and timestamps as `YYYY-MM-DDTHH:MM`, adding seconds only when nonzero. Omit midnight times and `Z`. Preserve native Taskwarrior date syntax in tool arguments.

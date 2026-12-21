@@ -65,18 +65,31 @@ def confirmation(action, title, timing, *, date_only=(), labels=()):
             local = datetime.fromisoformat(value)
             day = f"{WEEKDAYS[local.weekday()]}, {local.date().isoformat()}"
             clock = f"{local:%H:%M}" if local.second == 0 else f"{local:%H:%M:%S}"
-            clock_phrase = "" if field in date_only else f" at {clock}"
+            clock_phrase = "" if field in date_only or local.time() == time.min else f" at {clock}"
             fields.append(f"{name}: {day}{clock_phrase}")
     metadata = " — " + "; ".join(fields) if fields else ""
     return f"{action} {task_title_in_prose(title)}{metadata}."
 
 
+def display_local_datetime(local):
+    if local.time() == time.min:
+        return local.date().isoformat()
+    return local.replace(tzinfo=None).isoformat(timespec="seconds" if local.second else "minutes")
+
+
 def display_timestamp(value, zone):
-    """Format a stored UTC timestamp as an extended local ISO 8601 datetime."""
-    if isinstance(value, str) and re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", value):
-        return (datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
-                .astimezone(zone).replace(tzinfo=None).isoformat(timespec="seconds"))
-    return value
+    """Format a stored date or timestamp for display in the user's local zone."""
+    if not isinstance(value, str):
+        return value
+    if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", value):
+        local = datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
+    elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T.*", value):
+        local = datetime.fromisoformat(value)
+        if local.tzinfo is not None:
+            local = local.astimezone(zone)
+    else:
+        return value
+    return display_local_datetime(local)
 
 
 def display_task_dates(data, zone):
@@ -96,5 +109,5 @@ def display_iteration_rule(rule, zone=None):
             return "UNTIL=" + datetime.strptime(value, "%Y%m%d").date().isoformat()
         if value.endswith("Z"):
             return "UNTIL=" + display_timestamp(value, zone)
-        return "UNTIL=" + datetime.strptime(value, "%Y%m%dT%H%M%S").isoformat(timespec="seconds")
+        return "UNTIL=" + display_local_datetime(datetime.strptime(value, "%Y%m%dT%H%M%S"))
     return re.sub(r"UNTIL=([0-9]{8}(?:T[0-9]{6}Z?)?)(?=;|$)", format_until, rule, flags=re.IGNORECASE)
