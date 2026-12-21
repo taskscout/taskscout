@@ -87,6 +87,9 @@ def display_timestamp(value, zone):
         local = datetime.fromisoformat(value)
         if local.tzinfo is not None:
             local = local.astimezone(zone)
+    elif re.fullmatch(r"[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", value):
+        clock = time.fromisoformat(value)
+        return clock.isoformat(timespec="seconds" if clock.second else "minutes")
     else:
         return value
     return display_local_datetime(local)
