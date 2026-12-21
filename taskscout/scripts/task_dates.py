@@ -69,3 +69,32 @@ def confirmation(action, title, timing, *, date_only=(), labels=()):
             fields.append(f"{name}: {day}{clock_phrase}")
     metadata = " — " + "; ".join(fields) if fields else ""
     return f"{action} {task_title_in_prose(title)}{metadata}."
+
+
+def display_timestamp(value, zone):
+    """Format a stored UTC timestamp as an extended local ISO 8601 datetime."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", value):
+        return (datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
+                .astimezone(zone).replace(tzinfo=None).isoformat(timespec="seconds"))
+    return value
+
+
+def display_task_dates(data, zone):
+    """Convert raw task dates at the model boundary; preserve native recurrence rules."""
+    if isinstance(data, list):
+        return [display_task_dates(item, zone) for item in data]
+    if isinstance(data, dict):
+        return {key: display_timestamp(value, zone) if key in {"due", "wait", "scheduled", "start", "end", "entry", "modified", "until"}
+                else display_task_dates(value, zone) for key, value in data.items()}
+    return data
+
+
+def display_iteration_rule(rule, zone=None):
+    def format_until(match):
+        value = match[1].upper()
+        if len(value) == 8:
+            return "UNTIL=" + datetime.strptime(value, "%Y%m%d").date().isoformat()
+        if value.endswith("Z"):
+            return "UNTIL=" + display_timestamp(value, zone)
+        return "UNTIL=" + datetime.strptime(value, "%Y%m%dT%H%M%S").isoformat(timespec="seconds")
+    return re.sub(r"UNTIL=([0-9]{8}(?:T[0-9]{6}Z?)?)(?=;|$)", format_until, rule, flags=re.IGNORECASE)

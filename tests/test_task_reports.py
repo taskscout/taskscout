@@ -1,6 +1,6 @@
 """Regression checks for TaskScout reports using a disposable Taskwarrior database."""
 
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -15,6 +15,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from task_reports import render_agenda, rotating_overdue
 from write_task import validate_iteration_change
+from task_dates import display_iteration_rule, display_task_dates, TASK_TIMESTAMP
+from zoneinfo import ZoneInfo
 from evaluate_model import grade, grade_rendered_report
 
 
@@ -63,6 +65,15 @@ class EvaluationTests(unittest.TestCase):
                 self.assertEqual(grade_rendered_report(payload, reply + "\n\n---\n\n" + question, tasks, agenda=True),
                                  "multiple agenda assistance options")
         self.assertEqual(grade_rendered_report(payload, reply + "\n\n---\n\nWant me to check the divider's printing requirements?", tasks, agenda=True), "pass")
+
+    def test_display_dates_in_local_extended_format(self):
+        zone = ZoneInfo("America/Boise")
+        task = {"due": "20261222T065959Z", "wait": "20261221T070000Z", "iter": "FREQ=DAILY;UNTIL=20261225T065959Z"}
+        displayed = display_task_dates({"tasks": [task]}, zone)["tasks"][0]
+        self.assertEqual(displayed["due"], "2026-12-21T23:59:59")
+        self.assertEqual(displayed["wait"], "2026-12-21T00:00:00")
+        self.assertEqual(displayed["iter"], task["iter"])
+        self.assertEqual(display_iteration_rule(task["iter"], zone), "FREQ=DAILY;UNTIL=2026-12-24T23:59:59")
 
     def test_chain_grade_allows_read_only_label_preflight(self):
         first, second = str(UUID(int=1)), str(UUID(int=2))
@@ -403,6 +414,28 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(active, [])
         self.assertEqual(len(rows), 7)
         self.assertTrue(all(row["status"] == "completed" for row in rows))
+
+    def test_successor_wait_uses_prior_deadline_for_every_iteration_type(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        for kind in ("fixed", "fixed+", "chained"):
+            for day in ("yesterday", "tomorrow"):
+                with self.subTest(kind=kind, day=day):
+                    title = f"Recurring {kind.replace('+', ' skipping')} {day}"
+                    deadline = (datetime.now(ZoneInfo("America/Boise")).date() + timedelta(days=-1 if day == "yesterday" else 1)).isoformat()
+                    original = json.loads(self.run_command(*writer, "add", "--timezone", "America/Boise",
+                        "--iter", "P3D", "--repeat-type", kind, "--due", deadline, title))
+                    self.assertNotIn("wait", original)
+                    self.run_command(*writer, "done", original["uuid"])
+                    rows = json.loads(self.run_command("task", f"description.is:{title}", "export"))
+                    successor, = [row for row in rows if row["status"] == "iterative"]
+                    wait = (datetime.strptime(original["due"], TASK_TIMESTAMP) + timedelta(seconds=1)).strftime(TASK_TIMESTAMP)
+                    self.assertEqual(successor["wait"], wait)
+                    if day == "tomorrow":
+                        waiting = json.loads(self.run_command("task", successor["uuid"], "+WAITING", "export"))
+                        self.assertEqual(len(waiting), 1)
+                    self.run_command(*writer, "done", original["uuid"])
+                    verified, = json.loads(self.run_command("task", successor["uuid"], "export"))
+                    self.assertEqual(verified["wait"], wait)
 
     def test_native_iteration_corrections_preserve_rule_and_due_time(self):
         writer = (sys.executable, str(SCRIPTS / "write_task.py"))
