@@ -533,10 +533,31 @@ class ReportTests(unittest.TestCase):
         ))
         self.assertEqual(
             row["confirmation"],
-            "Added and synced *Print a dice tower* — project: `print3d`; tags: `+printing3d`; "
+            "Added *Print a dice tower* — project: `print3d`; tags: `+printing3d`; "
             "wait: Tuesday, 2030-01-01 at 09:00; scheduled: Wednesday, 2030-01-02; "
             "due: Friday, 2030-01-04.",
         )
+
+    def test_task_confirmations_use_plain_actions(self):
+        command = (sys.executable, str(SCRIPTS / "write_task.py"))
+        title = "Wash car"
+        created = json.loads(self.run_command(*command, "add", title))
+        self.assertEqual(created["confirmation"], "Added *Wash car*.")
+        uuid = created["uuid"]
+        actions = (
+            (("add", title), "Found existing task"),
+            (("modify", uuid, "--expect-title", title, "--start"), "Started"),
+            (("modify", uuid, "--expect-title", title, "--start"), "Already started"),
+            (("done", uuid), "Completed"),
+            (("done", uuid), "Already completed"),
+            (("reopen", uuid, "--expect-title", title), "Reopened"),
+            (("delete", uuid, "--expect-title", title), "Deleted"),
+            (("reopen", uuid, "--expect-title", title, "--from-status", "deleted"), "Reopened"),
+        )
+        for arguments, action in actions:
+            with self.subTest(action=action):
+                row = json.loads(self.run_command(*command, *arguments))
+                self.assertEqual(row["confirmation"], f"{action} *Wash car*.")
 
     def test_next_actions_and_weekly_review(self):
         blocker = self.add_task("Get approval", "project:office")
