@@ -25,7 +25,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "For a timing follow-up to a saved ordinary task, use update_timing with the verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
-    "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
+    "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
     "When a new action is needed for a known existing task, create the new action first, then "

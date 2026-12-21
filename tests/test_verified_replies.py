@@ -15,7 +15,7 @@ UUID = "72301935-4287-4711-a1c9-ac86e2822080"
 ZONE = ZoneInfo("America/Boise")
 TODAY = datetime.now(ZONE).date()
 MONDAY = TODAY + timedelta(days=(-TODAY.weekday()) % 7)
-REPLY = f"Added and synced *{TITLE}* — due: Monday, {MONDAY.isoformat()}."
+REPLY = f"Added *{TITLE}* — due: Monday, {MONDAY.isoformat()}."
 
 
 def user(text):

@@ -72,7 +72,7 @@ Use `ensure_recurring_reminder` when available. Default “at least every three 
 
 ## Confirmations and presentation
 
-Copy the verified MCP `reply_to_user` for a single report or write. For multiple writes, copy each `reply_to_user_bullet` in order as a list. End after the first applicable aside. See [response presentation](references/presentation.md) for direct CLI and custom formatting, task titles, and closing questions.
+Copy the verified MCP `reply_to_user` for a single report or write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. For multiple writes, copy each `reply_to_user_bullet` in order as a list. End after the first applicable aside. See [response presentation](references/presentation.md) for direct CLI and custom formatting, task titles, and closing questions.
 
 ### Project definition prompts
 

@@ -260,7 +260,7 @@ def selected_labels(rows, requested):
 def print_verified(row, action, zone=None, *, date_only=()):
     timing = verified_timing(row, zone)
     labels = []
-    if action in {"Added and synced", "Found and verified after sync"}:
+    if action in {"Added", "Found existing task"}:
         if project := row.get("project"):
             labels.append(f"project: `{project}`")
         if tags := row.get("tags"):
@@ -417,7 +417,7 @@ def main(stack):
                 if all(row["uuid"] in series_members for row in matches):
                     current = min(occurrences, key=lambda row: row.get("due", ""), default=series)
                     print_verified({**current, "created": False},
-                                   "Existing recurring reminder verified after sync", zone)
+                                   "Found existing recurring reminder", zone)
                     return
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
         if args.labels and args.no_auto_labels:
@@ -448,7 +448,7 @@ def main(stack):
                 and fields(existing[0], expected)
                 and (not args.start or existing[0].get("start"))
             ):
-                print_verified({**existing[0], "created": False}, "Found and verified after sync", zone, date_only=date_only)
+                print_verified({**existing[0], "created": False}, "Found existing task", zone, date_only=date_only)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
         if cadence and "wait" not in expected:
@@ -486,7 +486,7 @@ def main(stack):
                     occurrences = [child for child in export("parent:" + template["uuid"])
                                    if child["status"] in OPEN]
                     current = min(occurrences, key=lambda row: row["due"], default=template)
-                    print_verified(current, "Existing fixed reminder verified after sync")
+                    print_verified(current, "Found existing fixed reminder")
                     return
                 if change_type:
                     row = classic_to_iterative(before, args.recurrence_type)
@@ -541,7 +541,7 @@ def main(stack):
             return
         if args.operation == "done":
             if before["status"] == "completed":
-                print_verified(before, "Already completed and verified after sync")
+                print_verified(before, "Already completed")
                 return
             if before["status"] not in OPEN:
                 raise ValueError("The selected task is not open.")
@@ -559,7 +559,7 @@ def main(stack):
                 if dependent["uuid"] not in still_blocked
                 and (current := record(dependent["uuid"]))["status"] in OPEN
             ]
-            print_verified(row, "Completed and synced")
+            print_verified(row, "Completed")
             return
         if args.operation == "reopen":
             if before["description"] != args.expect_title:
@@ -573,7 +573,7 @@ def main(stack):
             row = record(task_uuid)
             if row["status"] != "pending" or row.get("end"):
                 raise ValueError("Reopening could not be verified after sync.")
-            print_verified(row, "Reopened and synced")
+            print_verified(row, "Reopened")
             return
         if args.operation == "delete":
             if before["description"] != args.expect_title:
@@ -585,7 +585,7 @@ def main(stack):
             row = record(task_uuid)
             if row["status"] != "deleted":
                 raise ValueError("Deletion could not be verified.")
-            print_verified(row, "Verified deletion after sync")
+            print_verified(row, "Deleted")
             return
         if before["status"] not in OPEN:
             raise ValueError("The selected task is not open.")
@@ -602,7 +602,10 @@ def main(stack):
         raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     if args.operation == "add":
         row["created"] = True
-    print_verified(row, "Added and synced" if args.operation == "add" else "Updated and synced", zone, date_only=date_only)
+    action = "Added" if args.operation == "add" else "Updated"
+    if args.operation == "modify" and args.start and not expected:
+        action = "Already started" if before.get("start") else "Started"
+    print_verified(row, action, zone, date_only=date_only)
 
 
 if __name__ == "__main__":
