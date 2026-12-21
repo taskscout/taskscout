@@ -2,19 +2,21 @@
 """Write an ordinary Taskwarrior task, sync, and verify its stored fields."""
 
 import argparse
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from contextlib import ExitStack
 import fcntl
+from hashlib import sha1
 import json
+import os
 import re
 import subprocess
 import sys
-from uuid import UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
 from task_dates import (
-    DAY_HELP, TASK_TIMESTAMP, confirmation, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
+    DAY_HELP, TASK_TIMESTAMP, confirmation, display_iteration_rule, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
 )
 from task_titles import validate_write_title
 
@@ -53,6 +55,32 @@ def write(*args, input_data=None):
     finally:
         task("sync").check_returncode()
     return result
+
+
+def iteration_successor_uuid(task_uuid):
+    # TaskChampion derives the successor using UUIDv5 with the predecessor's raw UUID bytes.
+    namespace = uuid5(NAMESPACE_URL, "taskchampion-iterative-task")
+    digest = sha1(namespace.bytes + UUID(task_uuid).bytes).digest()
+    return str(UUID(bytes=digest[:16], version=5))
+
+
+def verify_successor_wait(completed):
+    if not completed.get("iter_count") or not completed.get("due"):
+        return
+    successor_uuid = iteration_successor_uuid(completed["uuid"])
+    matches = export(successor_uuid)
+    if not matches:  # A bounded series can end without a successor.
+        return
+    successor, = matches
+    if successor["status"] != "iterative":
+        return
+    if successor.get("iter_count") != completed["iter_count"] + 1:
+        raise ValueError("Could not verify the next iteration of the completed task.")
+    wait = (datetime.strptime(completed["due"], TASK_TIMESTAMP) + timedelta(seconds=1)).strftime(TASK_TIMESTAMP)
+    if successor.get("wait") != wait:
+        write(successor_uuid, "modify", f"wait:{wait}").check_returncode()
+        if record(successor_uuid).get("wait") != wait:
+            raise ValueError("Completion succeeded, but the next occurrence's wait date could not be verified.")
 
 
 def fields(row, expected):
@@ -334,7 +362,7 @@ def main(stack):
             expected.update(cadence)
     if args.operation == "change-recurrence-interval" and not args.iter.strip():
         parser.error("--iter requires a nonempty iteration rule")
-    if cadence or args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
+    if cadence or args.operation in {"done", "change-recurrence-type", "change-recurrence-interval"}:
         lock_path = glossary_path().with_suffix(".recurrence.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = stack.enter_context(lock_path.open("a"))
@@ -462,7 +490,9 @@ def main(stack):
                              if key not in {"id", "urgency", "modified", field}}
                 if row.get(field) != value or not fields(row, preserved):
                     raise ValueError("Could not verify the recurrence change and preserved task details.")
-            setting = f"`{args.recurrence_type}` recurrence" if change_type else f"iteration rule `{args.iter}`"
+            rule_zone = os.environ.get("TASKSCOUT_TIMEZONE")
+            display_rule = display_iteration_rule(args.iter, ZoneInfo(rule_zone) if rule_zone else None) if not change_type else None
+            setting = f"`{args.recurrence_type}` recurrence" if change_type else f"iteration rule `{display_rule}`"
             print(json.dumps({
                 **row,
                 "confirmation": f'{task_title_in_prose(row["description"])} now uses {setting}.',
@@ -491,6 +521,7 @@ def main(stack):
             return
         if args.operation == "done":
             if before["status"] == "completed":
+                verify_successor_wait(before)
                 print_verified(before, "Already completed and verified after sync")
                 return
             if before["status"] not in OPEN:
@@ -503,6 +534,7 @@ def main(stack):
             row = record(task_uuid)
             if row["status"] != "completed":
                 raise ValueError("Completion could not be verified after sync.")
+            verify_successor_wait(row)
             still_blocked = {task["uuid"] for task in export("+BLOCKED")} if dependents else set()
             row["unblocked"] = [
                 current["description"] for dependent in dependents
