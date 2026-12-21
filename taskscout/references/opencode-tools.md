@@ -46,7 +46,7 @@ The installer includes the [global confirmation instructions](opencode-confirmat
 The default agenda shows every deadline due today, up to three overdue and scheduled tasks each, the four oldest started tasks, and three next actions. Overdue includes the most recent deadlines since yesterday began, then fills spare slots from the rotating older backlog.
 
 - Copy the script-generated `reply_to_user` verbatim. It includes section headings, task bullets, and omission bullets. A single extra task is shown directly. Request `include_details` for custom reports requiring task metadata.
-- End after the complete rendered report. For a successful agenda with listed tasks, add exactly one concrete offer to help with one listed task as a closing question. Include at most one closing aside in any response. Add other content when the user explicitly requests it.
+- End after the complete rendered report. For a successful agenda with listed tasks, add exactly one concrete offer to help with one listed task as a closing question. Separate any report aside with a Markdown horizontal rule (`---` with blank lines on both sides). Include at most one closing aside in any response. Add other content when the user explicitly requests it.
 - All task reports return `reply_to_user` as complete Markdown and associate each listed task’s description with its verified UUID in structured data. Keep UUIDs and closeout events for follow-ups. If a task was omitted or the mapping is no longer available, use `find_open`. Leave project-definition prompts out of the agenda.
 
 Use the overdue tool for the complete list or weekly review to see deadlines, deferred work, and projects that need a next action.

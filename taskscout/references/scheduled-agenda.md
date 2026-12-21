@@ -12,7 +12,7 @@ Help a user receive a fresh TaskScout agenda every day at a chosen local time, w
 
 Use this prompt for a new daily report:
 
-> Use TaskScout to show my complete agenda for today. End with exactly one specific, practical offer to help with a listed task, if any tasks are listed. Wait for my choice before acting.
+> Use TaskScout to show my complete agenda for today. If any tasks are listed, add a Markdown horizontal rule (`---` with blank lines on both sides), followed by exactly one specific, practical offer to help with a listed task. Wait for my choice before acting.
 
 Use the normal agenda tool and its read-only sync/error handling. The report must show current tasks every run. Keep a private, accessible chat or report history, and send a completion notification that opens the result when possible. Keep task details out of notification previews unless the user specifically wants them included. Use the user's existing trusted notification service; request their approval before adding a new destination or service.
 

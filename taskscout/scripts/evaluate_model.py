@@ -159,8 +159,10 @@ def grade_rendered_report(payload, reply, before, *, agenda=False):
     if agenda and payload.get("status") == "ok" and expected:
         if not visible.startswith(verified_reply):
             return "report differs from rendered text"
-        aside = visible[len(verified_reply):]
-        if not aside.startswith("\n\n") or not aside.strip().endswith("?") or aside.count("?") != 1 or "\n\n" in aside.strip():
+        separator = "\n\n---\n\n"
+        suffix = visible[len(verified_reply):]
+        aside = suffix.removeprefix(separator)
+        if not suffix.startswith(separator) or not aside.strip().endswith("?") or aside.count("?") != 1 or "\n\n" in aside.strip():
             return "missing or multiple agenda assistance questions"
     elif visible != verified_reply:
         return ("unsolicited report follow-up" if visible.startswith(verified_reply)

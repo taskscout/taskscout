@@ -36,8 +36,10 @@ class EvaluationTests(unittest.TestCase):
         task = {"description": "Review draft", "uuid": str(UUID(int=1))}
         reply = "**Due today**\n\n- Review draft"
         payload = {"status": "ok", "reply_to_user": reply, "agenda": {"Due today": [task]}}
-        offer = "\n\nWant me to review the draft for clarity?"
+        offer = "\n\n---\n\nWant me to review the draft for clarity?"
         self.assertEqual(grade_rendered_report(payload, reply + offer, [task], agenda=True), "pass")
+        self.assertEqual(grade_rendered_report(payload, reply + "\n\nWant me to review the draft for clarity?", [task], agenda=True),
+                         "missing or multiple agenda assistance questions")
         self.assertEqual(grade_rendered_report(payload, reply, [task], agenda=True),
                          "missing or multiple agenda assistance questions")
         self.assertEqual(grade_rendered_report(payload, reply + offer + " Or should I help with another task?",
