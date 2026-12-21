@@ -9,7 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from time import time as unix_time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -50,25 +50,57 @@ def request(executable, method, route, payload=None):
     return json.loads(result.stdout)["data"] if result.stdout.strip() else None
 
 
-def phone_ready(call, directory, session_id):
+def ios_notification_enabled(session):
+    notification = (session.get("metadata") or {}).get("notification") or {}
+    if not isinstance(notification, dict) or notification.get("always") is not True:
+        return False
+    callback = notification.get("callbackURL")
+    if not isinstance(callback, str):
+        return False
+    try:
+        url = urlsplit(callback)
+    except ValueError:
+        return False
+    return url.scheme == "https" and bool(url.hostname)
+
+
+def phone_route(call, directory, session):
     location = {"location[directory]": directory}
     plugins = call("GET", query("/api/plugin", **location))
-    if not any(plugin.get("id") == "scheduled-phone-alerts" and
-               plugin.get("state", {}).get("status") == "active" for plugin in plugins):
-        raise RuntimeError("Install and load the optional scheduled-phone-alerts plugin first.")
-    push = call("GET", "/api/experimental/push")
+    active = {plugin.get("id") for plugin in plugins
+              if plugin.get("state", {}).get("status") == "active"}
+    ios_plugin = "opencode-notify-callback" in active
+    if ios_plugin and ios_notification_enabled(session):
+        # The official iPhone app stores this choice on the root session.
+        # The callback is established by the app and must stay in OpenCode.
+        return "ios"
+
+    try:
+        push = call("GET", "/api/experimental/push")
+    except RuntimeError as error:
+        # Older OpenCode 2 releases with the iOS plugin may lack the core API.
+        if ios_plugin and ("404" in str(error) or "not found" in str(error).lower()):
+            return "ios-setup"
+        raise
     now = int(unix_time() * 1000)
-    if push["settings"]["paused"]:
-        raise RuntimeError("OpenCode push notifications are paused. Check notification settings.")
-    session_bell = push.get("sessions", {}).get(session_id, {})
-    if session_bell.get("level") == "none":
-        raise RuntimeError("Notifications are disabled for the agenda session.")
-    for device in push["devices"]:
-        bell = device.get("sessions", {}).get(session_id, {})
-        level = bell.get("level", session_bell.get("level", device["settings"]["default"]))
-        if not device["paused"] and device["expiresAt"] > now and level in ("all", "attention"):
-            return
-    raise RuntimeError("No paired, enabled phone can receive agenda alerts. Check the mobile client.")
+    session_bell = push.get("sessions", {}).get(session["id"], {})
+    levels = set()
+    if not push["settings"]["paused"] and session_bell.get("level") != "none":
+        for device in push["devices"]:
+            bell = device.get("sessions", {}).get(session["id"], {})
+            level = bell.get("level", session_bell.get("level", device["settings"]["default"]))
+            if not device["paused"] and device["expiresAt"] > now:
+                levels.add(level)
+    if "all" in levels:
+        return "native"
+    if "attention" in levels and "scheduled-phone-alerts" in active:
+        return "attention"
+    if ios_plugin:
+        # A new agenda session can be paired only after it exists in the app.
+        return "ios-setup"
+    if "attention" in levels:
+        raise RuntimeError("Enable all notifications in OpenCode Mobile or load the optional scheduled-phone-alerts plugin for attention-only delivery.")
+    raise RuntimeError("No paired, enabled phone can receive agenda alerts. Check OpenCode Mobile notification settings.")
 
 
 def schedule_agenda(call, name, directory, trigger, notify_phone):
@@ -110,7 +142,8 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
             "agent": "Tasks",
             "location": {"directory": directory},
         })
-    if session.get("agent") != "Tasks" or Path(session["location"]["directory"]).resolve() != Path(directory):
+    if (session.get("agent") != "Tasks" or session.get("parentID")
+            or Path(session["location"]["directory"]).resolve() != Path(directory)):
         raise RuntimeError("The agenda session could not be verified as a local Tasks session.")
     session_id = session["id"]
     prompt = existing["action"]["prompt"] if existing else PROMPT
@@ -119,10 +152,10 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
     if marked:
         lines.pop()
     if notify_phone is None:
-        notify_phone = marked
+        notify_phone = marked or ios_notification_enabled(session)
     prompt = "\n".join(lines).rstrip()
-    if notify_phone:
-        phone_ready(call, directory, session_id)
+    route = phone_route(call, directory, session) if notify_phone else None
+    if route == "attention":
         prompt += "\n" + PHONE_MARKER
     action = {"type": "prompt", "prompt": prompt, "to": {"session": session_id}}
     payload = {"trigger": trigger, "action": action}
@@ -146,7 +179,10 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
         "cron": saved["trigger"]["cron"],
         "timezone": saved["tz"],
         "nextDueAt": saved.get("nextDueAt"),
-        "phoneNotifications": notify_phone,
+        "phoneNotifications": route in ("ios", "native", "attention"),
+        "phoneNotificationRoute": route,
+        **({"phoneNotificationSetup": "Open the saved agenda session in OpenCode on your iPhone, enable Always Notify, then rerun with --notify-phone and verify delivery."}
+           if route == "ios-setup" else {}),
     }
 
 
@@ -159,9 +195,9 @@ def main():
     parser.add_argument("--opencode", default="opencode", help="OpenCode CLI executable")
     notifications = parser.add_mutually_exclusive_group()
     notifications.add_argument("--notify-phone", dest="notify_phone", action="store_true",
-                               help="opt in to alerts via the loaded scheduled-phone-alerts plugin")
+                               help="use the configured official mobile notification route or optional attention alerts")
     notifications.add_argument("--no-phone-notification", dest="notify_phone", action="store_false",
-                               help="use the client's normal notifications")
+                               help="remove the optional attention-alert marker; manage native notifications in the app")
     parser.set_defaults(notify_phone=None)
     args = parser.parse_args()
     try:
