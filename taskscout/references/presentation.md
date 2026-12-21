@@ -18,4 +18,4 @@ For every successful agenda report, including scheduled and on-demand requests, 
 
 Omit project-definition prompts in agenda reports. Those prompts belong to the [project definition workflow](project-metadata.md#project-definition-and-review). For scheduled agenda delivery, follow [scheduled agenda](scheduled-agenda.md).
 
-Display dates as `YYYY-MM-DD` and local timestamps as `YYYY-MM-DDTHH:MM:SS`, omitting `Z`. Preserve native Taskwarrior date syntax in tool arguments.
+Display local dates as `YYYY-MM-DD` and timestamps as `YYYY-MM-DDTHH:MM`, adding seconds only when nonzero. Omit midnight times and `Z`. Preserve native Taskwarrior date syntax in tool arguments.

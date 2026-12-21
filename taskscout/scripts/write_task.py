@@ -5,13 +5,14 @@ import argparse
 from datetime import datetime, time, timedelta, timezone
 from contextlib import ExitStack
 import fcntl
-from hashlib import sha1
 import json
 import os
 import re
 import subprocess
 import sys
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID, uuid5
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
@@ -57,30 +58,38 @@ def write(*args, input_data=None):
     return result
 
 
-def iteration_successor_uuid(task_uuid):
-    # TaskChampion derives the successor using UUIDv5 with the predecessor's raw UUID bytes.
-    namespace = uuid5(NAMESPACE_URL, "taskchampion-iterative-task")
-    digest = sha1(namespace.bytes + UUID(task_uuid).bytes).digest()
-    return str(UUID(bytes=digest[:16], version=5))
+def initial_iteration_wait(due, interval, zone):
+    """Seed the wait using the next native fixed slot's wall-clock spacing."""
+    # Bounds limit the series, not the spacing between its occurrences.
+    rule = ";".join(part for part in interval.split(";")
+                    if not re.match(r"(?:UNTIL|COUNT)=", part, flags=re.IGNORECASE))
+    if "=" not in rule:
+        rule = re.sub(r"\s+(?:until .+|\w+ times?)$", "", rule, flags=re.IGNORECASE)
+    with TemporaryDirectory(prefix="taskscout-interval-") as directory:
+        root = Path(directory)
+        data = root / "data"
+        data.mkdir()
+        rc = root / "taskrc"
+        rc.write_text(f"data.location={data}\nhooks=off\nconfirmation=off\n")
+        env = dict(os.environ, TASKRC=str(rc), TASKDATA=str(data))
+        if zone:
+            env["TZ"] = zone.key
 
+        def probe(*args):
+            return subprocess.run([TASK, "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
+                                  env=env, capture_output=True, text=True, check=True, timeout=30).stdout
 
-def verify_successor_wait(completed):
-    if not completed.get("iter_count") or not completed.get("due"):
-        return
-    successor_uuid = iteration_successor_uuid(completed["uuid"])
-    matches = export(successor_uuid)
-    if not matches:  # A bounded series can end without a successor.
-        return
-    successor, = matches
-    if successor["status"] != "iterative":
-        return
-    if successor.get("iter_count") != completed["iter_count"] + 1:
-        raise ValueError("Could not verify the next iteration of the completed task.")
-    wait = (datetime.strptime(completed["due"], TASK_TIMESTAMP) + timedelta(seconds=1)).strftime(TASK_TIMESTAMP)
-    if successor.get("wait") != wait:
-        write(successor_uuid, "modify", f"wait:{wait}").check_returncode()
-        if record(successor_uuid).get("wait") != wait:
-            raise ValueError("Completion succeeded, but the next occurrence's wait date could not be verified.")
+        probe("add", f"due:{due}", f"iter:{rule}", "iter_type:fixed", "--", "Interval probe")
+        first, = json.loads(probe("export"))
+        probe(first["uuid"], "done")
+        successors = json.loads(probe("status:iterative", "export"))
+    if len(successors) != 1:
+        raise ValueError("Could not determine the native recurrence interval for the initial wait date.")
+    first_due = datetime.strptime(due, TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
+    next_due = datetime.strptime(successors[0]["due"], TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
+    spacing = next_due.replace(tzinfo=None) - first_due.replace(tzinfo=None)
+    initial = first_due.replace(tzinfo=None) - spacing + timedelta(seconds=1)
+    return task_timestamp(initial.replace(tzinfo=zone) if zone else initial.astimezone())
 
 
 def fields(row, expected):
@@ -208,6 +217,10 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
         # Classic until bounds the series. In iterative recurrence, until expires an individual task.
         if template.get("until") and current.get("until") == template["until"]:
             clone.pop("until", None)
+        if "wait" not in clone and clone.get("due"):
+            zone_name = os.environ.get("TASKSCOUT_TIMEZONE") or os.environ.get("TZ")
+            zone = ZoneInfo(zone_name) if zone_name else None
+            clone["wait"] = initial_iteration_wait(clone["due"], interval, zone)
         clone.update(expected, uuid=replacement_uuid, iter_count=1)
         write("rc.recurrence.confirmation=0", "import", "-", input_data=json.dumps([clone])).check_returncode()
         replacement = record(replacement_uuid)
@@ -362,7 +375,7 @@ def main(stack):
             expected.update(cadence)
     if args.operation == "change-recurrence-interval" and not args.iter.strip():
         parser.error("--iter requires a nonempty iteration rule")
-    if cadence or args.operation in {"done", "change-recurrence-type", "change-recurrence-interval"}:
+    if cadence or args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
         lock_path = glossary_path().with_suffix(".recurrence.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         lock = stack.enter_context(lock_path.open("a"))
@@ -438,6 +451,8 @@ def main(stack):
                 print_verified({**existing[0], "created": False}, "Found and verified after sync", zone, date_only=date_only)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
+        if cadence and "wait" not in expected:
+            expected["wait"] = initial_iteration_wait(expected["due"], interval, zone)
         modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait", "scheduled") if key in expected]
         modifiers.extend(f"{key}:{value}" for key, value in cadence.items())
         modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
@@ -481,14 +496,19 @@ def main(stack):
                 if before["status"] != "iterative" or not before.get("iter"):
                     raise ValueError("The selected task is not an active recurrence.")
                 field, value = ("iter_type", args.recurrence_type) if change_type else ("iter", args.iter)
-                if before.get(field) != value:
-                    if field == "iter":
-                        validate_iteration_change(before, value)
-                    write(task_uuid, "modify", f"{field}:{value}").check_returncode()
+                changes = {field: value}
+                if field == "iter" and before.get(field) != value:
+                    validate_iteration_change(before, value)
+                    if before.get("due"):
+                        zone_name = os.environ.get("TASKSCOUT_TIMEZONE") or os.environ.get("TZ")
+                        zone = ZoneInfo(zone_name) if zone_name else None
+                        changes["wait"] = initial_iteration_wait(before["due"], value, zone)
+                if not fields(before, changes):
+                    write(task_uuid, "modify", *(f"{key}:{value}" for key, value in changes.items())).check_returncode()
                 row = record(task_uuid)
                 preserved = {key: value for key, value in before.items()
-                             if key not in {"id", "urgency", "modified", field}}
-                if row.get(field) != value or not fields(row, preserved):
+                             if key not in {"id", "urgency", "modified", *changes}}
+                if not fields(row, changes) or not fields(row, preserved):
                     raise ValueError("Could not verify the recurrence change and preserved task details.")
             rule_zone = os.environ.get("TASKSCOUT_TIMEZONE")
             display_rule = display_iteration_rule(args.iter, ZoneInfo(rule_zone) if rule_zone else None) if not change_type else None
@@ -521,7 +541,6 @@ def main(stack):
             return
         if args.operation == "done":
             if before["status"] == "completed":
-                verify_successor_wait(before)
                 print_verified(before, "Already completed and verified after sync")
                 return
             if before["status"] not in OPEN:
@@ -534,7 +553,6 @@ def main(stack):
             row = record(task_uuid)
             if row["status"] != "completed":
                 raise ValueError("Completion could not be verified after sync.")
-            verify_successor_wait(row)
             still_blocked = {task["uuid"] for task in export("+BLOCKED")} if dependents else set()
             row["unblocked"] = [
                 current["description"] for dependent in dependents

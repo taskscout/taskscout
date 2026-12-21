@@ -43,7 +43,7 @@ task sync
 task project:recreation description.contains:Chess export
 ```
 
-Verify the iterative occurrence, including its dates, `iter` expression and `iter_type`. Complete iterative tasks with `write_task.py done UUID` to set the successor’s wait to one second after the completed deadline. A legacy classic recurrence has a template identified by a child’s `parent` field.
+Verify the iterative occurrence, including its dates, `iter` expression and `iter_type`. Initialize wait one native interval before the first deadline plus one second. Taskwarrior advances both dates on completion. A legacy classic recurrence has a template identified by a child’s `parent` field.
 
 **Extend a dependency chain.** Export the project first and resolve each existing record. Create one missing task at a time. Verify its `depends` field before using its UUID for the next task.
 

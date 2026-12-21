@@ -20,7 +20,7 @@ from lookup_aliases import glossary_path, read_glossary
 from task_dates import display_iteration_rule, display_task_dates
 
 mcp = FastMCP("taskscout", instructions=(
-    "Display dates as YYYY-MM-DD and local datetimes as YYYY-MM-DDTHH:MM:SS without Z; native Taskwarrior rules retain required syntax. "
+    "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds, midnight times and Z. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "For a timing follow-up to a saved ordinary task, use update_timing with the verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
@@ -664,7 +664,7 @@ def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
 
 @mcp.tool(name="complete")
 def complete_task(uuid: UUID) -> dict:
-    """Complete the verified open record only after matching its action and any relevant date to the user’s request. Sync, set any iterative successor’s wait to one second after the completed deadline, and return newly unblocked tasks."""
+    """Complete the verified open record only after matching its action and any relevant date to the user’s request. Sync and return newly unblocked tasks. Taskwarrior advances recurring dates natively."""
     return run(WRITE, "done", str(uuid), key="task", expected=dict)
 
 

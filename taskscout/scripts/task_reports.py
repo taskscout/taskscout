@@ -494,7 +494,7 @@ def display_date(value, field):
     local = datetime.fromisoformat(value)
     result = local.date().isoformat()
     if (field == "due" and (local.hour, local.minute, local.second) == (23, 59, 59)
-            or field != "due" and not (local.hour or local.minute or local.second)):
+            or not (local.hour or local.minute or local.second)):
         return result
     return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
 

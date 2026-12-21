@@ -23,7 +23,7 @@ When a user gives a correction to an existing series, call `change_recurrence_ty
 For direct CLI use with Taskwarrior 3.6 or later, pass the same native interval and type for all new series. For example:
 
 ```sh
-task add project:recreation due:2026-12-03T00:00:00 wait:2026-12-03T00:00:00 iter:P1D iter_type:fixed -- "Play a game of chess"
+task add project:recreation due:2026-12-03T23:59:59 wait:2026-12-03 iter:P1D iter_type:fixed -- "Play a game of chess"
 ```
 
-After syncing, verify the stored recurrence and current occurrence by UUID. Complete with TaskScout (`write_task.py done UUID` for CLI) to set and verify the successor wait date exactly one second after the completed occurrence’s deadline, irrespective of recurrence type. The first occurrence has no prior deadline. Use `+PENDING` to find ordinary and iterative tasks, or `+ITERATIVE` for just iterative tasks. For a classic `recur` occurrence, inspect its `parent` template and open occurrences before changing it. For verified CLI changes use `write_task.py change-recurrence-type UUID TYPE --expect-title TITLE` or `write_task.py change-recurrence-interval UUID --iter RULE --expect-title TITLE`.
+After syncing, verify the stored recurrence and current occurrence by UUID. Initialize wait one native interval before the first deadline plus one second, then let Taskwarrior advance the wait with the deadline. Native recurrence preserves their wall-clock spacing; skipped, chained and irregular calendar intervals can shift a successor’s wait relative to its actual predecessor. Use `+PENDING` to find ordinary and iterative tasks, or `+ITERATIVE` for just iterative tasks. For a classic `recur` occurrence, inspect its `parent` template and open occurrences before changing it. For verified CLI changes use `write_task.py change-recurrence-type UUID TYPE --expect-title TITLE` or `write_task.py change-recurrence-interval UUID --iter RULE --expect-title TITLE`.
