@@ -364,6 +364,27 @@ def run_case(folder, case, options, zone):
     }
 
 
+def compare_performance(results, reference):
+    """Compare each scenario's median and slowest request against a good run."""
+    if any(row["result"] != "pass" for row in reference):
+        return ["baseline contains functional failures"]
+    cases = {row["case"] for row in results}
+    if cases != {row["case"] for row in reference}:
+        return ["baseline scenarios differ"]
+    problems = []
+    for case in sorted(cases):
+        current = [row["seconds"] for row in results if row["case"] == case]
+        previous = [row["seconds"] for row in reference if row["case"] == case]
+        if len(current) != len(previous):
+            problems.append(f"{case}: repeat counts differ")
+            continue
+        for label, measure in (("median", median), ("slowest", max)):
+            actual, expected = measure(current), measure(previous)
+            if actual > expected + max(expected * 0.20, 2.0):
+                problems.append(f"{case} {label}: {actual:.2f}s vs {expected:.2f}s")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="model ID as listed by LM Studio")
@@ -379,7 +400,15 @@ def main():
     parser.add_argument("--timezone", default="UTC")
     parser.add_argument("--mcp-python", default=sys.executable, help="Python executable with mcp installed")
     parser.add_argument("--case", choices=CASES, action="append", help="run selected scenarios only")
+    parser.add_argument("--baseline", type=Path, help="compare performance with a known-good evaluation JSON")
     options = parser.parse_args()
+    reference = json.loads(options.baseline.read_text()) if options.baseline else None
+    configuration = {"model": options.model, "context": options.context,
+                     "reasoning_effort": options.reasoning_effort, "profile": options.profile,
+                     "temperature": options.temperature, "timeout": options.timeout,
+                     "output_tokens": options.output_tokens, "timezone": options.timezone}
+    if reference is not None and any(reference.get(key) != value for key, value in configuration.items()):
+        parser.error("baseline configuration differs from this evaluation")
     endpoint = urlsplit(options.base_url)
     if endpoint.hostname not in {"127.0.0.1", "localhost", "::1"} or endpoint.scheme not in {"http", "https"}:
         parser.error("use a loopback LM Studio endpoint")
@@ -406,11 +435,17 @@ def main():
                 print(f"{repeat} {case} {row['seconds']:.2f}s {row['result']}", file=sys.stderr, flush=True)
     counts = Counter(row["result"] for row in results)
     ordinary = [row["seconds"] for row in results if row["case"] != "sync_failure"]
-    print(json.dumps({"model": options.model, "context": options.context, "reasoning_effort": options.reasoning_effort,
-                      "profile": options.profile, "temperature": options.temperature,
-                      "counts": counts, "median_ordinary_seconds": median(ordinary) if ordinary else None,
+    functional_pass = all(row["result"] == "pass" for row in results)
+    problems = compare_performance(results, reference["requests"]) if reference is not None else []
+    performance = "baseline required" if reference is None else "fail" if problems else "pass"
+    print(json.dumps({**configuration, "counts": counts,
+                      "median_ordinary_seconds": median(ordinary) if ordinary else None,
+                      "functional_result": "pass" if functional_pass else "fail",
+                      "performance_result": performance, "performance_regressions": problems,
                       "requests": results}, indent=2))
+    # A baseline-only run records measurements; a comparison must pass both checks.
+    return int(not functional_pass or bool(problems))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
