@@ -23,8 +23,9 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "For a timing follow-up to a saved ordinary task, use update_timing with the verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
-    "the returned UUID when the user reports finishing an existing task. Use find_closed for undo only. "
+    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
+    "the returned UUID when the user reports finishing an existing task. For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
+    "For questions about one specific task (such as when it is due, its status, tags, or recurrence), call find_open instead of a full report like deadlines or agenda. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
@@ -600,29 +601,37 @@ def add_with_details(
     return run(WRITE, *args, "--", title, key="task", expected=dict)
 
 
+CLEAR_DATES = {"clear", "none"}
+
+
 @mcp.tool()
 def update_timing(
     uuid: UUID,
     expected_title: str,
-    deadline_date: str = "",
+    deadline_date: Annotated[str, Field(description="Due date, or 'clear' to remove it.")] = "",
     deadline_time: str = "",
-    reminder_date: str = "",
+    reminder_date: Annotated[str, Field(description="Wait/defer-until or reminder date, or 'clear' to remove it.")] = "",
     reminder_time: str = "",
-    scheduled_date: str = "",
+    scheduled_date: Annotated[str, Field(description="Planned work date, or 'clear' to remove it.")] = "",
     scheduled_time: str = "",
 ) -> dict:
-    """Correct timing on one verified existing ordinary task; e.g. a user adds a deadline after creating it. Use its UUID and exact stored title. Pass only changed date fields, using named weekdays verbatim and local HH:MM when specified. Preserves all other fields. On success copy reply_to_user exactly."""
+    """Correct or clear timing on one verified existing ordinary task (due, wait/reminder, or scheduled). Use its UUID and exact stored title. Pass only changed date fields, using named weekdays verbatim and local HH:MM when specified, or 'clear' to remove a date. Preserves all other fields. On success copy reply_to_user exactly."""
     dates = (("--due", deadline_date, deadline_time), ("--wait", reminder_date, reminder_time),
              ("--scheduled", scheduled_date, scheduled_time))
-    if not any(day for _, day, _ in dates) or any(clock and not day for _, day, clock in dates):
-        return {"status": "error", "message": "Provide at least one changed date; a clock time needs a date."}
-    zone = os.environ.get("TASKSCOUT_TIMEZONE")
-    if not zone:
-        return {"status": "error", "message": "TaskScout's local server time zone is not configured."}
-    args = ["modify", str(uuid), "--expect-title", expected_title, "--timezone", zone]
+    if not any(day for _, day, _ in dates) or any(
+        clock and (not day or day.strip().casefold() in CLEAR_DATES)
+        for _, day, clock in dates
+    ):
+        return {"status": "error", "message": "Provide at least one changed date; a clock time needs a non-clear date."}
+    args = ["modify", str(uuid), "--expect-title", expected_title]
+    if any(day and day.strip().casefold() not in CLEAR_DATES for _, day, _ in dates):
+        zone = os.environ.get("TASKSCOUT_TIMEZONE")
+        if not zone:
+            return {"status": "error", "message": "TaskScout's local server time zone is not configured."}
+        args.extend(["--timezone", zone])
     for flag, day, clock in dates:
         if day:
-            args.extend([flag, day])
+            args.extend([flag, "clear" if day.strip().casefold() in CLEAR_DATES else day])
         if clock:
             args.extend([flag + "-time", clock])
     return run(WRITE, *args, key="task", expected=dict)
@@ -630,7 +639,7 @@ def update_timing(
 
 @mcp.tool()
 def find_open(title: str) -> dict:
-    """Look up an existing task before completing, renaming, or linking it. Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
+    """Look up an existing task to answer a question about that specific task (e.g. when it is due, its status, project, tags, or recurrence) or before starting, deleting, completing, renaming, or linking it. Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
     result = run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {
@@ -666,6 +675,20 @@ def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
 def complete_task(uuid: UUID) -> dict:
     """Complete the verified open record only after matching its action and any relevant date to the user’s request. Sync and return newly unblocked tasks. Taskwarrior advances recurring dates natively."""
     return run(WRITE, "done", str(uuid), key="task", expected=dict)
+
+
+@mcp.tool(name="start")
+def start_task(uuid: UUID, expected_title: str) -> dict:
+    """Mark the verified open task as started (in progress). Use the UUID and exact stored title from find_open or a verified report. Sync and verify its start timestamp; starting an already started task preserves its original timestamp. Call when the user asks to start or mark a task in progress."""
+    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", "--start",
+               key="task", expected=dict)
+
+
+@mcp.tool(name="delete")
+def delete_task(uuid: UUID, expected_title: str) -> dict:
+    """Delete the verified open task only when the user explicitly asks to delete or remove it. Use its UUID and exact stored title. If it belongs to a recurring series, clarify whether the user wants to end the series or remove an occurrence before acting. Sync and verify deletion. Ordinary deleted tasks can be restored with reopen."""
+    return run(WRITE, "delete", str(uuid), f"--expect-title={expected_title}",
+               key="task", expected=dict)
 
 
 @mcp.tool()
