@@ -17,6 +17,110 @@ STOPWORDS = frozenset({
     "my", "of", "on", "or", "our", "that", "the", "this", "to", "with",
 })
 
+# Map common irregular past/participle verb forms to their base lemmas so
+# completion reports like "I ground my heels" match open tasks like "Grind heels".
+IRREGULAR_LEMMAS = {
+    "ate": "eat", "eaten": "eat",
+    "beat": "beat", "beaten": "beat",
+    "became": "become",
+    "began": "begin", "begun": "begin",
+    "bent": "bend",
+    "bit": "bite", "bitten": "bite",
+    "blew": "blow", "blown": "blow",
+    "bought": "buy",
+    "bound": "bind",
+    "broke": "break", "broken": "break",
+    "brought": "bring",
+    "built": "build",
+    "burnt": "burn",
+    "came": "come",
+    "caught": "catch",
+    "chose": "choose", "chosen": "choose",
+    "crept": "creep",
+    "dealt": "deal",
+    "did": "do", "done": "do",
+    "drank": "drink", "drunk": "drink",
+    "dreamt": "dream",
+    "drew": "draw", "drawn": "draw",
+    "drove": "drive", "driven": "drive",
+    "dug": "dig",
+    "fed": "feed",
+    "fell": "fall", "fallen": "fall",
+    "felt": "feel",
+    "flew": "fly", "flown": "fly",
+    "forgot": "forget", "forgotten": "forget",
+    "fought": "fight",
+    "found": "find",
+    "froze": "freeze", "frozen": "freeze",
+    "gave": "give", "given": "give",
+    "gone": "go", "went": "go",
+    "got": "get", "gotten": "get",
+    "grew": "grow", "grown": "grow",
+    "ground": "grind",
+    "had": "have",
+    "heard": "hear",
+    "held": "hold",
+    "hid": "hide", "hidden": "hide",
+    "hung": "hang",
+    "kept": "keep",
+    "knelt": "kneel",
+    "knew": "know", "known": "know",
+    "laid": "lay",
+    "lain": "lie", "lay": "lie",
+    "leapt": "leap",
+    "learnt": "learn",
+    "led": "lead",
+    "left": "leave",
+    "lent": "lend",
+    "lit": "light",
+    "lost": "lose",
+    "made": "make",
+    "meant": "mean",
+    "met": "meet",
+    "paid": "pay",
+    "ran": "run",
+    "rang": "ring", "rung": "ring",
+    "rode": "ride", "ridden": "ride",
+    "rose": "rise", "risen": "rise",
+    "sang": "sing", "sung": "sing",
+    "sank": "sink", "sunk": "sink",
+    "sat": "sit",
+    "saw": "see", "seen": "see",
+    "sent": "send",
+    "shook": "shake", "shaken": "shake",
+    "shot": "shoot",
+    "shrank": "shrink", "shrunk": "shrink",
+    "slept": "sleep",
+    "slid": "slide",
+    "sold": "sell",
+    "sought": "seek",
+    "spelt": "spell",
+    "spent": "spend",
+    "spoilt": "spoil",
+    "spoke": "speak", "spoken": "speak",
+    "spun": "spin",
+    "stank": "stink", "stunk": "stink",
+    "stood": "stand",
+    "stole": "steal", "stolen": "steal",
+    "struck": "strike",
+    "stuck": "stick",
+    "swam": "swim", "swum": "swim",
+    "swept": "sweep",
+    "swung": "swing",
+    "taught": "teach",
+    "threw": "throw", "thrown": "throw",
+    "told": "tell",
+    "took": "take", "taken": "take",
+    "tore": "tear", "torn": "tear",
+    "understood": "understand",
+    "wept": "weep",
+    "woke": "wake", "woken": "wake",
+    "won": "win",
+    "wore": "wear", "worn": "wear",
+    "wound": "wind",
+    "wrote": "write", "written": "write",
+}
+
 
 def contains(tokens, phrase):
     return any(tokens[i:i + len(phrase)] == phrase for i in range(len(tokens)))
@@ -46,22 +150,26 @@ def normalize_term(word):
     return word
 
 
+def term_variants(word, aliases):
+    variants = {normalize_term(word)}
+    if lemma := IRREGULAR_LEMMAS.get(word):
+        variants.add(lemma)
+    for canonical in aliases.get((word,), ()):
+        variants.add(normalize_term(canonical))
+    return variants
+
+
 def expanded_terms(tokens, aliases):
     terms = set()
     for word in tokens:
-        terms.add(normalize_term(word))
-        for canonical in aliases.get((word,), ()):
-            terms.add(normalize_term(canonical))
+        terms.update(term_variants(word, aliases))
     return terms
 
 
 def fallback_term_matches(titles, query, aliases):
     query_words = accent_folded_words(query)
     content_words = [word for word in query_words if word not in STOPWORDS] or list(query_words)
-    query_terms = [
-        {normalize_term(word), *(normalize_term(c) for c in aliases.get((word,), ()))}
-        for word in content_words
-    ]
+    query_terms = [term_variants(word, aliases) for word in content_words]
     if not query_terms:
         return []
     scored = []

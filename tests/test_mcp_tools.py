@@ -179,6 +179,43 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             "projects", "--limit", "10", "--project", "home", include_details=True,
         )
 
+    def test_update_project_and_explicit_new_project_adds_forward_project(self):
+        uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        glossary = {"status": "ok", "enabled": True, "projects": [{"name": "finance", "meaning": ""}], "tags": []}
+        mock_ok = {
+            "status": "ok",
+            "task": {"recur": "P1Y", "created": True},
+            "reply_to_user": "Added.",
+            "reply_to_user_bullet": "- Added.",
+        }
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
+             patch.object(MCP, "label_choices", return_value=glossary), \
+             patch.object(MCP, "run", return_value=mock_ok) as mocked:
+            MCP.add_undated("Draft roadmap", project="taskscout")
+            MCP.add_with_details("Register LLC", deadline_date="2027-01-10", project="taskscout")
+            MCP.ensure_recurring_reminder("File annual LLC report", "P1Y", "fixed",
+                                          first_due_date="2027-01-31", project="taskscout")
+            MCP.update_project(uid, "File annual LLC report", "taskscout")
+            MCP.update_project(uid, "File annual LLC report", "none")
+        self.assertEqual(mocked.call_args_list[0].args, (
+            MCP.WRITE, "add", "--project", "taskscout", "--", "Draft roadmap",
+        ))
+        self.assertEqual(mocked.call_args_list[1].args, (
+            MCP.WRITE, "add", "--timezone", "America/Boise", "--project", "taskscout",
+            "--due", "2027-01-10", "--", "Register LLC",
+        ))
+        self.assertEqual(mocked.call_args_list[2].args, (
+            MCP.WRITE, "add", "--iter=P1Y", "--repeat-type", "fixed", "--due", "2027-01-31",
+            "--timezone", "America/Boise", "--project", "taskscout", "--", "File annual LLC report",
+        ))
+        self.assertEqual(mocked.call_args_list[3].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=File annual LLC report", "--project=taskscout",
+        ))
+        self.assertEqual(mocked.call_args_list[4].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=File annual LLC report", "--project=clear",
+        ))
+        self.assertEqual(MCP.update_project(uid, "Task", "   ")["status"], "error")
+
 
 @unittest.skipUnless(shutil.which("task"), "Taskwarrior is required")
 class DisposableTimingAndMetadataTests(unittest.TestCase):
@@ -374,3 +411,46 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         empty = json.loads(self.run_command(*reporter, "--project", "nonexistent"))
         self.assertEqual(empty["count"], 0)
         self.assertEqual(empty["reply_to_user"], "No open projects.")
+
+    def test_find_open_matches_irregular_verb_forms(self):
+        self.run_command("task", "add", "--", "Grind heels")
+        self.run_command("task", "add", "--", "Buy Urban Air pass")
+        self.run_command("task", "add", "--", "Ground beef")
+        lookup = (sys.executable, str(SCRIPTS / "find_open_tasks.py"))
+        for query in ("Ground heels", "I ground my heels"):
+            rows = json.loads(self.run_command(*lookup, query))
+            self.assertEqual([row["description"] for row in rows], ["Grind heels"], query)
+        bought = json.loads(self.run_command(*lookup, "Bought Urban Air pass"))
+        self.assertEqual([row["description"] for row in bought], ["Buy Urban Air pass"])
+        beef = json.loads(self.run_command(*lookup, "ground beef"))
+        self.assertEqual([row["description"] for row in beef], ["Ground beef"])
+
+    def test_add_with_new_project_and_modify_project_on_iterative_task(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        created = json.loads(self.run_command(
+            *writer, "add", "--iter=P1Y", "--repeat-type", "fixed",
+            "--due", "2027-01-31", "--timezone", "America/Boise",
+            "--project", "taskscout", "File annual LLC report",
+        ))
+        self.assertEqual(created["project"], "taskscout")
+        self.assertEqual(created["status"], "iterative")
+        self.assertEqual(
+            created["confirmation"],
+            "Added *File annual LLC report* — project: `taskscout`; wait: 2026-02-01; due: 2027-01-31.",
+        )
+
+        moved = json.loads(self.run_command(
+            *writer, "modify", created["uuid"],
+            "--expect-title", "File annual LLC report", "--project", "compliance",
+        ))
+        self.assertEqual(moved["project"], "compliance")
+        self.assertEqual(moved["status"], "iterative")
+        self.assertEqual(moved["iter"], "P1Y")
+        self.assertEqual(moved["confirmation"], "Updated *File annual LLC report* — project: `compliance`.")
+
+        cleared = json.loads(self.run_command(
+            *writer, "modify", created["uuid"],
+            "--expect-title", "File annual LLC report", "--project", "clear",
+        ))
+        self.assertNotIn("project", cleared)
+        self.assertEqual(cleared["confirmation"], "Updated *File annual LLC report* — project: cleared.")
