@@ -237,6 +237,40 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         ))
         self.assertEqual(MCP.update_project(uid, "Task", "   ")["status"], "error")
 
+    def test_ensure_recurring_and_rolling_reminder_forward_wait_timing(self):
+        glossary = {"status": "ok", "enabled": True, "projects": [{"name": "health", "meaning": ""}], "tags": []}
+        mock_ok = {
+            "status": "ok",
+            "task": {"iter": "P1Y", "created": True},
+            "reply_to_user": "Added.",
+            "reply_to_user_bullet": "- Added.",
+        }
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
+             patch.object(MCP, "label_choices", return_value=glossary), \
+             patch.object(MCP, "run", return_value=dict(mock_ok)) as mocked:
+            MCP.ensure_recurring_reminder(
+                "Get flu shot", "P1Y", "fixed",
+                first_due_date="2027-10-15", labels=["health"],
+                reminder_date="2027-09-01", reminder_time="08:30",
+            )
+            MCP.ensure_rolling_reminder(
+                "Review budget", "P1M", no_auto_labels=True, reminder_date="2027-02-01",
+            )
+        self.assertEqual(mocked.call_args_list[0].args, (
+            MCP.WRITE, "add", "--iter=P1Y", "--repeat-type", "fixed",
+            "--due", "2027-10-15", "--timezone", "America/Boise",
+            "--wait", "2027-09-01", "--wait-time", "08:30", "--labels", "health", "--", "Get flu shot",
+        ))
+        self.assertEqual(mocked.call_args_list[1].args, (
+            MCP.WRITE, "add", "--iter=P1M", "--repeat-type", "chained",
+            "--due", "2027-02-01", "--timezone", "America/Boise",
+            "--wait", "2027-02-01", "--no-auto-labels", "--", "Review budget",
+        ))
+        self.assertEqual(
+            MCP.ensure_recurring_reminder("Get flu shot", "P1Y", "fixed", reminder_time="08:30")["status"],
+            "error",
+        )
+
 
 @unittest.skipUnless(shutil.which("task"), "Taskwarrior is required")
 class DisposableTimingAndMetadataTests(unittest.TestCase):
@@ -562,3 +596,38 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(ambiguous["ambiguous"])
         self.assertEqual(set(ambiguous["candidates"]), {"Review draft A", "Review draft B"})
         self.assertTrue(ambiguous["reply_to_user"].startswith("Multiple tasks match:\n\n- Review draft"))
+
+    def test_recurring_wait_and_title_linter_leading_digit(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        added = json.loads(self.run_command(
+            *writer, "add", "--no-auto-labels", "--timezone", "America/Boise",
+            "--iter=P1Y", "--repeat-type", "fixed",
+            "--wait", "2027-09-01", "--due", "2027-10-15", "--", "Get flu shot",
+        ))
+        self.assertEqual(added["wait_local"], "2027-09-01T00:00:00-06:00")
+        self.assertEqual(added["due_local"], "2027-10-15T23:59:59-06:00")
+        self.assertEqual(added["confirmation"], "Added *Get flu shot* — wait: 2027-09-01; due: 2027-10-15.")
+
+        invalid = subprocess.run(
+            [*writer, "add", "--no-auto-labels", "--timezone", "America/Boise",
+             "--iter=P1Y", "--repeat-type", "fixed",
+             "--wait", "2027-10-20", "--due", "2027-10-15", "--", "Bad wait order"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("cannot be after the first deadline", invalid.stderr)
+
+        linter = str(SCRIPTS.parent / "hooks" / "on-add-task-linter")
+        ok = subprocess.run(
+            [sys.executable, linter],
+            input=json.dumps({"description": "3-D print bases for the junior detective pawns"}),
+            capture_output=True, text=True,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        bad = subprocess.run(
+            [sys.executable, linter],
+            input=json.dumps({"description": "buy milk"}),
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("uppercase letter", bad.stdout)

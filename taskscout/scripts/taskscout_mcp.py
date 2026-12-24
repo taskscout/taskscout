@@ -480,23 +480,26 @@ def add_undated(
 def ensure_rolling_reminder(
     title: str,
     iter: IterationRule,
-    first_due_date: str = "today",
+    first_due_date: str = "",
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date to hide/defer the first occurrence until that date.")] = "",
+    reminder_time: str = "",
 ) -> dict:
     """Ensure a reminder with a maximum gap measured from completion.
 
     Use for "at least every other day" (iter="P2D") and similar rolling
     habits. Use the established task title when known. An existing matching
     cadence keeps its current deadline. A conflict stops before any write.
-    The first deadline defaults to local end of day today for a new series.
+    The first deadline defaults to reminder_date when set, otherwise today.
     Pass project only when the user explicitly names one; otherwise when
     needs_labels is returned, retry with fitting labels or [].
     """
     return ensure_recurring_reminder(
         title, iter, "chained", first_due_date, first_due_time, no_auto_labels, labels, project,
+        reminder_date, reminder_time,
     )
 
 
@@ -505,11 +508,13 @@ def ensure_recurring_reminder(
     title: str,
     iter: IterationRule,
     recurrence_type: Literal["chained", "fixed", "fixed+"],
-    first_due_date: str = "today",
+    first_due_date: str = "",
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date (hides/defers the first occurrence until this date, e.g. 'every September 1st' with an October deadline).")] = "",
+    reminder_time: str = "",
 ) -> dict:
     """Check for an active recurring reminder, then create and verify it if missing.
 
@@ -519,24 +524,34 @@ def ensure_recurring_reminder(
     without asking about the type. All three use native iter. For corrections
     to an existing series, call change_recurrence_type or change_recurrence_interval.
     An existing matching series keeps its deadline. A conflict stops before
-    writing. The first deadline for a new series defaults to local end of day
-    today (23:59:59). Leave first_due_time unset for date-only or end-of-day
-    deadlines. Use it only for an explicit clock time. For a bounded series,
-    state the requested end date after the verified confirmation. Pass project
-    only when the user explicitly names one; otherwise if needs_labels is
-    returned, retry with fitting labels or [].
+    writing. Pass reminder_date (and optional reminder_time) when the first
+    occurrence should wait until a reminder date (e.g. 'every September 1st to
+    get a flu shot by October 15' -> reminder_date='2027-09-01',
+    first_due_date='2027-10-15'). The first deadline defaults to reminder_date
+    when given, otherwise local end of day today (23:59:59). Leave
+    first_due_time unset for date-only or end-of-day deadlines. Use it only for
+    an explicit clock time. For a bounded series, state the requested end date
+    after the verified confirmation. Pass project only when the user explicitly
+    names one; otherwise if needs_labels is returned, retry with fitting labels or [].
     """
+    if reminder_time and not reminder_date:
+        return {"status": "error", "message": "A clock time needs a corresponding date."}
     if selection := pending_label_selection(labels, no_auto_labels, project):
         return selection
     zone = os.environ.get("TASKSCOUT_TIMEZONE")
     if not zone:
         return {"status": "error", "message": "TASKSCOUT_TIMEZONE is required for the first deadline."}
+    due_date = first_due_date or reminder_date or "today"
     args = [
         f"--iter={iter}", "--repeat-type", recurrence_type,
-        "--due", first_due_date, "--timezone", zone,
+        "--due", due_date, "--timezone", zone,
     ]
     if first_due_time:
         args.extend(["--due-time", first_due_time])
+    if reminder_date:
+        args.extend(["--wait", reminder_date])
+    if reminder_time:
+        args.extend(["--wait-time", reminder_time])
     if no_auto_labels:
         args.append("--no-auto-labels")
     if project:

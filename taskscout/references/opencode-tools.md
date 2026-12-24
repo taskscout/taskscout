@@ -4,7 +4,7 @@ TaskScout exposes named OpenCode tools for agenda, overdue and due-today deadlin
 
 The OpenCode 2 installer also registers a **Tasks** primary agent when no custom agent with that ID exists. It uses [compact instructions](opencode-agent.md), TaskScout tools and read access to TaskScout documentation. Select it for personal task management or use `opencode run --agent Tasks`. For mixed requests that need general-purpose tools, select Build. The installer leaves existing custom TaskScout agents intact.
 
-Use `ensure_recurring_reminder` for new recurring tasks, supplying native Taskwarrior `iter` syntax, `recurrence_type`, `first_due_date` and optional `first_due_time`. Use `change_recurrence_interval` to set or change a bounded native rule on an existing series. See [Recurring tasks](recurrence.md). Calendar-date parameters use `_date` and clock-time parameters use `_time`.
+Use `ensure_recurring_reminder` for new recurring tasks, supplying native Taskwarrior `iter` syntax, `recurrence_type`, `first_due_date` and optional `first_due_time`, plus optional `reminder_date`/`reminder_time` when the first occurrence should wait until a reminder date. Use `change_recurrence_interval` to set or change a bounded native rule on an existing series. See [Recurring tasks](recurrence.md). Calendar-date parameters use `_date` and clock-time parameters use `_time`.
 
 The TaskScout installer registers the server when installing the MCP component and finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The standalone runtime lives in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp` and can be updated independently of the skill.
 
