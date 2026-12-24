@@ -113,14 +113,19 @@ class McpUpdateTimingToolTests(unittest.TestCase):
 
     def test_start_and_delete_tools_forward_verified_args(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        prereq = UUID("11111111-2222-3333-4444-555555555555")
         with patch.object(MCP, "run", return_value={"status": "ok"}) as mocked:
             MCP.start_task(uid, "Train in rope-climbing")
             MCP.delete_task(uid, "Get Claude Code")
+            MCP.unlink_dependency(uid, prereq)
         self.assertEqual(mocked.call_args_list[0].args, (
             MCP.WRITE, "modify", str(uid), "--expect-title=Train in rope-climbing", "--start",
         ))
         self.assertEqual(mocked.call_args_list[1].args, (
             MCP.WRITE, "delete", str(uid), "--expect-title=Get Claude Code",
+        ))
+        self.assertEqual(mocked.call_args_list[2].args, (
+            MCP.WRITE, "unlink-dependency", str(uid), str(prereq),
         ))
 
 
@@ -180,3 +185,37 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(row["priority"], "H")
         self.assertIn("scheduled", row)
         self.assertIn("wait", row)
+
+    def test_find_open_fallback_handles_intervening_words_and_inflections(self):
+        self.run_command("task", "add", "--", "Reapply for AWS startup credits")
+        self.run_command("task", "add", "--", "Buy Urban Air pass")
+        self.run_command("task", "add", "--", "Schedule eye doctor")
+        lookup = (sys.executable, str(SCRIPTS / "find_open_tasks.py"))
+        for query in ("Reapply for AWS credits", "AWS credits", "AWS credit", "reapplied for AWS"):
+            rows = json.loads(self.run_command(*lookup, query))
+            self.assertEqual([row["description"] for row in rows], ["Reapply for AWS startup credits"], query)
+        partial = json.loads(self.run_command(*lookup, "Buy Urban Air ticket"))
+        self.assertEqual([row["description"] for row in partial], ["Buy Urban Air pass"])
+        self.assertEqual(json.loads(self.run_command(*lookup, "Schedule dentist appointment")), [])
+        self.assertEqual(json.loads(self.run_command(*lookup, "Nonexistent task")), [])
+
+    def test_unlink_dependency_preserves_other_prerequisites_and_is_idempotent(self):
+        self.run_command("task", "add", "--", "Prerequisite one")
+        self.run_command("task", "add", "--", "Prerequisite two")
+        rows = json.loads(self.run_command("task", "export"))
+        p1 = next(row["uuid"] for row in rows if row["description"] == "Prerequisite one")
+        p2 = next(row["uuid"] for row in rows if row["description"] == "Prerequisite two")
+        self.run_command("task", "add", f"depends:{p1},{p2}", "--", "Target task")
+        target = next(row["uuid"] for row in json.loads(self.run_command("task", "export"))
+                      if row["description"] == "Target task")
+
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"), "unlink-dependency")
+        first = json.loads(self.run_command(*writer, target, p1))
+        self.assertEqual(first.get("depends"), [p2])
+        self.assertEqual(first["confirmation"], "*Target task* — no longer depends on: *Prerequisite one*.")
+
+        again = json.loads(self.run_command(*writer, target, p1))
+        self.assertEqual(again.get("depends"), [p2])
+
+        last = json.loads(self.run_command(*writer, target, p2))
+        self.assertNotIn("depends", last)
