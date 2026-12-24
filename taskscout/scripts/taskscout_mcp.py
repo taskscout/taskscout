@@ -581,26 +581,26 @@ def add_with_details(
     reminder_date: Annotated[
         str,
         Field(description=(
-            'Date of the reminder. Pass a named weekday such as Monday verbatim. For “Remind me on DATE at TIME”, put DATE here and omit '
-            'all deadline fields. In “Remind me to do X by tonight”, tonight is a deadline for X, so omit the reminder fields.'
+            'Taskwarrior wait date (hides/defers until date or reminder). Pass a named weekday such as Monday verbatim. '
+            'For “Remind me on DATE at TIME” or “wait until DATE”, put DATE here and omit all deadline fields. '
+            'In “Remind me to do X by tonight”, tonight is a deadline for X, so omit the reminder fields.'
         )),
     ] = "",
     reminder_time: Annotated[
         str,
         Field(description=(
-            'Time of the reminder. For “Remind me on DATE at TIME”, put TIME here in '
-            '24-hour format.'
+            'Local time for the wait/reminder date in 24-hour format (HH:MM).'
         )),
     ] = "",
     prerequisite_uuid: UUID | None = None,
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
-    scheduled_date: Annotated[str, Field(description="Date the work is planned.")] = "",
+    scheduled_date: Annotated[str, Field(description="Taskwarrior scheduled date (planned work date, not wait).")] = "",
     scheduled_time: Annotated[str, Field(description="Planned local start time in 24-hour format.")] = "",
 ) -> dict:
-    """Add, sync, and verify a task with a deadline, reminder, planned start, or prerequisite.
+    """Add, sync, and verify a task with a deadline, wait/reminder, planned start, or prerequisite.
 
-    Use only for a new task. When this tool returns needs_labels, choose fitting
+    Use only for a new task. deadline_date sets due, reminder_date sets Taskwarrior's wait field (hides/defers until date), and scheduled_date sets scheduled. When this tool returns needs_labels, choose fitting
     names and call it again with labels, using [] if none fit. Set no_auto_labels
     when the user asks to leave the task unlabeled.
     “Remind me to do X by the end of the day” means deadline_date=today only.
@@ -653,12 +653,12 @@ def update_timing(
     expected_title: str,
     deadline_date: Annotated[str, Field(description="Due date, or 'clear' to remove it.")] = "",
     deadline_time: str = "",
-    reminder_date: Annotated[str, Field(description="Wait/defer-until or reminder date, or 'clear' to remove it.")] = "",
+    reminder_date: Annotated[str, Field(description="Taskwarrior wait date (hides/defers until date or reminder), or 'clear' to remove it.")] = "",
     reminder_time: str = "",
-    scheduled_date: Annotated[str, Field(description="Planned work date, or 'clear' to remove it.")] = "",
+    scheduled_date: Annotated[str, Field(description="Taskwarrior scheduled date (planned work date, not wait), or 'clear' to remove it.")] = "",
     scheduled_time: str = "",
 ) -> dict:
-    """Correct or clear timing on one verified existing ordinary task (due, wait/reminder, or scheduled). Use its UUID and exact stored title. Pass only changed date fields, using named weekdays verbatim and local HH:MM when specified, or 'clear' to remove a date. Preserves all other fields. On success copy reply_to_user exactly."""
+    """Correct or clear timing on one verified ordinary task: deadline_date sets due, reminder_date sets Taskwarrior's wait field (hides/defers until date), and scheduled_date sets scheduled. Use its UUID and exact stored title. Pass only changed date fields, using named weekdays verbatim and local HH:MM when specified, or 'clear' to remove a date. Preserves all other fields. On success copy reply_to_user exactly."""
     dates = (("--due", deadline_date, deadline_time), ("--wait", reminder_date, reminder_time),
              ("--scheduled", scheduled_date, scheduled_time))
     if not any(day for _, day, _ in dates) or any(

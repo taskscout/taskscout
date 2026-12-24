@@ -145,6 +145,32 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             include_details=True,
         )
 
+    def test_confirmation_includes_weekday_only_for_upcoming_taskwarrior_week(self):
+        from datetime import date
+        from task_dates import confirmation
+
+        today = date(2026, 12, 24)
+        self.assertEqual(
+            confirmation("Updated", "Task", {"wait_local": "2026-12-23T00:00:00-07:00"}, today=today),
+            "Updated *Task* — wait: 2026-12-23.",
+        )
+        self.assertEqual(
+            confirmation("Updated", "Task", {"due_local": "2026-12-24T23:59:59-07:00"}, date_only=("due_local",), today=today),
+            "Updated *Task* — due: 2026-12-24.",
+        )
+        self.assertEqual(
+            confirmation("Updated", "Task", {"wait_local": "2026-12-25T09:00:00-07:00"}, today=today),
+            "Updated *Task* — wait: Friday, 2026-12-25 at 09:00.",
+        )
+        self.assertEqual(
+            confirmation("Updated", "Task", {"scheduled_local": "2026-12-31T00:00:00-07:00"}, today=today),
+            "Updated *Task* — scheduled: Thursday, 2026-12-31.",
+        )
+        self.assertEqual(
+            confirmation("Updated", "Task", {"wait_local": "2027-01-04T00:00:00-07:00"}, today=today),
+            "Updated *Task* — wait: 2027-01-04.",
+        )
+
     def test_projects_forwards_scope_limit_and_details(self):
         with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
             result = MCP.projects(project="home", limit=10, include_details=True)
@@ -172,6 +198,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         return subprocess.run(command, env=self.env, capture_output=True, check=True, text=True).stdout
 
     def test_clear_scheduled_and_set_wait_persists_and_is_idempotent(self):
+        from datetime import date, datetime
+        from zoneinfo import ZoneInfo
+
         title = "Swim 450 yards"
         self.run_command("task", "add", "scheduled:2027-01-04", "due:2027-01-10", "--", title)
         uuid = json.loads(self.run_command("task", "export"))[0]["uuid"]
@@ -184,8 +213,11 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertNotIn("scheduled", updated)
         self.assertIn("wait", updated)
         self.assertIn("due", updated)
+        today = datetime.now(ZoneInfo("America/Boise")).date()
+        wait_day = "Monday, 2027-01-04" if 1 <= (date(2027, 1, 4) - today).days <= 7 else "2027-01-04"
+        due_day = "Sunday, 2027-01-10" if 1 <= (date(2027, 1, 10) - today).days <= 7 else "2027-01-10"
         self.assertEqual(updated["confirmation"],
-                         f"Updated *{title}* — wait: Monday, 2027-01-04; due: Sunday, 2027-01-10.")
+                         f"Updated *{title}* — wait: {wait_day}; due: {due_day}.")
 
         # Clearing an already-absent scheduled field and clearing wait restores pending status.
         cleared = json.loads(self.run_command(
