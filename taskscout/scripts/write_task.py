@@ -315,6 +315,9 @@ def main(stack):
     link = commands.add_parser("link-dependency")
     link.add_argument("uuid", type=UUID)
     link.add_argument("prerequisite_uuid", type=UUID)
+    unlink = commands.add_parser("unlink-dependency")
+    unlink.add_argument("uuid", type=UUID)
+    unlink.add_argument("prerequisite_uuid", type=UUID)
     complete = commands.add_parser("done")
     complete.add_argument("uuid", type=UUID)
     reopen = commands.add_parser("reopen")
@@ -524,24 +527,37 @@ def main(stack):
                 "confirmation": f'{task_title_in_prose(row["description"])} now uses {setting}.',
             }, ensure_ascii=False))
             return
-        if args.operation == "link-dependency":
+        if args.operation in {"link-dependency", "unlink-dependency"}:
             prerequisite_uuid = str(args.prerequisite_uuid)
             if task_uuid == prerequisite_uuid:
                 raise ValueError("A task cannot depend on itself.")
             prerequisite = record(prerequisite_uuid)
-            if before["status"] not in OPEN or prerequisite["status"] not in OPEN:
-                raise ValueError("Both tasks must be open to add a prerequisite.")
+            if before["status"] not in OPEN:
+                raise ValueError("Both tasks must be open to add a prerequisite." if args.operation == "link-dependency"
+                                 else "The selected task must be open to remove a prerequisite.")
             existing = set(before.get("depends", ()))
-            if prerequisite_uuid not in existing:
-                write(task_uuid, "modify", "depends:" + prerequisite_uuid).check_returncode()
-            row = record(task_uuid)
-            if not existing | {prerequisite_uuid} <= set(row.get("depends", ())):
-                raise ValueError("The prerequisite link could not be verified after sync.")
+            if args.operation == "link-dependency":
+                if prerequisite["status"] not in OPEN:
+                    raise ValueError("Both tasks must be open to add a prerequisite.")
+                if prerequisite_uuid not in existing:
+                    write(task_uuid, "modify", "depends:" + prerequisite_uuid).check_returncode()
+                row = record(task_uuid)
+                if not existing | {prerequisite_uuid} <= set(row.get("depends", ())):
+                    raise ValueError("The prerequisite link could not be verified after sync.")
+                relation = "depends on"
+            else:
+                if prerequisite_uuid in existing:
+                    write(task_uuid, "modify", "depends:-" + prerequisite_uuid).check_returncode()
+                row = record(task_uuid)
+                deps = set(row.get("depends", ()))
+                if prerequisite_uuid in deps or not (existing - {prerequisite_uuid}) <= deps:
+                    raise ValueError("The prerequisite removal could not be verified after sync.")
+                relation = "no longer depends on"
             print(json.dumps({
                 **row,
                 "confirmation": (
                     f'{task_title_in_prose(row["description"])} — '
-                    f'depends on: {task_title_in_prose(prerequisite["description"])}.'
+                    f'{relation}: {task_title_in_prose(prerequisite["description"])}.'
                 ),
             }, ensure_ascii=False))
             return

@@ -31,7 +31,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
     "When a new action is needed for a known existing task, create the new action first, then "
     "link the existing task to it using link_dependency. For stamps for a card that is already "
-    "on the agenda, Buy stamps is the new action and Mail thank-you card depends on it. "
+    "on the agenda, Buy stamps is the new action and Mail thank-you card depends on it. Link dependencies only when one task is clearly required to do the other; a shared topic alone is insufficient. Use unlink_dependency to remove a prerequisite. "
     "After the verified task confirmation, present any project_definition_prompt as one short "
     "question in a separate paragraph without an Optional prefix. Ask only about the missing scope and/or completion criteria, "
     "grounding scope in the example tasks. If an endpoint is unclear, ask what would count as completion, if anything. "
@@ -661,14 +661,19 @@ def rename_task(uuid: UUID, title: str) -> dict:
 def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
     """Make the existing task wait for a verified prerequisite. Preserve existing links.
 
-    Use when the user asks for a dependency or the prerequisite is clear from
-    the conversation, such as buying stamps for the card they plan to mail.
-    Wait for the add or lookup results before calling this tool. Pass the task being
-    blocked as uuid and the task it depends on as prerequisite_uuid. Both UUIDs must
-    come from tool results. Copy reply_to_user for a single write. When this is one
-    of multiple writes, copy reply_to_user_bullet into the list of confirmations.
+    Link only when one task is clearly required to complete the other; a shared topic
+    alone is insufficient. Wait for the add or lookup results before calling this tool.
+    Pass the task being blocked as uuid and the task it depends on as prerequisite_uuid.
+    Both UUIDs must come from tool results. Copy reply_to_user for a single write. When
+    this is one of multiple writes, copy reply_to_user_bullet into the list of confirmations.
     """
     return run(WRITE, "link-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
+
+
+@mcp.tool()
+def unlink_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
+    """Remove a prerequisite link from an open task while preserving any other dependencies. Use verified UUIDs."""
+    return run(WRITE, "unlink-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
 
 @mcp.tool(name="complete")
