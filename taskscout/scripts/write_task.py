@@ -98,6 +98,9 @@ def fields(row, expected):
         if key in {"depends", "tags"}:
             if set(actual or ()) != set(value):
                 return False
+        elif value == "":
+            if actual not in (None, ""):
+                return False
         elif actual != value:
             return False
     return True
@@ -345,9 +348,12 @@ def main(stack):
             zone = ZoneInfo(args.timezone)
         now = datetime.now(zone) if zone else None
         for field, day, clock, default in date_fields:
-            if clock is not None and not day:
-                parser.error(f"--{field}-time requires --{field}")
-            if day:
+            clear = args.operation == "modify" and day is not None and day.strip().casefold() in {"", "clear", "none"}
+            if clock is not None and (not day or clear):
+                parser.error(f"--{field}-time requires a non-clear --{field}")
+            if clear:
+                expected[field] = ""
+            elif day:
                 if zone is None:
                     parser.error(f"--timezone is required with --{field}")
                 if clock is None:

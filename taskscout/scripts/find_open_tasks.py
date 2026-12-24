@@ -58,7 +58,11 @@ def main():
         matches = [
             task for task, title in titles if contains(accent_folded_words(title), folded_phrase)
         ]
-    fields = ("uuid", "description", "status", "due", "scheduled", "wait", "end")
+    fields = (
+        "uuid", "description", "status", "project", "tags", "priority",
+        "due", "scheduled", "wait", "start", "end",
+        "iter", "iter_type", "recur", "parent", "depends", "annotations",
+    )
     matches = [{key: task[key] for key in fields if key in task} for task in matches]
     print(json.dumps(matches, ensure_ascii=False))
 
