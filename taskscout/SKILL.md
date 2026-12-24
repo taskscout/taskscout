@@ -68,7 +68,7 @@ Example: “I paid that bill. Remind me to buy stamps for the card. Please draft
 
 ### Recurring reminders
 
-Use `ensure_recurring_reminder` when available. Default “at least every three days” to `chained`, “every three days” to `fixed`, and “every three days, skip missed dates” to `fixed+`. Honor explicit types without asking again. Use ISO durations for unbounded intervals, native recurrence rules for bounded series, `first_due_date` and optional `first_due_time`. For corrections use `change_recurrence_type` or `change_recurrence_interval` with verified current UUID and exact title. Read [Recurring tasks](references/recurrence.md) for native cadence syntax, end conditions, legacy conversion, conflicts and verification. Reuse returned UUIDs and supplied timing.
+Use `ensure_recurring_reminder` when available. Default “at least every three days” to `chained`, “every three days” to `fixed`, and “every three days, skip missed dates” to `fixed+`. Honor explicit types without asking again. Use ISO durations for unbounded intervals, native recurrence rules for bounded series, `first_due_date` and optional `first_due_time`, and `reminder_date` (with optional `reminder_time`) when the first occurrence should wait until a reminder date. For corrections use `change_recurrence_type` or `change_recurrence_interval` with verified current UUID and exact title. Read [Recurring tasks](references/recurrence.md) for native cadence syntax, end conditions, legacy conversion, conflicts and verification. Reuse returned UUIDs and supplied timing.
 
 ## Confirmations and presentation
 

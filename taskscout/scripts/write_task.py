@@ -468,8 +468,11 @@ def main(stack):
                 print_verified({**existing[0], "created": False}, "Found existing task", zone, date_only=date_only)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
-        if cadence and "wait" not in expected:
-            expected["wait"] = initial_iteration_wait(expected["due"], interval, zone)
+        if cadence:
+            if "wait" not in expected:
+                expected["wait"] = initial_iteration_wait(expected["due"], interval, zone)
+            elif expected["wait"] > expected["due"]:
+                raise ValueError("The initial reminder/wait date cannot be after the first deadline.")
         modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait", "scheduled") if key in expected]
         modifiers.extend(f"{key}:{value}" for key, value in cadence.items())
         modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
