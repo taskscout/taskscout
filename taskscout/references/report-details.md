@@ -7,7 +7,7 @@ Apply the sync conventions in [TaskScout](../SKILL.md) and [response presentatio
 | Question | MCP tool | CLI mode (`task_reports.py` unless noted) |
 | --- | --- | --- |
 | Today's overview / agenda | `agenda` | `agenda --render-report` |
-| Specific task details | `find_open` | `find_open_tasks.py PHRASE` |
+| Specific task details, dependencies, unlocks, timeline | `inspect` | `inspect --uuid UUID` / `--title PHRASE --render-report` |
 | Due today or coming N days | `deadlines` | `deadlines --days N --render-report` |
 | All overdue (or with due today) | `overdue` | `agenda --reports overdue [due] --render-report` |
 | Top next actions / what to finish | `next` / `in_progress` | `next` / `finish --render-report` |

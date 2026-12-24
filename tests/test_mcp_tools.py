@@ -188,6 +188,18 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             "projects", "--limit", "10", "--project", "home", include_details=True,
         )
 
+    def test_inspect_forwards_uuid_title_closed_details_and_validates(self):
+        uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        self.assertEqual(MCP.inspect_task()["status"], "error")
+        self.assertEqual(MCP.inspect_task(title="   ")["status"], "error")
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            MCP.inspect_task(uuid=uid, include_details=True)
+            MCP.inspect_task(title="  Buy stamps  ", include_closed=True)
+        self.assertEqual(mocked.call_args_list[0].args, ("inspect", "--uuid", str(uid)))
+        self.assertEqual(mocked.call_args_list[0].kwargs, {"include_details": True})
+        self.assertEqual(mocked.call_args_list[1].args, ("inspect", "--title", "Buy stamps", "--include-closed"))
+        self.assertEqual(mocked.call_args_list[1].kwargs, {"include_details": False})
+
     def test_update_project_and_explicit_new_project_adds_forward_project(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
         glossary = {"status": "ok", "enabled": True, "projects": [{"name": "finance", "meaning": ""}], "tags": []}
@@ -491,3 +503,62 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         ))
         self.assertNotIn("project", cleared)
         self.assertEqual(cleared["confirmation"], "Updated *File annual LLC report* — project: cleared.")
+
+    def test_inspect_task_shows_metadata_dependencies_unlocks_timeline_and_closed(self):
+        self.run_command("task", "add", "--", "Buy stamps")
+        rows = json.loads(self.run_command("task", "export"))
+        stamps_uuid = next(r["uuid"] for r in rows if r["description"] == "Buy stamps")
+        self.run_command(
+            "task", "add", "project:home", "+card", "priority:H", "due:2027-01-10",
+            f"depends:{stamps_uuid}", "--", "Mail thank-you card",
+        )
+        rows = json.loads(self.run_command("task", "export"))
+        card_uuid = next(r["uuid"] for r in rows if r["description"] == "Mail thank-you card")
+        self.run_command("task", card_uuid, "annotate", "Check return address")
+        self.run_command("task", card_uuid, "start")
+        self.run_command("task", "add", f"depends:{card_uuid}", "--", "Confirm delivery")
+        self.run_command("task", "add", "project:rec.xmas2026", "--", "Visit live nativity")
+        self.run_command("task", "add", "--", "Review draft A")
+        self.run_command("task", "add", "--", "Review draft B")
+        rows = json.loads(self.run_command("task", "export"))
+        nativity_uuid = next(r["uuid"] for r in rows if r["description"] == "Visit live nativity")
+        self.run_command("task", nativity_uuid, "done")
+
+        inspector = (sys.executable, str(SCRIPTS / "task_reports.py"), "inspect", "--render-report")
+        card = json.loads(self.run_command(*inspector, "--title", "Mail thank-you card"))
+        self.assertTrue(card["found"])
+        self.assertEqual(card["task"]["uuid"], card_uuid)
+        self.assertEqual(card["task"]["blocked_by"], ["Buy stamps"])
+        self.assertEqual(card["task"]["unlocks"], ["Confirm delivery"])
+        reply = card["reply_to_user"]
+        self.assertIn("**Mail thank-you card**", reply)
+        self.assertIn("Status: pending · project: `home` · tags: `+card` · priority: H", reply)
+        self.assertIn("Timing: due: 2027-01-10", reply)
+        self.assertIn("- Depends on: *Buy stamps*", reply)
+        self.assertIn("- Unlocks: *Confirm delivery*", reply)
+        self.assertIn("- Timeline: added: ", reply)
+        self.assertIn("started: ", reply)
+        self.assertIn("Check return address", reply)
+
+        detailed = json.loads(self.run_command(*inspector, "--uuid", card_uuid, "--task-records"))
+        self.assertEqual(detailed["task"]["project"], "home")
+        self.assertEqual(detailed["task"]["annotations"][0]["description"], "Check return address")
+
+        missing_closed = json.loads(self.run_command(*inspector, "--title", "Visit live nativity"))
+        self.assertFalse(missing_closed["found"])
+        self.assertEqual(missing_closed["reply_to_user"], "No matching task found.")
+
+        with_closed = json.loads(self.run_command(*inspector, "--title", "Visit live nativity", "--include-closed"))
+        self.assertTrue(with_closed["found"])
+        self.assertEqual(with_closed["task"]["status"], "completed")
+        self.assertIn("completed:", with_closed["reply_to_user"])
+
+        by_uuid_closed = json.loads(self.run_command(*inspector, "--uuid", nativity_uuid))
+        self.assertTrue(by_uuid_closed["found"])
+        self.assertEqual(by_uuid_closed["task"]["uuid"], nativity_uuid)
+
+        ambiguous = json.loads(self.run_command(*inspector, "--title", "Review draft"))
+        self.assertFalse(ambiguous["found"])
+        self.assertTrue(ambiguous["ambiguous"])
+        self.assertEqual(set(ambiguous["candidates"]), {"Review draft A", "Review draft B"})
+        self.assertTrue(ambiguous["reply_to_user"].startswith("Multiple tasks match:\n\n- Review draft"))

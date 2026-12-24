@@ -13,11 +13,13 @@ import shutil
 import subprocess
 import sys
 import unicodedata
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from find_open_tasks import match_tasks
 from lookup_aliases import glossary_path, read_glossary
 from project_metadata import closeout_cycle, edit_glossary
-from task_dates import TASK_TIMESTAMP
+from task_dates import TASK_TIMESTAMP, display_iteration_rule
 
 
 REPORTS = {
@@ -545,6 +547,94 @@ def projects_report(executable, filters, zone, limit, include_records=False):
     return {"count": len(summaries), "unassigned_count": unassigned_count, "projects": summaries[:limit]}
 
 
+INSPECT_TIME_FIELDS = ("wait", "scheduled", "due", "until", "entry", "start", "end", "modified")
+INSPECT_EXTRA_SKIP = frozenset({
+    "id", "uuid", "description", "status", "project", "tags", "depends", "priority",
+    "iter", "iter_type", "recur", "parent", "annotations", "urgency", "mask", "imask",
+    *INSPECT_TIME_FIELDS,
+})
+
+
+def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=False):
+    open_titles = {uuid: item["description"] for uuid, item in open_by_uuid.items()}
+    details = task_details(row, zone, open_titles, include_uuid=True)
+    for field in ("until", "entry", "end", "modified"):
+        if value := row.get(field):
+            details[field] = local_timestamp(value, zone).isoformat()
+    if iter_rule := row.get("iter"):
+        details["iter"] = display_iteration_rule(iter_rule, zone)
+    for field in ("iter_type", "recur", "parent"):
+        if value := row.get(field):
+            details[field] = value
+    if unlocks_rows := unlocks_by_uuid.get(row["uuid"]):
+        details["unlocks"] = [item["description"] for item in unlocks_rows]
+        details["unlocks_refs"] = [
+            {"uuid": item["uuid"], "description": item["description"]} for item in unlocks_rows
+        ]
+    if annotations := row.get("annotations"):
+        notes = []
+        for item in annotations:
+            if not isinstance(item, dict):
+                continue
+            note = {"description": item.get("description", "")}
+            if entry := item.get("entry"):
+                note["entry"] = local_timestamp(entry, zone).isoformat()
+            notes.append(note)
+        if notes:
+            details["annotations"] = notes
+    if include_records:
+        for key, value in row.items():
+            if key not in INSPECT_EXTRA_SKIP and key not in details:
+                details[key] = value
+    return details
+
+
+def inspect_report(executable, zone, target_uuid=None, title="", include_closed=False, include_records=False):
+    phrase = title.strip()
+    if not target_uuid and not phrase:
+        raise ValueError("Provide a task uuid or title.")
+    open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
+    open_by_uuid = {row["uuid"]: row for row in open_rows}
+    open_titles = {uuid: row["description"] for uuid, row in open_by_uuid.items()}
+    unlocks_by_uuid = {}
+    for row in open_rows:
+        for dep in row.get("depends", ()):
+            unlocks_by_uuid.setdefault(dep, []).append(row)
+    for dependents in unlocks_by_uuid.values():
+        dependents.sort(key=lambda r: (
+            -float(r.get("urgency", 0)),
+            r.get("due", "9999"),
+            r["description"].casefold(),
+            r["uuid"],
+        ))
+    if target_uuid:
+        if row := open_by_uuid.get(target_uuid):
+            matches = [row]
+        else:
+            matches = export_rows(executable, ["rc.context=none", f"uuid:{target_uuid}"], "export")[:1]
+    else:
+        matches = match_tasks(open_rows, phrase)
+        if not matches and include_closed:
+            closed_rows = export_rows(
+                executable, ["rc.context=none", "(", "status:completed", "or", "status:deleted", ")"], "export",
+            )
+            closed_rows.sort(key=lambda r: (r.get("end") or r.get("modified") or "", r["uuid"]), reverse=True)
+            matches = match_tasks(closed_rows, phrase)
+    if not matches:
+        return {"found": False, "task": None}
+    if len(matches) > 1:
+        return {
+            "found": False,
+            "ambiguous": True,
+            "candidates": [row["description"] for row in matches],
+            "matches": [task_details(row, zone, open_titles, include_records) for row in matches],
+        }
+    return {
+        "found": True,
+        "task": inspect_details(matches[0], zone, open_by_uuid, unlocks_by_uuid, include_records),
+    }
+
+
 def read_reports(executable, args):
     filters = task_filters(args)
     zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
@@ -558,6 +648,11 @@ def read_reports(executable, args):
     if args.mode == "query":
         expression = OPEN_FILTER if args.filter is None else args.filter
         return query_report(executable, expression, zone, args.limit, args.task_records, args.search)
+    if args.mode == "inspect":
+        return inspect_report(
+            executable, zone, target_uuid=args.uuid, title=args.title,
+            include_closed=args.include_closed, include_records=args.task_records,
+        )
     if args.mode == "recent":
         return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
     if args.mode == "projects":
@@ -869,6 +964,65 @@ def render_projects(report, include_details=False):
     }
 
 
+def render_inspect(report, include_details=False):
+    if report.get("ambiguous"):
+        matches = report["matches"]
+        bullets = [task_bullet(row, dates=True, meta=True) for row in matches]
+        return {
+            "found": False,
+            "ambiguous": True,
+            "candidates": report["candidates"],
+            "matches": [compact_task(row, include_details) for row in matches],
+            "reply_to_user": "Multiple tasks match:\n\n" + "\n".join(bullets),
+        }
+    task = report.get("task")
+    if not task:
+        return {"found": False, "task": None, "reply_to_user": "No matching task found."}
+    lines = [f"**{markdown_text(task['description'])}**", ""]
+    meta_parts = [f"Status: {task['status']}"]
+    if project := task.get("project"):
+        meta_parts.append(f"project: {inline_code(project)}")
+    if tags := task.get("tags"):
+        meta_parts.append("tags: " + " ".join(inline_code(f"+{tag}") for tag in tags))
+    if priority := task.get("priority"):
+        meta_parts.append(f"priority: {priority}")
+    lines.append("- " + " · ".join(meta_parts))
+    timing_parts = [
+        f"{field}: {display_date(value, field)}"
+        for field in ("wait", "scheduled", "due", "until")
+        if (value := task.get(field))
+    ]
+    if timing_parts:
+        lines.append("- Timing: " + " · ".join(timing_parts))
+    if iter_rule := task.get("iter"):
+        rec_text = f"{task['iter_type']} {inline_code(iter_rule)}" if task.get("iter_type") else inline_code(iter_rule)
+        lines.append(f"- Recurrence: {rec_text}")
+    elif recur := task.get("recur"):
+        lines.append(f"- Recurrence: {inline_code(recur)}")
+    if blocked := task.get("blocked_by"):
+        lines.append("- Depends on: " + ", ".join(f"*{markdown_text(title)}*" for title in blocked))
+    if unlocks := task.get("unlocks"):
+        lines.append("- Unlocks: " + ", ".join(f"*{markdown_text(title)}*" for title in unlocks))
+    end_label = "deleted" if task["status"] == "deleted" else "completed"
+    timeline_parts = [
+        f"{label_text}: {display_date(value, field)}"
+        for field, label_text in (("entry", "added"), ("start", "started"), ("end", end_label), ("modified", "updated"))
+        if (value := task.get(field))
+    ]
+    if timeline_parts:
+        lines.append("- Timeline: " + " · ".join(timeline_parts))
+    for note in task.get("annotations", ()):
+        when = display_date(note["entry"], "entry") if note.get("entry") else ""
+        prefix = f"Note ({when})" if when else "Note"
+        lines.append(f"- {prefix}: {markdown_text(note.get('description', ''))}")
+    compact = task if include_details else {
+        key: task[key]
+        for key in ("uuid", "description", "status", "blocked_by", "blocked_by_refs", "unlocks", "unlocks_refs")
+        if key in task
+    }
+    return {"found": True, "task": compact, "reply_to_user": "\n".join(lines)}
+
+
 def render_report(mode, report, include_details, selected_reports=None):
     if mode == "agenda":
         dates = bool(selected_reports and "overdue" in selected_reports
@@ -891,6 +1045,8 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_recent(report, include_details)
     elif mode == "projects":
         result = render_projects(report, include_details)
+    elif mode == "inspect":
+        result = render_inspect(report, include_details)
     else:
         return report
     return result
@@ -898,9 +1054,12 @@ def render_report(mode, report, include_details, selected_reports=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "set-wip-limit"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "inspect", "set-wip-limit"))
     parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
     parser.add_argument("--search", default="", help="case-insensitive text search across description, project, tags, and annotations")
+    parser.add_argument("--uuid", default=None, help="task UUID for inspect")
+    parser.add_argument("--title", default="", help="task title or phrase for inspect")
+    parser.add_argument("--include-closed", action="store_true", help="also search completed/deleted tasks in inspect")
     parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
                         help="which labels to list in the labels report")
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")
@@ -937,6 +1096,14 @@ def main():
         )
     if args.limit < 1:
         parser.error("--limit must be positive")
+    if args.mode == "inspect":
+        if args.uuid is not None:
+            try:
+                args.uuid = str(UUID(args.uuid))
+            except ValueError:
+                parser.error("--uuid must be a valid UUID")
+        elif not args.title.strip():
+            parser.error("inspect requires --uuid or --title")
     if args.mode == "set-wip-limit":
         try:
             result = save_wip_choice(args.wip_limit)

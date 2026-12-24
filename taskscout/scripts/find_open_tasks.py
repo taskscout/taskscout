@@ -190,26 +190,11 @@ def fallback_term_matches(titles, query, aliases):
     return []
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phrase", help="A title or distinctive phrase")
-    parser.add_argument("--status", choices=("completed", "deleted"), help="search closed tasks in this status")
-    args = parser.parse_args()
-    query = unicodedata.normalize("NFC", args.phrase)
+def match_tasks(tasks, query):
+    query = unicodedata.normalize("NFC", query)
     phrase = words(query)
     if not phrase:
-        parser.error("phrase must contain at least one word or number")
-
-    subprocess.run([TASK, "sync"], check=True, stdout=sys.stderr, timeout=30)
-    status_filter = f"status:{args.status}" if args.status else "( +PENDING or +WAITING )"
-    result = subprocess.run(
-        [TASK, "rc.json.array=on", "rc.context=none", status_filter, "export"],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-        timeout=30,
-    )
-    tasks = json.loads(result.stdout)
+        raise ValueError("phrase must contain at least one word or number")
     titles = [(task, unicodedata.normalize("NFC", task["description"])) for task in tasks]
     matches = [task for task, title in titles if contains(words(title), phrase)]
     aliases = alias_map({})
@@ -229,6 +214,29 @@ def main():
         ]
     if not matches:
         matches = fallback_term_matches(titles, query, aliases)
+    return matches
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phrase", help="A title or distinctive phrase")
+    parser.add_argument("--status", choices=("completed", "deleted"), help="search closed tasks in this status")
+    args = parser.parse_args()
+    query = unicodedata.normalize("NFC", args.phrase)
+    if not words(query):
+        parser.error("phrase must contain at least one word or number")
+
+    subprocess.run([TASK, "sync"], check=True, stdout=sys.stderr, timeout=30)
+    status_filter = f"status:{args.status}" if args.status else "( +PENDING or +WAITING )"
+    result = subprocess.run(
+        [TASK, "rc.json.array=on", "rc.context=none", status_filter, "export"],
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+        timeout=30,
+    )
+    tasks = json.loads(result.stdout)
+    matches = match_tasks(tasks, query)
     fields = (
         "uuid", "description", "status", "project", "tags", "priority",
         "due", "scheduled", "wait", "start", "end",

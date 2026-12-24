@@ -87,6 +87,7 @@ Use the user's local day and scope. Reports are read-only. Copy the complete `re
 - Next: `next` with requested limit. “What should I finish?” → `in_progress` (CLI `finish`). The script supplies dates, blockers, task order and WIP recommendations where appropriate.
 - For WIP limits and recommendations, follow [report details](references/report-details.md#work-in-progress).
 - Projects/tags: `list_labels` with `kind`=`projects`, `tags` or `both`, `filter` default `+PENDING`. CLI `task_reports.py labels --kind KIND --filter FILTER`. Render complete `reply_to_user`, including exact names, matching counts and saved meaning, status and finish criteria. Omit unmatched labels. Independent of automatic labeling.
+- Inspect one task: `inspect` with `uuid` or `title` (and `include_closed=true` for completed/deleted). CLI `task_reports.py inspect --uuid UUID|--title PHRASE --render-report`. Copy `reply_to_user`.
 - Filtered tasks: `query` with a Taskwarrior filter (e.g. `project:home`, `+WAITING`, `+BLOCKED`, `project:`) and/or case-insensitive `search` keywords, `limit` default 20; defaults to open tasks unless a status filter is given. CLI `task_reports.py query --filter FILTER --search TEXT --render-report`. Copy `reply_to_user`.
 - Recent activity: `recent` with `days` (default 7, 1 for today), optional `project`/`tags`, `limit` default 20. CLI `task_reports.py recent --days N --render-report`. Copy `reply_to_user`.
 - Projects summary: `projects` with optional `project`, `limit` default 20. CLI `task_reports.py projects --render-report`. Copy `reply_to_user`.
