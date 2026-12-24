@@ -23,7 +23,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
+    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
     "For questions about one specific task (such as when it is due, its status, tags, or recurrence), call find_open instead of a full report like deadlines or agenda. For filtered task lists (by project, tag, waiting, blocked, priority, or missing project), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
@@ -406,14 +406,17 @@ def label_choices() -> dict:
     return choices
 
 
-def pending_label_selection(labels, no_auto_labels):
+def pending_label_selection(labels, no_auto_labels, project=""):
     if no_auto_labels:
         return None
     choices = label_choices()
     if not choices.get("enabled"):
         return None
     projects = {entry["name"] for entry in choices.get("projects", [])}
-    if labels is not None and len(set(labels) & projects) <= 1:
+    if project:
+        if labels is None or not (set(labels) & projects) - {project}:
+            return None
+    elif labels is not None and len(set(labels) & projects) <= 1:
         return None
     return {
         **choices,
@@ -434,18 +437,22 @@ def add_undated(
     ))],
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
+    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
 ) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
     When a new action is needed for a known existing task, follow this add with
     link_dependency using the newly added task's UUID as prerequisite_uuid.
-    A report of completed work never creates a task. When this tool returns
-    needs_labels, choose fitting names and call it again with labels, using []
-    if none fit. Set no_auto_labels when the user asks to leave the task unlabeled.
+    A report of completed work never creates a task. Pass project only when the
+    user explicitly names a project (including a new one); otherwise when this
+    tool returns needs_labels, choose fitting names and call it again with labels,
+    using [] if none fit. Set no_auto_labels when the user asks to leave the task unlabeled.
     """
-    if selection := pending_label_selection(labels, no_auto_labels):
+    if selection := pending_label_selection(labels, no_auto_labels, project):
         return selection
     args = ["--no-auto-labels"] if no_auto_labels else []
+    if project:
+        args.extend(["--project", project])
     for label in labels or []:
         args.extend(["--labels", label])
     return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
@@ -459,6 +466,7 @@ def ensure_rolling_reminder(
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
+    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
 ) -> dict:
     """Ensure a reminder with a maximum gap measured from completion.
 
@@ -466,10 +474,11 @@ def ensure_rolling_reminder(
     habits. Use the established task title when known. An existing matching
     cadence keeps its current deadline. A conflict stops before any write.
     The first deadline defaults to local end of day today for a new series.
-    When needs_labels is returned, retry with fitting labels or [].
+    Pass project only when the user explicitly names one; otherwise when
+    needs_labels is returned, retry with fitting labels or [].
     """
     return ensure_recurring_reminder(
-        title, iter, "chained", first_due_date, first_due_time, no_auto_labels, labels,
+        title, iter, "chained", first_due_date, first_due_time, no_auto_labels, labels, project,
     )
 
 
@@ -482,6 +491,7 @@ def ensure_recurring_reminder(
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
+    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
 ) -> dict:
     """Check for an active recurring reminder, then create and verify it if missing.
 
@@ -494,10 +504,11 @@ def ensure_recurring_reminder(
     writing. The first deadline for a new series defaults to local end of day
     today (23:59:59). Leave first_due_time unset for date-only or end-of-day
     deadlines. Use it only for an explicit clock time. For a bounded series,
-    state the requested end date after the verified confirmation. If needs_labels is
+    state the requested end date after the verified confirmation. Pass project
+    only when the user explicitly names one; otherwise if needs_labels is
     returned, retry with fitting labels or [].
     """
-    if selection := pending_label_selection(labels, no_auto_labels):
+    if selection := pending_label_selection(labels, no_auto_labels, project):
         return selection
     zone = os.environ.get("TASKSCOUT_TIMEZONE")
     if not zone:
@@ -510,6 +521,8 @@ def ensure_recurring_reminder(
         args.extend(["--due-time", first_due_time])
     if no_auto_labels:
         args.append("--no-auto-labels")
+    if project:
+        args.extend(["--project", project])
     for label in labels or []:
         args.extend(["--labels", label])
     response = run(WRITE, "add", *args, "--", title, key="task", expected=dict)
@@ -597,10 +610,11 @@ def add_with_details(
     labels: LabelNames | None = None,
     scheduled_date: Annotated[str, Field(description="Taskwarrior scheduled date (planned work date, not wait).")] = "",
     scheduled_time: Annotated[str, Field(description="Planned local start time in 24-hour format.")] = "",
+    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
 ) -> dict:
     """Add, sync, and verify a task with a deadline, wait/reminder, planned start, or prerequisite.
 
-    Use only for a new task. deadline_date sets due, reminder_date sets Taskwarrior's wait field (hides/defers until date), and scheduled_date sets scheduled. When this tool returns needs_labels, choose fitting
+    Use only for a new task. deadline_date sets due, reminder_date sets Taskwarrior's wait field (hides/defers until date), and scheduled_date sets scheduled. Pass project only when the user explicitly names one; otherwise when this tool returns needs_labels, choose fitting
     names and call it again with labels, using [] if none fit. Set no_auto_labels
     when the user asks to leave the task unlabeled.
     “Remind me to do X by the end of the day” means deadline_date=today only.
@@ -628,8 +642,10 @@ def add_with_details(
                 "message": "TaskScout could not save the timing because its local server time zone is not configured.",
             }
         args.extend(["--timezone", zone])
-    if selection := pending_label_selection(labels, no_auto_labels):
+    if selection := pending_label_selection(labels, no_auto_labels, project):
         return selection
+    if project:
+        args.extend(["--project", project])
     for flag, value in (
         ("--due", deadline_date), ("--due-time", deadline_time),
         ("--wait", reminder_date), ("--wait-time", reminder_time),
@@ -678,6 +694,21 @@ def update_timing(
         if clock:
             args.extend([flag + "-time", clock])
     return run(WRITE, *args, key="task", expected=dict)
+
+
+@mcp.tool()
+def update_project(
+    uuid: UUID,
+    expected_title: str,
+    project: Annotated[str, Field(description="Exact existing or user-requested new project name, or 'clear' to remove it.")],
+) -> dict:
+    """Set, change, or clear the project on one verified open task (ordinary or iterative) using its UUID and exact stored title. Preserves all other fields. On success copy reply_to_user."""
+    target = project.strip()
+    if not target:
+        return {"status": "error", "message": "Provide a project name or 'clear'."}
+    value = "clear" if target.casefold() in CLEAR_DATES else target
+    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", f"--project={value}",
+               key="task", expected=dict)
 
 
 @mcp.tool()

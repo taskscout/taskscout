@@ -260,7 +260,7 @@ def selected_labels(rows, requested):
     return projects, tags, unseen
 
 
-def print_verified(row, action, zone=None, *, date_only=()):
+def print_verified(row, action, zone=None, *, date_only=(), show_project=False):
     timing = verified_timing(row, zone)
     labels = []
     if action in {"Added", "Found existing task"}:
@@ -269,6 +269,11 @@ def print_verified(row, action, zone=None, *, date_only=()):
         if tags := row.get("tags"):
             formatted_tags = " ".join(f"`+{tag}`" for tag in tags)
             labels.append(f"tags: {formatted_tags}")
+    elif show_project:
+        if project := row.get("project"):
+            labels.append(f"project: `{project}`")
+        else:
+            labels.append("project: cleared")
     message = confirmation(action, row["description"], timing, date_only=date_only, labels=labels)
     if row.get("unblocked"):
         unblocked = ", ".join(task_title_in_prose(title) for title in row["unblocked"])
@@ -336,9 +341,12 @@ def main(stack):
             validate_write_title(args.title)
             expected["description"] = args.title
         if args.project is not None:
-            if not re.fullmatch(r"[\w.-]+", args.project):
+            if args.operation == "modify" and args.project.strip().casefold() in {"", "clear", "none"}:
+                expected["project"] = ""
+            elif not re.fullmatch(r"[\w][\w.-]*", args.project):
                 parser.error("invalid project")
-            expected["project"] = args.project
+            else:
+                expected["project"] = args.project
 
     zone = None
     if args.operation in ("add", "modify"):
@@ -394,8 +402,6 @@ def main(stack):
     for uuid in expected.get("depends", ()):
         if record(uuid)["status"] not in OPEN:
             raise ValueError(f"Prerequisite {uuid} is not open.")
-    if "project" in expected and not export("project:" + expected["project"]):
-        raise ValueError("Project does not exist. Select an existing project before retrying.")
 
     if args.operation == "add":
         rows = export()
@@ -438,11 +444,13 @@ def main(stack):
             projects, tags, unseen = selected_labels(rows, args.labels)
             if unseen:
                 raise ValueError("Label(s) never seen before: " + ", ".join(unseen) + ".")
-            if "project" not in expected:
-                if len(projects) > 1:
+            if "project" in expected:
+                if projects and projects != [expected["project"]]:
                     raise ValueError("Multiple projects selected. Choose one project label.")
-                if projects:
-                    expected["project"] = projects[0]
+            elif len(projects) > 1:
+                raise ValueError("Multiple projects selected. Choose one project label.")
+            elif projects:
+                expected["project"] = projects[0]
             if tags:
                 expected["tags"] = tags
         open_tasks = [row for row in rows if row["status"] in OPEN]
@@ -482,6 +490,8 @@ def main(stack):
             if any(field in expected for field in ("due", "wait", "scheduled")) and (
                     before["status"] == "iterative" or before.get("parent") or before.get("recur")):
                 raise ValueError("Use the recurrence workflow for timing changes to recurring tasks.")
+            if "project" in expected and (before.get("parent") or before.get("recur")):
+                raise ValueError("Inspect the classic recurring series before changing its project.")
         if args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")
@@ -627,7 +637,8 @@ def main(stack):
     action = "Added" if args.operation == "add" else "Updated"
     if args.operation == "modify" and args.start and not expected:
         action = "Already started" if before.get("start") else "Started"
-    print_verified(row, action, zone, date_only=date_only)
+    print_verified(row, action, zone, date_only=date_only,
+                   show_project=(args.operation == "modify" and args.project is not None))
 
 
 if __name__ == "__main__":
