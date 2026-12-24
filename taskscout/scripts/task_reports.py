@@ -459,6 +459,58 @@ def query_report(executable, expression, zone, limit, include_records=False):
     }
 
 
+def projects_report(executable, filters, zone, limit, include_records=False):
+    open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
+    if not open_rows:
+        return {"count": 0, "unassigned_count": 0, "projects": []}
+    ready_ids = {
+        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+PENDING", "+READY", "export")
+    }
+    overdue_ids = {
+        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], *REPORTS["overdue"][1])
+    }
+    waiting_ids = {
+        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+WAITING", "export")
+    }
+    open_titles = {row["uuid"]: row["description"] for row in open_rows}
+    grouped = {}
+    unassigned_count = 0
+    for row in open_rows:
+        if name := row.get("project"):
+            grouped.setdefault(name, []).append(row)
+        else:
+            unassigned_count += 1
+    summaries = []
+    for name, rows in grouped.items():
+        ready = sorted(
+            (row for row in rows if row["uuid"] in ready_ids),
+            key=lambda row: (
+                -float(row.get("urgency", 0)),
+                row.get("due", "9999"),
+                row["description"].casefold(),
+                row["uuid"],
+            ),
+        )
+        waiting_count = sum(1 for row in rows if row["uuid"] in waiting_ids)
+        blocked_count = sum(
+            1 for row in rows
+            if row["uuid"] not in ready_ids
+            and row["uuid"] not in waiting_ids
+            and any(dep in open_titles for dep in row.get("depends", ()))
+        )
+        summaries.append({
+            "project": name,
+            "open_count": len(rows),
+            "ready_count": len(ready),
+            "overdue_count": sum(1 for row in rows if row["uuid"] in overdue_ids),
+            "waiting_count": waiting_count,
+            "blocked_count": blocked_count,
+            "next_action": task_details(ready[0], zone, open_titles, include_records) if ready else None,
+        })
+    summaries.sort(key=lambda item: (-item["open_count"], -item["overdue_count"], item["project"].casefold(), item["project"]))
+    return {"count": len(summaries), "unassigned_count": unassigned_count, "projects": summaries[:limit]}
+
+
 def read_reports(executable, args):
     filters = task_filters(args)
     zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
@@ -474,6 +526,8 @@ def read_reports(executable, args):
         return query_report(executable, expression, zone, args.limit, args.task_records)
     if args.mode == "recent":
         return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
+    if args.mode == "projects":
+        return projects_report(executable, filters, zone, args.limit, args.task_records)
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days, args.task_records)
     choice = configured_wip_choice(args.wip_limit) if args.mode in ("weekly", "finish", "next") else None
@@ -738,6 +792,49 @@ def render_recent(report, include_details=False):
     }
 
 
+def render_projects(report, include_details=False):
+    bullets = []
+    compact = []
+    for item in report["projects"]:
+        fields = [f"{item['open_count']} open"]
+        if item["overdue_count"]:
+            fields.append(f"{item['overdue_count']} overdue")
+        next_action = item["next_action"]
+        if next_action is not None:
+            timing = [
+                f"{field}: {display_date(value, field)}"
+                for field in ("scheduled", "due")
+                if (value := next_action.get(field))
+            ]
+            label_text = f"next: *{markdown_text(next_action['description'])}*"
+            if timing:
+                label_text += f" ({', '.join(timing)})"
+            fields.append(label_text)
+        else:
+            reasons = [
+                f"{count} {kind}"
+                for count, kind in ((item["blocked_count"], "blocked"), (item["waiting_count"], "waiting"))
+                if count
+            ]
+            fields.append("no ready action" + (f" ({', '.join(reasons)})" if reasons else ""))
+        bullets.append(f"- {inline_code(item['project'])} — " + " · ".join(fields))
+        compact.append({
+            **item,
+            "next_action": compact_task(next_action, include_details) if next_action is not None else None,
+        })
+    if hidden := report["count"] - len(report["projects"]):
+        bullets.append(f"- ... and {hidden} more")
+    body = "\n".join(bullets) if bullets else "No open projects."
+    if unassigned := report["unassigned_count"]:
+        body += f"\n\nUnassigned (no project): {unassigned} open."
+    return {
+        "count": report["count"],
+        "unassigned_count": unassigned,
+        "projects": compact,
+        "reply_to_user": body,
+    }
+
+
 def render_report(mode, report, include_details, selected_reports=None):
     if mode == "agenda":
         dates = bool(selected_reports and "overdue" in selected_reports
@@ -758,6 +855,8 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_query(report, include_details)
     elif mode == "recent":
         result = render_recent(report, include_details)
+    elif mode == "projects":
+        result = render_projects(report, include_details)
     else:
         return report
     return result
@@ -765,7 +864,7 @@ def render_report(mode, report, include_details, selected_reports=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "set-wip-limit"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "set-wip-limit"))
     parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
     parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
                         help="which labels to list in the labels report")
@@ -798,7 +897,7 @@ def main():
     if args.limit is None:
         args.limit = (
             AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None
-            else 20 if args.mode in {"query", "recent"}
+            else 20 if args.mode in {"query", "recent", "projects"}
             else 5
         )
     if args.limit < 1:
