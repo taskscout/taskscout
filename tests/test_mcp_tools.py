@@ -128,6 +128,14 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             MCP.WRITE, "unlink-dependency", str(uid), str(prereq),
         ))
 
+    def test_query_forwards_filter_limit_and_details(self):
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            result = MCP.query(filter="project:home", limit=10, include_details=True)
+        self.assertEqual(result, {"status": "ok"})
+        mocked.assert_called_once_with(
+            "query", "--filter=project:home", "--limit", "10", include_details=True,
+        )
+
 
 @unittest.skipUnless(shutil.which("task"), "Taskwarrior is required")
 class DisposableTimingAndMetadataTests(unittest.TestCase):
@@ -219,3 +227,30 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         last = json.loads(self.run_command(*writer, target, p2))
         self.assertNotIn("depends", last)
+
+    def test_query_filters_renders_metadata_caps_limit_and_rejects_unsafe_tokens(self):
+        self.run_command("task", "add", "project:fitness", "+swim", "priority:H", "due:2027-01-10", "--", "Swim 450 yards")
+        self.run_command("task", "add", "project:fitness", "wait:2027-01-05", "--", "Rest knees")
+        self.run_command("task", "add", "--", "Buy stamps")
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"), "query", "--render-report")
+        fitness = json.loads(self.run_command(*reporter, "--filter=project:fitness"))
+        self.assertEqual(fitness["count"], 2)
+        self.assertEqual([t["description"] for t in fitness["tasks"]], ["Swim 450 yards", "Rest knees"])
+        self.assertIn("Swim 450 yards — project: `fitness` · tags: `+swim` · priority: H · due: 2027-01-10", fitness["reply_to_user"])
+        self.assertIn("Rest knees — project: `fitness` · wait: 2027-01-05", fitness["reply_to_user"])
+
+        projectless = json.loads(self.run_command(*reporter, "--filter=project:"))
+        self.assertEqual([t["description"] for t in projectless["tasks"]], ["Buy stamps"])
+
+        capped = json.loads(self.run_command(*reporter, "--limit", "1"))
+        self.assertEqual(capped["count"], 3)
+        self.assertEqual(len(capped["tasks"]), 1)
+        self.assertTrue(capped["reply_to_user"].endswith("- ... and 2 more"))
+
+        empty = json.loads(self.run_command(*reporter, "--filter=+NONEXISTENT"))
+        self.assertEqual(empty["count"], 0)
+        self.assertEqual(empty["reply_to_user"], "No matching tasks.")
+
+        bad = subprocess.run([*reporter, "--filter=limit:5"], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)

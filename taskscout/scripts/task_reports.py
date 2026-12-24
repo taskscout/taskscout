@@ -394,6 +394,24 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit, i
     }
 
 
+def query_report(executable, expression, zone, limit, include_records=False):
+    filters = label_filter(expression)
+    rows = export_rows(executable, ["rc.context=none", *filters], "export")
+    rows.sort(key=lambda row: (
+        -float(row.get("urgency", 0)),
+        row.get("due", "9999"),
+        row["description"].casefold(),
+        row["uuid"],
+    ))
+    selected = rows[:limit]
+    dependencies = dependency_titles(executable, selected)
+    return {
+        "filter": expression,
+        "count": len(rows),
+        "tasks": [task_details(row, zone, dependencies, include_records) for row in selected],
+    }
+
+
 def read_reports(executable, args):
     filters = task_filters(args)
     zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
@@ -402,7 +420,11 @@ def read_reports(executable, args):
     today = now.date()
     sync_before_report(executable, args.no_sync)
     if args.mode == "labels":
-        return label_inventory(executable, args.kind, args.filter)
+        expression = "+PENDING" if args.filter is None else args.filter
+        return label_inventory(executable, args.kind, expression)
+    if args.mode == "query":
+        expression = OPEN_FILTER if args.filter is None else args.filter
+        return query_report(executable, expression, zone, args.limit, args.task_records)
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days, args.task_records)
     choice = configured_wip_choice(args.wip_limit) if args.mode in ("weekly", "finish", "next") else None
@@ -499,8 +521,17 @@ def display_date(value, field):
     return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
 
 
-def task_bullet(row, *, dates=False, age=False):
+def task_bullet(row, *, dates=False, age=False, meta=False):
     fields = []
+    if meta:
+        if (status := row.get("status")) in {"waiting", "completed", "deleted"}:
+            fields.append(f"status: {status}")
+        if project := row.get("project"):
+            fields.append(f"project: {inline_code(project)}")
+        if tags := row.get("tags"):
+            fields.append("tags: " + " ".join(inline_code(f"+{tag}") for tag in tags))
+        if priority := row.get("priority"):
+            fields.append(f"priority: {priority}")
     if age:
         days = row["days_in_progress"]
         fields.append(f"in progress: {days} {'day' if days == 1 else 'days'}")
@@ -623,6 +654,18 @@ def render_weekly(report, include_details=False):
     return response
 
 
+def render_query(report, include_details=False):
+    rows = report["tasks"]
+    bullets = [task_bullet(row, dates=True, meta=True) for row in rows]
+    if hidden := report["count"] - len(rows):
+        bullets.append(f"- ... and {hidden} more")
+    return {
+        **report,
+        "tasks": [compact_task(row, include_details) for row in rows],
+        "reply_to_user": "\n".join(bullets) if bullets else "No matching tasks.",
+    }
+
+
 def render_report(mode, report, include_details, selected_reports=None):
     if mode == "agenda":
         dates = bool(selected_reports and "overdue" in selected_reports
@@ -639,6 +682,8 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_finish(report, include_details)
     elif mode == "weekly":
         result = render_weekly(report, include_details)
+    elif mode == "query":
+        result = render_query(report, include_details)
     else:
         return report
     return result
@@ -646,8 +691,8 @@ def render_report(mode, report, include_details, selected_reports=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "set-wip-limit"))
-    parser.add_argument("--filter", default="+PENDING", help="Taskwarrior filter for the labels report")
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "set-wip-limit"))
+    parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
     parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
                         help="which labels to list in the labels report")
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")
@@ -673,7 +718,11 @@ def main():
         if args.mode == "next":
             args.summary = True
     if args.limit is None:
-        args.limit = AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None else 5
+        args.limit = (
+            AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None
+            else 20 if args.mode == "query"
+            else 5
+        )
     if args.limit < 1:
         parser.error("--limit must be positive")
     if args.mode == "set-wip-limit":
