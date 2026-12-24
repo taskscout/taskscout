@@ -57,13 +57,16 @@ def task_title_in_prose(title):
     return f"*{escaped}*"
 
 
-def confirmation(action, title, timing, *, date_only=(), labels=()):
+def confirmation(action, title, timing, *, date_only=(), labels=(), today=None):
     fields = list(labels)
     for name in ("wait", "scheduled", "due"):
         field = f"{name}_local"
         if value := timing.get(field):
             local = datetime.fromisoformat(value)
-            day = f"{WEEKDAYS[local.weekday()]}, {local.date().isoformat()}"
+            current = today or datetime.now(local.tzinfo).date()
+            iso_day = local.date().isoformat()
+            # Include the weekday only when Taskwarrior resolves that name to the same date (1-7 days ahead).
+            day = f"{WEEKDAYS[local.weekday()]}, {iso_day}" if 1 <= (local.date() - current).days <= 7 else iso_day
             clock = f"{local:%H:%M}" if local.second == 0 else f"{local:%H:%M:%S}"
             clock_phrase = "" if field in date_only or local.time() == time.min else f" at {clock}"
             fields.append(f"{name}: {day}{clock_phrase}")

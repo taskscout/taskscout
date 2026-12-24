@@ -534,8 +534,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(
             row["confirmation"],
             "Added *Print a dice tower* — project: `print3d`; tags: `+printing3d`; "
-            "wait: Tuesday, 2030-01-01 at 09:00; scheduled: Wednesday, 2030-01-02; "
-            "due: Friday, 2030-01-04.",
+            "wait: 2030-01-01 at 09:00; scheduled: 2030-01-02; "
+            "due: 2030-01-04.",
         )
 
     def test_task_confirmations_use_plain_actions(self):
@@ -728,7 +728,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result["due_local"], datetime.combine(monday, time(23, 59, 59), ZoneInfo("America/Boise")).isoformat())
         self.assertEqual(result["project"], "repair")
         self.assertEqual(result["tags"], ["service"])
-        self.assertIn(f"due: Monday, {monday.isoformat()}", result["confirmation"])
+        expected_day = f"Monday, {monday.isoformat()}" if 1 <= (monday - local).days <= 7 else monday.isoformat()
+        self.assertIn(f"due: {expected_day}", result["confirmation"])
         self.assertEqual(len(json.loads(self.run_command("task", "export"))), 1)
         bad = list(command); bad[bad.index("--expect-title") + 1] = "Wrong title"; bad[-1] = "Tuesday"
         with self.assertRaises(subprocess.CalledProcessError):
