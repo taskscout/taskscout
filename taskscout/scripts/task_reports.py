@@ -394,6 +394,53 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit, i
     }
 
 
+RECENT_SECTIONS = ("Completed", "Started", "Added", "Updated", "Deleted")
+
+
+def recent_event(row, zone, start_day):
+    status = row.get("status")
+    if status == "recurring":
+        return None
+    candidates = (
+        [("Completed", "end")] if status == "completed"
+        else [("Deleted", "end")] if status == "deleted"
+        else [("Started", "start"), ("Added", "entry"), ("Updated", "modified")]
+    )
+    for heading, field in candidates:
+        if raw := row.get(field):
+            local = local_timestamp(raw, zone)
+            if local.date() >= start_day:
+                return heading, field, local
+    return None
+
+
+def recent_report(executable, filters, zone, today, days, limit, include_records=False):
+    start_day = today - timedelta(days=days - 1)
+    prefilter_day = (start_day - timedelta(days=1)).isoformat()
+    rows = export_rows(
+        executable, ["rc.context=none", *filters],
+        "(", f"entry.after:{prefilter_day}", "or", f"modified.after:{prefilter_day}",
+        "or", f"start.after:{prefilter_day}", "or", f"end.after:{prefilter_day}", ")", "export",
+    )
+    events = []
+    for row in rows:
+        if matched := recent_event(row, zone, start_day):
+            heading, field, local = matched
+            events.append((heading, field, local, row))
+    events.sort(key=lambda item: (-item[2].timestamp(), item[3]["description"].casefold(), item[3]["uuid"]))
+    selected = events[:limit]
+    dependencies = dependency_titles(executable, [row for _, _, _, row in selected])
+    grouped = {heading: [] for heading in RECENT_SECTIONS}
+    for heading, field, local, row in selected:
+        details = task_details(row, zone, dependencies, include_records)
+        local_iso = local.isoformat()
+        if include_records:
+            details[field] = local_iso
+        details.update(event_label=heading.casefold(), event_field=field, event_time=local_iso)
+        grouped[heading].append(details)
+    return {"days": days, "count": len(events), "sections": grouped}
+
+
 def query_report(executable, expression, zone, limit, include_records=False):
     filters = label_filter(expression)
     rows = export_rows(executable, ["rc.context=none", *filters], "export")
@@ -425,6 +472,8 @@ def read_reports(executable, args):
     if args.mode == "query":
         expression = OPEN_FILTER if args.filter is None else args.filter
         return query_report(executable, expression, zone, args.limit, args.task_records)
+    if args.mode == "recent":
+        return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days, args.task_records)
     choice = configured_wip_choice(args.wip_limit) if args.mode in ("weekly", "finish", "next") else None
@@ -521,10 +570,10 @@ def display_date(value, field):
     return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
 
 
-def task_bullet(row, *, dates=False, age=False, meta=False):
+def task_bullet(row, *, dates=False, age=False, meta=False, event=False):
     fields = []
     if meta:
-        if (status := row.get("status")) in {"waiting", "completed", "deleted"}:
+        if (status := row.get("status")) == "waiting" or (not event and status in {"completed", "deleted"}):
             fields.append(f"status: {status}")
         if project := row.get("project"):
             fields.append(f"project: {inline_code(project)}")
@@ -535,6 +584,8 @@ def task_bullet(row, *, dates=False, age=False, meta=False):
     if age:
         days = row["days_in_progress"]
         fields.append(f"in progress: {days} {'day' if days == 1 else 'days'}")
+    if event and (when := row.get("event_time")):
+        fields.append(f"{row['event_label']}: {display_date(when, row['event_field'])}")
     if dates:
         for field in ("wait", "scheduled", "due"):
             if value := row.get(field):
@@ -666,6 +717,27 @@ def render_query(report, include_details=False):
     }
 
 
+def render_recent(report, include_details=False):
+    sections, records = [], {}
+    shown = 0
+    for heading, rows in report["sections"].items():
+        if not rows:
+            continue
+        shown += len(rows)
+        records[heading] = [compact_task(row, include_details) for row in rows]
+        bullets = [task_bullet(row, meta=True, event=True) for row in rows]
+        sections.append(section(heading, bullets))
+    if hidden := report["count"] - shown:
+        if sections:
+            sections[-1] += f"\n- ... and {hidden} more"
+    return {
+        "days": report["days"],
+        "count": report["count"],
+        "activity": records,
+        "reply_to_user": report_text(sections, "No recent task activity."),
+    }
+
+
 def render_report(mode, report, include_details, selected_reports=None):
     if mode == "agenda":
         dates = bool(selected_reports and "overdue" in selected_reports
@@ -684,6 +756,8 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_weekly(report, include_details)
     elif mode == "query":
         result = render_query(report, include_details)
+    elif mode == "recent":
+        result = render_recent(report, include_details)
     else:
         return report
     return result
@@ -691,7 +765,7 @@ def render_report(mode, report, include_details, selected_reports=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "set-wip-limit"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "set-wip-limit"))
     parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
     parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
                         help="which labels to list in the labels report")
@@ -707,8 +781,8 @@ def main():
                         help="existing tag for delegated follow-ups")
     parser.add_argument("--someday-tag", type=label, default=os.environ.get("TASKSCOUT_SOMEDAY_TAG"),
                         help="existing tag for Someday/Maybe")
-    parser.add_argument("--days", type=int, choices=range(366), default=0,
-                        metavar="0–365", help="days ahead for deadline reports")
+    parser.add_argument("--days", type=int, choices=range(366), default=None,
+                        metavar="0–365", help="days ahead for deadline reports or back for recent activity")
     parser.add_argument("--wip-limit", type=wip_choice,
                         help="positive work-in-progress limit or unlimited")
     args = parser.parse_args()
@@ -717,10 +791,14 @@ def main():
         args.task_records = True
         if args.mode == "next":
             args.summary = True
+    if args.days is None:
+        args.days = 7 if args.mode == "recent" else 0
+    if args.mode == "recent" and args.days < 1:
+        parser.error("--days must be at least 1 for recent")
     if args.limit is None:
         args.limit = (
             AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None
-            else 20 if args.mode == "query"
+            else 20 if args.mode in {"query", "recent"}
             else 5
         )
     if args.limit < 1:

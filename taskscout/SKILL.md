@@ -88,4 +88,5 @@ Use the user's local day and scope. Reports are read-only. Copy the complete `re
 - For WIP limits and recommendations, follow [report details](references/report-details.md#work-in-progress).
 - Projects/tags: `list_labels` with `kind`=`projects`, `tags` or `both`, `filter` default `+PENDING`. CLI `task_reports.py labels --kind KIND --filter FILTER`. Render complete `reply_to_user`, including exact names, matching counts and saved meaning, status and finish criteria. Omit unmatched labels. Independent of automatic labeling.
 - Filtered tasks: `query` with a Taskwarrior filter (e.g. `project:home`, `+WAITING`, `+BLOCKED`, `project:`), `limit` default 20. CLI `task_reports.py query --filter FILTER --render-report`. Copy `reply_to_user`.
+- Recent activity: `recent` with `days` (default 7, 1 for today), optional `project`/`tags`, `limit` default 20. CLI `task_reports.py recent --days N --render-report`. Copy `reply_to_user`.
 - History/burndown/progress and weekly review: follow [report details](references/report-details.md) for exact tool sequence, time scope, chart response and project-closeout rules.

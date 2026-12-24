@@ -136,6 +136,15 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             "query", "--filter=project:home", "--limit", "10", include_details=True,
         )
 
+    def test_recent_forwards_scope_days_limit_and_details(self):
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            result = MCP.recent(days=3, project="home", tags=("errand",), limit=5, include_details=True)
+        self.assertEqual(result, {"status": "ok"})
+        mocked.assert_called_once_with(
+            "recent", "--days", "3", "--limit", "5", "--project", "home", "--tag", "errand",
+            include_details=True,
+        )
+
 
 @unittest.skipUnless(shutil.which("task"), "Taskwarrior is required")
 class DisposableTimingAndMetadataTests(unittest.TestCase):
@@ -254,3 +263,37 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         bad = subprocess.run([*reporter, "--filter=limit:5"], env=self.env, capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_recent_activity_groups_sorts_scopes_and_caps_limit(self):
+        self.run_command("task", "add", "project:home", "+errand", "--", "Buy milk")
+        self.run_command("task", "add", "project:work", "--", "Ship feature")
+        self.run_command("task", "add", "project:home", "--", "Paint fence")
+        self.run_command("task", "add", "project:home", "--", "Old mistake")
+        rows = json.loads(self.run_command("task", "export"))
+        by_name = {row["description"]: row["uuid"] for row in rows}
+        self.run_command("task", by_name["Buy milk"], "done")
+        self.run_command("task", by_name["Ship feature"], "start")
+        self.run_command("task", by_name["Old mistake"], "delete")
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"), "recent", "--render-report")
+        full = json.loads(self.run_command(*reporter, "--days", "1"))
+        self.assertEqual(full["count"], 4)
+        self.assertEqual([t["description"] for t in full["activity"]["Completed"]], ["Buy milk"])
+        self.assertEqual([t["description"] for t in full["activity"]["Started"]], ["Ship feature"])
+        self.assertEqual([t["description"] for t in full["activity"]["Added"]], ["Paint fence"])
+        self.assertEqual([t["description"] for t in full["activity"]["Deleted"]], ["Old mistake"])
+        self.assertIn("**Completed**\n\n- Buy milk — project: `home` · tags: `+errand` · completed:", full["reply_to_user"])
+        self.assertIn("**Deleted**\n\n- Old mistake — project: `home` · deleted:", full["reply_to_user"])
+
+        scoped = json.loads(self.run_command(*reporter, "--project", "home", "--tag", "errand"))
+        self.assertEqual(scoped["count"], 1)
+        self.assertEqual([t["description"] for t in scoped["activity"]["Completed"]], ["Buy milk"])
+
+        capped = json.loads(self.run_command(*reporter, "--limit", "2"))
+        self.assertEqual(capped["count"], 4)
+        self.assertEqual(sum(len(v) for v in capped["activity"].values()), 2)
+        self.assertTrue(capped["reply_to_user"].endswith("- ... and 2 more"))
+
+        empty = json.loads(self.run_command(*reporter, "--project", "nonexistent"))
+        self.assertEqual(empty["count"], 0)
+        self.assertEqual(empty["reply_to_user"], "No recent task activity.")
