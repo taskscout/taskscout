@@ -145,6 +145,14 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             include_details=True,
         )
 
+    def test_projects_forwards_scope_limit_and_details(self):
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            result = MCP.projects(project="home", limit=10, include_details=True)
+        self.assertEqual(result, {"status": "ok"})
+        mocked.assert_called_once_with(
+            "projects", "--limit", "10", "--project", "home", include_details=True,
+        )
+
 
 @unittest.skipUnless(shutil.which("task"), "Taskwarrior is required")
 class DisposableTimingAndMetadataTests(unittest.TestCase):
@@ -297,3 +305,40 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         empty = json.loads(self.run_command(*reporter, "--project", "nonexistent"))
         self.assertEqual(empty["count"], 0)
         self.assertEqual(empty["reply_to_user"], "No recent task activity.")
+
+    def test_projects_report_summarizes_counts_next_action_blocked_and_unassigned(self):
+        self.run_command("task", "add", "project:home", "due:2020-01-01", "--", "Fix leaky faucet")
+        self.run_command("task", "add", "project:home", "--", "Paint trim")
+        self.run_command("task", "add", "project:taxes", "wait:2030-01-01", "--", "File return")
+        self.run_command("task", "add", "project:taxes", "--", "Gather receipts")
+        rows = json.loads(self.run_command("task", "export"))
+        receipts_uuid = next(r["uuid"] for r in rows if r["description"] == "Gather receipts")
+        self.run_command("task", receipts_uuid, "modify", f"depends:{next(r['uuid'] for r in rows if r['description'] == 'File return')}")
+        self.run_command("task", "add", "--", "Buy stamps")
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"), "projects", "--render-report")
+        full = json.loads(self.run_command(*reporter))
+        self.assertEqual(full["count"], 2)
+        self.assertEqual(full["unassigned_count"], 1)
+        self.assertEqual([p["project"] for p in full["projects"]], ["home", "taxes"])
+        home, taxes = full["projects"]
+        self.assertEqual((home["open_count"], home["overdue_count"], home["ready_count"]), (2, 1, 2))
+        self.assertEqual(home["next_action"]["description"], "Fix leaky faucet")
+        self.assertEqual((taxes["open_count"], taxes["ready_count"], taxes["blocked_count"], taxes["waiting_count"]), (2, 0, 1, 1))
+        self.assertIsNone(taxes["next_action"])
+        self.assertIn("- `home` — 2 open · 1 overdue · next: *Fix leaky faucet* (due: 2020-01-01)", full["reply_to_user"])
+        self.assertIn("- `taxes` — 2 open · no ready action (1 blocked, 1 waiting)", full["reply_to_user"])
+        self.assertIn("Unassigned (no project): 1 open.", full["reply_to_user"])
+
+        scoped = json.loads(self.run_command(*reporter, "--project", "taxes"))
+        self.assertEqual(scoped["count"], 1)
+        self.assertEqual(scoped["unassigned_count"], 0)
+
+        capped = json.loads(self.run_command(*reporter, "--limit", "1"))
+        self.assertEqual(capped["count"], 2)
+        self.assertEqual(len(capped["projects"]), 1)
+        self.assertTrue("- ... and 1 more" in capped["reply_to_user"])
+
+        empty = json.loads(self.run_command(*reporter, "--project", "nonexistent"))
+        self.assertEqual(empty["count"], 0)
+        self.assertEqual(empty["reply_to_user"], "No open projects.")

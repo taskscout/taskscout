@@ -25,7 +25,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
-    "For questions about one specific task (such as when it is due, its status, tags, or recurrence), call find_open instead of a full report like deadlines or agenda. For filtered task lists (by project, tag, waiting, blocked, priority, or missing project), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. "
+    "For questions about one specific task (such as when it is due, its status, tags, or recurrence), call find_open instead of a full report like deadlines or agenda. For filtered task lists (by project, tag, waiting, blocked, priority, or missing project), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
@@ -338,6 +338,19 @@ def recent(
     for tag in tags:
         args.extend(["--tag", tag])
     return rendered_report("recent", *args, include_details=include_details)
+
+
+@mcp.tool()
+def projects(
+    project: str = "",
+    limit: PositiveInt = 20,
+    include_details: bool = False,
+) -> dict:
+    """Summarize open projects by workload with overdue, waiting, and blocked counts plus each project's top next action (or why none is ready). Pass project for one project. Copy reply_to_user. Set include_details for extra task metadata."""
+    args = ["--limit", str(limit)]
+    if project:
+        args.extend(["--project", project])
+    return rendered_report("projects", *args, include_details=include_details)
 
 
 @mcp.tool()

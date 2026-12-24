@@ -2,6 +2,22 @@
 
 Apply the sync conventions in [TaskScout](../SKILL.md) and [response presentation](presentation.md). Sync once before the selected CLI reports. Use the user's local calendar day, requested scope and adopted project/tag vocabulary. The day filters are unlimited by default. Use `+PENDING -WAITING` for routine reports including overdue and deadlines. Include waiting tasks only when specifically requested or in a dedicated Deferred until section.
 
+## Query and report lookup
+
+| Question | MCP tool | CLI mode (`task_reports.py` unless noted) |
+| --- | --- | --- |
+| Today's overview / agenda | `agenda` | `agenda --render-report` |
+| Specific task details | `find_open` | `find_open_tasks.py PHRASE` |
+| Due today or coming N days | `deadlines` | `deadlines --days N --render-report` |
+| All overdue (or with due today) | `overdue` | `agenda --reports overdue [due] --render-report` |
+| Top next actions / what to finish | `next` / `in_progress` | `next` / `finish --render-report` |
+| Weekly review | `review` | `weekly --render-report` |
+| Filtered task list (project, tag, blocked, projectless) | `query` | `query --filter FILTER --render-report` |
+| Recent completions, starts, adds, updates, deletes | `recent` | `recent --days N --render-report` |
+| Project workload, stuck projects, next action per project | `projects` | `projects --render-report` |
+| Project/tag inventory and saved meanings | `list_labels` | `labels --kind KIND --filter FILTER` |
+| Progress burndown chart | `history` | `task_history.py` |
+
 ## Direct CLI filters and report variants
 
 Use `field:value` for equality, `field.modifier:value` for comparisons, `+tag`/`-tag` for inclusion/exclusion. Separate filters are ANDed. Pass a parenthesized group of alternatives as one argument. Relative dates (`today`, `tomorrow`, `friday`) are accepted. For topics, check descriptions, projects and tags. Prefer [virtual tags](https://taskwarrior.org/docs/tags/) where appropriate.
