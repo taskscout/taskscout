@@ -12,7 +12,7 @@ Apply the sync conventions in [TaskScout](../SKILL.md) and [response presentatio
 | All overdue (or with due today) | `overdue` | `agenda --reports overdue [due] --render-report` |
 | Top next actions / what to finish | `next` / `in_progress` | `next` / `finish --render-report` |
 | Weekly review | `review` | `weekly --render-report` |
-| Filtered task list (project, tag, blocked, projectless) | `query` | `query --filter FILTER --render-report` |
+| Filtered task list (project, tag, blocked, projectless, or topic search) | `query` | `query --filter FILTER [--search TEXT] --render-report` |
 | Recent completions, starts, adds, updates, deletes | `recent` | `recent --days N --render-report` |
 | Project workload, stuck projects, next action per project | `projects` | `projects --render-report` |
 | Project/tag inventory and saved meanings | `list_labels` | `labels --kind KIND --filter FILTER` |
@@ -34,7 +34,7 @@ Use `field:value` for equality, `field.modifier:value` for comparisons, `+tag`/`
 | Open study tasks | `+PENDING project:study` |
 | Coding or training, excluding paused | `+PENDING ( +coding or +training ) -paused` |
 | Study tasks due before Friday (exclusive) | `+PENDING project:study due.before:friday` |
-| Distinctive title word | `description.contains:Christmas` |
+| Distinctive title word (case-sensitive in Taskwarrior; use `query --search` for case-insensitive) | `description.contains:Christmas` |
 
 Use `scheduled:` for when work is planned, `due:` for deadlines and `wait:` for visibility. `+SCHEDULED` matches any scheduled date. Use `task export active` for the active report in JSON, and `task project:study limit:5 export next` for a scoped raw next report. Export full records or needed fields when verifying writes.
 

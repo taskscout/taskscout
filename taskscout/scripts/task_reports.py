@@ -12,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import unicodedata
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import glossary_path, read_glossary
@@ -441,9 +442,39 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
     return {"days": days, "count": len(events), "sections": grouped}
 
 
-def query_report(executable, expression, zone, limit, include_records=False):
+STATUS_FILTER_TOKENS = frozenset({
+    "+PENDING", "-PENDING", "+WAITING", "-WAITING",
+    "+COMPLETED", "-COMPLETED", "+DELETED", "-DELETED",
+    "+RECURRING", "-RECURRING", "+PARENT", "-PARENT",
+})
+
+
+def has_status_filter(tokens):
+    return any(
+        token.upper() in STATUS_FILTER_TOKENS
+        or token.partition(":")[0].split(".", 1)[0].casefold() == "status"
+        for token in tokens
+    )
+
+
+def fold_text(text):
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def query_report(executable, expression, zone, limit, include_records=False, search=""):
     filters = label_filter(expression)
-    rows = export_rows(executable, ["rc.context=none", *filters], "export")
+    effective_filters = filters if has_status_filter(filters) else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
+    rows = export_rows(executable, ["rc.context=none", *effective_filters], "export")
+    search_text = search.strip()
+    if terms := fold_text(search_text).split():
+        filtered = []
+        for row in rows:
+            notes = (a.get("description", "") for a in row.get("annotations", ()) if isinstance(a, dict))
+            haystack = fold_text(" ".join([row.get("description", ""), row.get("project", ""), *row.get("tags", ()), *notes]))
+            if all(term in haystack for term in terms):
+                filtered.append(row)
+        rows = filtered
     rows.sort(key=lambda row: (
         -float(row.get("urgency", 0)),
         row.get("due", "9999"),
@@ -452,11 +483,14 @@ def query_report(executable, expression, zone, limit, include_records=False):
     ))
     selected = rows[:limit]
     dependencies = dependency_titles(executable, selected)
-    return {
+    result = {
         "filter": expression,
         "count": len(rows),
         "tasks": [task_details(row, zone, dependencies, include_records) for row in selected],
     }
+    if search_text:
+        result["search"] = search_text
+    return result
 
 
 def projects_report(executable, filters, zone, limit, include_records=False):
@@ -523,7 +557,7 @@ def read_reports(executable, args):
         return label_inventory(executable, args.kind, expression)
     if args.mode == "query":
         expression = OPEN_FILTER if args.filter is None else args.filter
-        return query_report(executable, expression, zone, args.limit, args.task_records)
+        return query_report(executable, expression, zone, args.limit, args.task_records, args.search)
     if args.mode == "recent":
         return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
     if args.mode == "projects":
@@ -866,6 +900,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "set-wip-limit"))
     parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
+    parser.add_argument("--search", default="", help="case-insensitive text search across description, project, tags, and annotations")
     parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
                         help="which labels to list in the labels report")
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")

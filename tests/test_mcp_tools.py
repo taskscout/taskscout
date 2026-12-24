@@ -136,6 +136,15 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             "query", "--filter=project:home", "--limit", "10", include_details=True,
         )
 
+    def test_query_forwards_search_when_provided(self):
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            result = MCP.query(filter="project:home", limit=5, search="christmas")
+        self.assertEqual(result, {"status": "ok"})
+        mocked.assert_called_once_with(
+            "query", "--filter=project:home", "--limit", "5", "--search=christmas",
+            include_details=False,
+        )
+
     def test_recent_forwards_scope_days_limit_and_details(self):
         with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
             result = MCP.recent(days=3, project="home", tags=("errand",), limit=5, include_details=True)
@@ -340,6 +349,34 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         bad = subprocess.run([*reporter, "--filter=limit:5"], env=self.env, capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_query_defaults_to_open_and_supports_case_insensitive_search(self):
+        self.run_command("task", "add", "project:rec.xmas2026", "+xmas", "--", "Build gingerbread house")
+        self.run_command("task", "add", "project:rec.xmas2026", "--", "Visit live nativity")
+        self.run_command("task", "add", "project:errands", "--", "Pick up café beans")
+        rows = json.loads(self.run_command("task", "export"))
+        nativity = next(row["uuid"] for row in rows if row["description"] == "Visit live nativity")
+        self.run_command("task", nativity, "done")
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"), "query", "--render-report")
+        open_xmas = json.loads(self.run_command(*reporter, "--filter=project:rec.xmas2026"))
+        self.assertEqual([t["description"] for t in open_xmas["tasks"]], ["Build gingerbread house"])
+
+        closed_xmas = json.loads(self.run_command(*reporter, "--filter=status:completed project:rec.xmas2026"))
+        self.assertEqual([t["description"] for t in closed_xmas["tasks"]], ["Visit live nativity"])
+
+        by_search = json.loads(self.run_command(*reporter, "--search=xmas house"))
+        self.assertEqual([t["description"] for t in by_search["tasks"]], ["Build gingerbread house"])
+        self.assertEqual(by_search["search"], "xmas house")
+
+        by_accent = json.loads(self.run_command(*reporter, "--search=CAFE"))
+        self.assertEqual([t["description"] for t in by_accent["tasks"]], ["Pick up café beans"])
+
+        or_filter = json.loads(self.run_command(*reporter, "--filter=project:rec.xmas2026 or project:errands"))
+        self.assertEqual(
+            {t["description"] for t in or_filter["tasks"]},
+            {"Build gingerbread house", "Pick up café beans"},
+        )
 
     def test_recent_activity_groups_sorts_scopes_and_caps_limit(self):
         self.run_command("task", "add", "project:home", "+errand", "--", "Buy milk")
