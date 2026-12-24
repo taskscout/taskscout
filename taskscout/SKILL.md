@@ -40,7 +40,7 @@ Create only when a new entry is requested or clearly implied. Use supplied infor
 
 ### Titles and labels
 
-Preserve titles explicitly named or quoted by the user. For new tasks inferred from conversation, prefer concise imperative wording with initial capitalization and omit unnecessary articles (e.g. `Mail card`, `Call dentist`). Retain articles that carry meaning or belong to names. Use `&` where natural and enough parent context for subtasks (e.g. `Portfolio: Math`). Follow [private naming and labeling conventions](references/setup.md#private-label-metadata).
+Preserve titles explicitly named or quoted by the user. For new tasks inferred from conversation, prefer concise imperative wording with initial capitalization and omit unnecessary articles and other synsemantic words without changing word order (e.g. `Mail card`, `Call dentist`). Retain words that carry meaning or belong to names. Use `&` where natural and enough parent context for subtasks (e.g. `Portfolio: Math`). Follow [private naming and labeling conventions](references/setup.md#private-label-metadata).
 
 Apply established project/tag conventions or user-approved automatic labeling. Before a new task, call `labels` or consult [automatic labeling](references/setup.md#automatic-labels). When enabled, reuse one fitting observed project and appropriate tags based on their meanings. Pass `labels`, or repeated CLI `--labels`. `needs_labels` means no write occurred: repeat with identical task details and selected labels (or `[]`). If choices are unavailable, continue with the requested details. For explicit unlabeled tasks use `no_auto_labels` or `--no-auto-labels`. Ask before introducing a label. Confirm assigned labels. For tag meaning inference or taxonomy changes, use [project and label metadata](references/project-metadata.md).
 
@@ -87,4 +87,5 @@ Use the user's local day and scope. Reports are read-only. Copy the complete `re
 - Next: `next` with requested limit. “What should I finish?” → `in_progress` (CLI `finish`). The script supplies dates, blockers, task order and WIP recommendations where appropriate.
 - For WIP limits and recommendations, follow [report details](references/report-details.md#work-in-progress).
 - Projects/tags: `list_labels` with `kind`=`projects`, `tags` or `both`, `filter` default `+PENDING`. CLI `task_reports.py labels --kind KIND --filter FILTER`. Render complete `reply_to_user`, including exact names, matching counts and saved meaning, status and finish criteria. Omit unmatched labels. Independent of automatic labeling.
+- Filtered tasks: `query` with a Taskwarrior filter (e.g. `project:home`, `+WAITING`, `+BLOCKED`, `project:`), `limit` default 20. CLI `task_reports.py query --filter FILTER --render-report`. Copy `reply_to_user`.
 - History/burndown/progress and weekly review: follow [report details](references/report-details.md) for exact tool sequence, time scope, chart response and project-closeout rules.

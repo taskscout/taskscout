@@ -25,7 +25,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
-    "For questions about one specific task (such as when it is due, its status, tags, or recurrence), call find_open instead of a full report like deadlines or agenda. "
+    "For questions about one specific task (such as when it is due, its status, tags, or recurrence), call find_open instead of a full report like deadlines or agenda. For filtered task lists (by project, tag, waiting, blocked, priority, or missing project), call query. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
@@ -311,6 +311,19 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
 
 
 @mcp.tool()
+def query(
+    filter: str = "( +PENDING or +WAITING )",
+    limit: PositiveInt = 20,
+    include_details: bool = False,
+) -> dict:
+    """List tasks matching a Taskwarrior filter (such as project:home, +fun, +WAITING, +BLOCKED, project:, priority:H, or status:completed). Defaults to open tasks sorted by urgency. Copy reply_to_user. Set include_details for extra task metadata."""
+    return rendered_report(
+        "query", f"--filter={filter}", "--limit", str(limit),
+        include_details=include_details,
+    )
+
+
+@mcp.tool()
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
     """List projects or tags on tasks matching a Taskwarrior filter.
 
@@ -386,7 +399,7 @@ def pending_label_selection(labels, no_auto_labels):
 @mcp.tool(name="add")
 def add_undated(
     title: Annotated[str, Field(description=(
-        "Concise imperative action; omit unnecessary articles and preserve titles explicitly named or quoted by the user and meaningful names. When linking to another task, omit a purpose phrase that only "
+        "Concise imperative action; omit unnecessary articles and other synsemantic words without changing word order. Preserve titles explicitly named or quoted by the user and meaningful wording. When linking to another task, omit a purpose phrase that only "
         "names that task. For 'buy stamps for the card', pass 'Buy stamps'."
     ))],
     no_auto_labels: bool = False,
@@ -519,7 +532,7 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
 @mcp.tool()
 def add_with_details(
     title: Annotated[str, Field(description=(
-        "Concise imperative title. Omit unnecessary articles while preserving meaning, names, and titles explicitly named or quoted by the user. "
+        "Concise imperative title. Omit unnecessary articles and other synsemantic words without changing word order while preserving meaning, names, and titles explicitly named or quoted by the user. "
         "Capitalize the first letter and remove request framing and timing."
     ))],
     deadline_date: Annotated[
@@ -562,7 +575,7 @@ def add_with_details(
     when the user asks to leave the task unlabeled.
     “Remind me to do X by the end of the day” means deadline_date=today only.
     Set reminder fields only for a separately requested notification time.
-    Prefer concise action titles without unnecessary articles; preserve explicitly named or quoted titles and meaningful wording. Keep timing out of the title. Pass the intended date
+    Prefer concise action titles without unnecessary articles or other synsemantic words (without changing word order); preserve explicitly named or quoted titles and meaningful wording. Keep timing out of the title. Pass the intended date
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
