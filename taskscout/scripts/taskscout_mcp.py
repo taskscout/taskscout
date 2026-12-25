@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, and update_priority to set, change, or clear priority (H, M, L, or 'clear'). Handle all requested task actions before replying. Use find_open then complete with "
+    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, update_priority to set, change, or clear priority (H, M, L, or 'clear'), and update_tags to add, remove, or clear tags. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
     "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts, health flags (no next action, blocked, overdue, stale, missing metadata), and next actions, call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
@@ -806,6 +807,36 @@ def update_priority(
     value = "clear" if priority == "clear" else priority
     return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", f"--priority={value}",
                key="task", expected=dict)
+
+
+@mcp.tool()
+def update_tags(
+    uuid: UUID,
+    expected_title: str,
+    add_tags: Annotated[list[str] | None, Field(description="Tag names to add (without '+').")] = None,
+    remove_tags: Annotated[list[str] | None, Field(description="Tag names to remove (without '-').")] = None,
+    clear_tags: Annotated[bool, Field(description="Set true to remove all existing tags before applying any add_tags.")] = False,
+) -> dict:
+    """Add, remove, or clear tags on one verified open task (ordinary or iterative) using its UUID and exact stored title. Preserves all other fields. On success copy reply_to_user."""
+    cleaned_add = [tag.strip() for tag in (add_tags or ())]
+    cleaned_remove = [tag.strip() for tag in (remove_tags or ())]
+    if not cleaned_add and not cleaned_remove and not clear_tags:
+        return {"status": "error", "message": "Provide add_tags, remove_tags, or clear_tags=true."}
+    if clear_tags and cleaned_remove:
+        return {"status": "error", "message": "clear_tags cannot be combined with remove_tags."}
+    if overlap := sorted(set(cleaned_add) & set(cleaned_remove)):
+        return {"status": "error", "message": "Cannot both add and remove the same tag(s): " + ", ".join(overlap) + "."}
+    invalid = [tag for tag in (*cleaned_add, *cleaned_remove) if not re.fullmatch(r"[\w][\w.-]*", tag)]
+    if invalid:
+        return {"status": "error", "message": "Invalid tag name(s) (omit '+' or '-'): " + ", ".join(invalid) + "."}
+    args = ["modify", str(uuid), f"--expect-title={expected_title}"]
+    if clear_tags:
+        args.append("--clear-tags")
+    for tag in dict.fromkeys(cleaned_add):
+        args.extend(["--add-tag", tag])
+    for tag in dict.fromkeys(cleaned_remove):
+        args.extend(["--remove-tag", tag])
+    return run(WRITE, *args, key="task", expected=dict)
 
 
 @mcp.tool()

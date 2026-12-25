@@ -353,6 +353,28 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             MCP.WRITE, "modify", str(uid), "--expect-title=Pay St Luke’s", "--priority=clear",
         ))
 
+    def test_update_tags_forwards_and_validates(self):
+        uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        mock_ok = {"status": "ok", "task": {"uuid": str(uid)}, "reply_to_user": "Updated.", "reply_to_user_bullet": "- Updated."}
+        with patch.object(MCP, "run", return_value=dict(mock_ok)) as mocked:
+            MCP.update_tags(uid, "Buy stamps", add_tags=["errands", "home", "errands"], remove_tags=["old"])
+            MCP.update_tags(uid, "Buy stamps", clear_tags=True)
+            MCP.update_tags(uid, "Buy stamps", add_tags=["next"], clear_tags=True)
+        self.assertEqual(mocked.call_args_list[0].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=Buy stamps",
+            "--add-tag", "errands", "--add-tag", "home", "--remove-tag", "old",
+        ))
+        self.assertEqual(mocked.call_args_list[1].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=Buy stamps", "--clear-tags",
+        ))
+        self.assertEqual(mocked.call_args_list[2].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=Buy stamps", "--clear-tags", "--add-tag", "next",
+        ))
+        self.assertEqual(MCP.update_tags(uid, "Buy stamps")["status"], "error")
+        self.assertEqual(MCP.update_tags(uid, "Buy stamps", remove_tags=["a"], clear_tags=True)["status"], "error")
+        self.assertEqual(MCP.update_tags(uid, "Buy stamps", add_tags=["a"], remove_tags=["a"])["status"], "error")
+        self.assertEqual(MCP.update_tags(uid, "Buy stamps", add_tags=["+errands"])["status"], "error")
+
     def test_ensure_recurring_and_rolling_reminder_forward_wait_timing(self):
         glossary = {"status": "ok", "enabled": True, "projects": [{"name": "health", "meaning": ""}], "tags": []}
         mock_ok = {
@@ -1059,3 +1081,65 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         for title in ("Fix porch railing", "Pay St Luke’s", "Document TaskScout hygiene", "Test smoke alarm", "Unrelated future item"):
             row = next(r for r in exported if r["description"] == title)
             self.assertNotIn("project", row)
+
+    def test_update_tags_adds_removes_and_clears_preserving_fields(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        today = datetime.now(ZoneInfo("America/Boise")).date().isoformat()
+        added = json.loads(self.run_command(
+            *writer, "add", "--due", "today", "--timezone", "America/Boise",
+            "--project", "home", "--priority", "H", "--", "Mail card",
+        ))
+        first = json.loads(self.run_command(
+            *writer, "modify", added["uuid"], "--expect-title", "Mail card",
+            "--add-tag", "errands", "--add-tag", "post",
+        ))
+        self.assertEqual(set(first["tags"]), {"errands", "post"})
+        self.assertEqual(first["project"], "home")
+        self.assertEqual(first["priority"], "H")
+        self.assertEqual(first["due"], added["due"])
+        self.assertEqual(first["confirmation"], "Updated *Mail card* — tags: `+errands` `+post`.")
+
+        replaced = json.loads(self.run_command(
+            *writer, "modify", added["uuid"], "--expect-title", "Mail card",
+            "--add-tag", "urgent", "--remove-tag", "post", "--remove-tag", "absent",
+        ))
+        self.assertEqual(set(replaced["tags"]), {"errands", "urgent"})
+        self.assertEqual(replaced["project"], "home")
+        self.assertEqual(replaced["priority"], "H")
+        self.assertEqual(replaced["due"], added["due"])
+
+        cleared = json.loads(self.run_command(
+            *writer, "modify", added["uuid"], "--expect-title", "Mail card", "--clear-tags",
+        ))
+        self.assertNotIn("tags", cleared)
+        self.assertEqual(cleared["project"], "home")
+        self.assertEqual(cleared["priority"], "H")
+        self.assertEqual(cleared["due"], added["due"])
+        self.assertEqual(cleared["confirmation"], "Updated *Mail card* — tags: cleared.")
+
+        reset = json.loads(self.run_command(
+            *writer, "modify", added["uuid"], "--expect-title", "Mail card",
+            "--clear-tags", "--add-tag", "post",
+        ))
+        self.assertEqual(reset["tags"], ["post"])
+
+        self.run_command("task", "add", f"due:{today}", "iter:P1D", "iter_type:chained", "--", "Play chess")
+        chess = [r for r in json.loads(self.run_command("task", "export")) if r["description"] == "Play chess"][0]
+        chess_tagged = json.loads(self.run_command(
+            *writer, "modify", chess["uuid"], "--expect-title", "Play chess", "--add-tag", "hobby",
+        ))
+        self.assertEqual(chess_tagged["tags"], ["hobby"])
+
+        bad_title = subprocess.run(
+            [*writer, "modify", added["uuid"], "--expect-title", "Wrong title", "--add-tag", "x"],
+            env=self.env, text=True, capture_output=True,
+        )
+        self.assertNotEqual(bad_title.returncode, 0)
+        bad_tag = subprocess.run(
+            [*writer, "modify", added["uuid"], "--expect-title", "Mail card", "--add-tag", "+post"],
+            env=self.env, text=True, capture_output=True,
+        )
+        self.assertNotEqual(bad_tag.returncode, 0)
