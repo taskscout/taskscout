@@ -309,6 +309,41 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         ))
         self.assertEqual(MCP.update_project(uid, "Task", "   ")["status"], "error")
 
+    def test_priority_tools_forward_priority_and_clear(self):
+        uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        glossary = {"status": "ok", "enabled": True, "projects": [{"name": "church", "meaning": ""}], "tags": []}
+        mock_ok = {
+            "status": "ok",
+            "task": {"iter": "P1D", "created": True},
+            "reply_to_user": "Added.",
+            "reply_to_user_bullet": "- Added.",
+        }
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
+             patch.object(MCP, "label_choices", return_value=glossary), \
+             patch.object(MCP, "run", return_value=dict(mock_ok)) as mocked:
+            MCP.add_undated("Pay St Luke’s", labels=["church"], priority="H")
+            MCP.add_with_details("Pay St Luke’s", deadline_date="today", labels=["church"], priority="M")
+            MCP.ensure_rolling_reminder("Play chess", "P1D", no_auto_labels=True, priority="L")
+            MCP.update_priority(uid, "Pay St Luke’s", "H")
+            MCP.update_priority(uid, "Pay St Luke’s", "clear")
+        self.assertEqual(mocked.call_args_list[0].args, (
+            MCP.WRITE, "add", "--priority", "H", "--labels", "church", "--", "Pay St Luke’s",
+        ))
+        self.assertEqual(mocked.call_args_list[1].args, (
+            MCP.WRITE, "add", "--timezone", "America/Boise", "--priority", "M",
+            "--due", "today", "--labels", "church", "--", "Pay St Luke’s",
+        ))
+        self.assertEqual(mocked.call_args_list[2].args, (
+            MCP.WRITE, "add", "--iter=P1D", "--repeat-type", "chained", "--due", "today",
+            "--timezone", "America/Boise", "--no-auto-labels", "--priority", "L", "--", "Play chess",
+        ))
+        self.assertEqual(mocked.call_args_list[3].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=Pay St Luke’s", "--priority=H",
+        ))
+        self.assertEqual(mocked.call_args_list[4].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=Pay St Luke’s", "--priority=clear",
+        ))
+
     def test_ensure_recurring_and_rolling_reminder_forward_wait_timing(self):
         glossary = {"status": "ok", "enabled": True, "projects": [{"name": "health", "meaning": ""}], "tags": []}
         mock_ok = {
@@ -871,3 +906,48 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             )
             self.assertNotEqual(err.returncode, 0)
             self.assertIn("future", err.stderr.casefold())
+
+    def test_add_and_update_priority_persists_and_clears_preserving_fields(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        today = datetime.now(ZoneInfo("America/Boise")).date().isoformat()
+        added = json.loads(self.run_command(
+            *writer, "add", "--due", "today", "--timezone", "America/Boise",
+            "--project", "church", "--priority", "H", "--", "Pay St Luke’s",
+        ))
+        self.assertEqual(added["priority"], "H")
+        self.assertEqual(
+            added["confirmation"],
+            f"Added *Pay St Luke’s* — project: `church`; priority: H; due: {today}.",
+        )
+
+        raised = json.loads(self.run_command(
+            *writer, "modify", added["uuid"], "--expect-title", "Pay St Luke’s", "--priority", "M",
+        ))
+        self.assertEqual(raised["priority"], "M")
+        self.assertEqual(raised["project"], "church")
+        self.assertEqual(raised["due"], added["due"])
+        self.assertEqual(raised["confirmation"], "Updated *Pay St Luke’s* — priority: M.")
+
+        cleared = json.loads(self.run_command(
+            *writer, "modify", added["uuid"], "--expect-title", "Pay St Luke’s", "--priority", "clear",
+        ))
+        self.assertNotIn("priority", cleared)
+        self.assertEqual(cleared["project"], "church")
+        self.assertEqual(cleared["due"], added["due"])
+        self.assertEqual(cleared["confirmation"], "Updated *Pay St Luke’s* — priority: cleared.")
+
+        self.run_command("task", "add", f"due:{today}", "iter:P1D", "iter_type:chained", "--", "Play chess")
+        chess = [r for r in json.loads(self.run_command("task", "export")) if r["description"] == "Play chess"][0]
+        chess_pri = json.loads(self.run_command(
+            *writer, "modify", chess["uuid"], "--expect-title", "Play chess", "--priority", "L",
+        ))
+        self.assertEqual(chess_pri["priority"], "L")
+
+        bad = subprocess.run(
+            [*writer, "modify", added["uuid"], "--expect-title", "Pay St Luke’s", "--priority", "urgent"],
+            env=self.env, text=True, capture_output=True,
+        )
+        self.assertNotEqual(bad.returncode, 0)

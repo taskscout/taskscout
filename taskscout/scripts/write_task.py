@@ -290,7 +290,7 @@ def resolve_completion_date(day_text, timezone_name):
     return zone, target, end_ts
 
 
-def print_verified(row, action, zone=None, *, date_only=(), show_project=False, extra_labels=()):
+def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, extra_labels=()):
     timing = verified_timing(row, zone)
     labels = list(extra_labels)
     if action in {"Added", "Found existing task"}:
@@ -299,11 +299,19 @@ def print_verified(row, action, zone=None, *, date_only=(), show_project=False, 
         if tags := row.get("tags"):
             formatted_tags = " ".join(f"`+{tag}`" for tag in tags)
             labels.append(f"tags: {formatted_tags}")
-    elif show_project:
-        if project := row.get("project"):
-            labels.append(f"project: `{project}`")
-        else:
-            labels.append("project: cleared")
+        if priority := row.get("priority"):
+            labels.append(f"priority: {priority}")
+    else:
+        if show_project:
+            if project := row.get("project"):
+                labels.append(f"project: `{project}`")
+            else:
+                labels.append("project: cleared")
+        if show_priority:
+            if priority := row.get("priority"):
+                labels.append(f"priority: {priority}")
+            else:
+                labels.append("priority: cleared")
     message = confirmation(action, row["description"], timing, date_only=date_only, labels=labels)
     if row.get("unblocked"):
         unblocked = ", ".join(task_title_in_prose(title) for title in row["unblocked"])
@@ -338,6 +346,7 @@ def main(stack):
             command.add_argument(f"--{field}-time", type=time.fromisoformat)
         command.add_argument("--timezone", help="IANA time zone, required with date fields")
         command.add_argument("--project")
+        command.add_argument("--priority", help="Taskwarrior priority (H, M, L, or clear on modify)")
         command.add_argument("--start", action="store_true")
     correction = commands.add_parser("change-recurrence-type")
     correction.add_argument("uuid", type=UUID)
@@ -379,6 +388,14 @@ def main(stack):
                 parser.error("invalid project")
             else:
                 expected["project"] = args.project
+        if args.priority is not None:
+            cleaned_priority = args.priority.strip()
+            if args.operation == "modify" and cleaned_priority.casefold() in {"", "clear", "none"}:
+                expected["priority"] = ""
+            elif cleaned_priority.upper() in {"H", "M", "L"}:
+                expected["priority"] = cleaned_priority.upper()
+            else:
+                parser.error("invalid priority")
 
     zone = None
     backdated_day = None
@@ -509,7 +526,7 @@ def main(stack):
                 expected["wait"] = initial_iteration_wait(expected["due"], interval, zone)
             elif expected["wait"] > expected["due"]:
                 raise ValueError("The initial reminder/wait date cannot be after the first deadline.")
-        modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait", "scheduled") if key in expected]
+        modifiers = [f"{key}:{expected[key]}" for key in ("project", "due", "wait", "scheduled", "priority") if key in expected]
         modifiers.extend(f"{key}:{value}" for key, value in cadence.items())
         modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
         if args.depends:
@@ -531,6 +548,8 @@ def main(stack):
                 raise ValueError("Use the recurrence workflow for timing changes to recurring tasks.")
             if "project" in expected and (before.get("parent") or before.get("recur")):
                 raise ValueError("Inspect the classic recurring series before changing its project.")
+            if "priority" in expected and (before.get("parent") or before.get("recur")):
+                raise ValueError("Inspect the classic recurring series before changing its priority.")
         if args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")
@@ -708,7 +727,8 @@ def main(stack):
     if args.operation == "modify" and args.start and not expected:
         action = "Already started" if before.get("start") else "Started"
     print_verified(row, action, zone, date_only=date_only,
-                   show_project=(args.operation == "modify" and args.project is not None))
+                   show_project=(args.operation == "modify" and args.project is not None),
+                   show_priority=(args.operation == "modify" and args.priority is not None))
 
 
 if __name__ == "__main__":
