@@ -1425,3 +1425,105 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True,
         )
         self.assertNotEqual(different_note.returncode, 0)
+
+    def test_write_project_definition_prompt_scopes_to_written_project(self):
+        import project_metadata as PM
+
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({
+            "projects": {
+                "personal": {"meaning": "Personal errands", "intention": "perpetual", "observed": True},
+                "service": {"meaning": "Service or helping others", "observed": True},
+            },
+        }), encoding="utf-8")
+        self.run_command("task", "add", "project:service", "--", "Tune Shannon’s lap harp")
+        self.run_command("task", "add", "project:personal", "--", "Shop for Alice’s recipes")
+
+        with patch.dict(os.environ, self.env):
+            self.assertEqual(PM.pending(project="personal")["projects"], [])
+            scoped_service = PM.pending(project="service")["projects"]
+            self.assertEqual([item["name"] for item in scoped_service], ["service"])
+            self.assertEqual([item["name"] for item in PM.pending()["projects"]], ["service"])
+
+        real_run = subprocess.run
+
+        def fake_subprocess(command, **kwargs):
+            if command[0] == "task":
+                return real_run(command, **kwargs)
+            script = Path(command[1]).name
+            if script == "write_task.py":
+                is_service = "service" in command
+                is_existing = "Existing" in command
+                payload = {
+                    "uuid": "b0e72654-a0f1-49e7-9b2c-283092b7de8d",
+                    "description": "Shop for Alice’s recipes",
+                    "project": "service" if is_service else ("" if "unlabeled" in command else "personal"),
+                    "created": not is_existing,
+                    "confirmation": "Added.",
+                }
+                return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
+            if script == "project_metadata.py":
+                project_arg = command[command.index("--project") + 1] if "--project" in command else None
+                with patch.dict(os.environ, self.env):
+                    return subprocess.CompletedProcess(
+                        command, 0, json.dumps(PM.pending(project=project_arg)), "",
+                    )
+            raise AssertionError(f"Unexpected helper call: {command}")
+
+        with patch.object(MCP.subprocess, "run", side_effect=fake_subprocess) as mocked:
+            result = MCP.run(MCP.WRITE, "add", "--labels", "personal", "--", "Shop for Alice’s recipes",
+                             key="task", expected=dict)
+            service_result = MCP.run(MCP.WRITE, "add", "--labels", "service", "--", "Tune Shannon’s lap harp",
+                                     key="task", expected=dict)
+            unlabeled_result = MCP.run(MCP.WRITE, "add", "--", "unlabeled", key="task", expected=dict)
+            existing_result = MCP.run(MCP.WRITE, "add", "--labels", "service", "--", "Existing",
+                                      key="task", expected=dict)
+        self.assertEqual(result["status"], "ok")
+        self.assertIsNone(result["project_definition_prompt"])
+        self.assertEqual(service_result["project_definition_prompt"]["name"], "service")
+        self.assertIsNone(unlabeled_result["project_definition_prompt"])
+        self.assertIsNone(existing_result["project_definition_prompt"])
+        meta_calls = [c.args[0][2:] for c in mocked.call_args_list if Path(c.args[0][1]).name == "project_metadata.py"]
+        self.assertEqual(meta_calls, [["pending", "--project", "personal"], ["pending", "--project", "service"]])
+
+    def test_on_exit_skill_labels_ignores_deleted_only_labels(self):
+        glossary = Path(self.env["TASKSCOUT_LABELS"])
+        glossary.write_text(json.dumps({
+            "auto_labeling": True,
+            "projects": {
+                "service": {"meaning": "Service or helping others", "observed": True},
+            },
+            "tags": {
+                "obsolete": {"meaning": "Old tag", "observed": True},
+            },
+        }), encoding="utf-8")
+        subprocess.run(
+            ["task", "import", "-"],
+            input=json.dumps([
+                {
+                    "uuid": "44444444-4444-4444-8444-444444444441",
+                    "description": "Old deleted task",
+                    "project": "service",
+                    "tags": ["obsolete"],
+                    "status": "deleted",
+                    "entry": "20141203T230350Z",
+                    "end": "20151230T031158Z",
+                },
+                {
+                    "uuid": "44444444-4444-4444-8444-444444444442",
+                    "description": "Active personal task",
+                    "project": "personal",
+                    "tags": ["errand"],
+                    "status": "pending",
+                    "entry": "20261225T150000Z",
+                },
+            ]),
+            env=self.env, text=True, check=True, capture_output=True,
+        )
+
+        hook = str(SCRIPTS.parent / "hooks" / "on-exit-skill-labels")
+        self.run_command(sys.executable, hook, "--refresh")
+        updated = json.loads(glossary.read_text(encoding="utf-8"))
+        self.assertFalse(updated["projects"]["service"]["observed"])
+        self.assertTrue(updated["projects"]["personal"]["observed"])
+        self.assertFalse(updated["tags"]["obsolete"]["observed"])
+        self.assertTrue(updated["tags"]["errand"]["observed"])

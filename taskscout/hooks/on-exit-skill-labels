@@ -24,8 +24,8 @@ def refresh(path, context):
         )
         rows = json.loads(raw)
         observed = {
-            "projects": {r["project"] for r in rows if r.get("project")},
-            "tags": {tag for r in rows for tag in r.get("tags", [])},
+            "projects": {r["project"] for r in rows if r.get("project") and r.get("status") != "deleted"},
+            "tags": {tag for r in rows if r.get("status") != "deleted" for tag in r.get("tags", [])},
         }
         previous = path.read_text()
         data = json.loads(previous)
