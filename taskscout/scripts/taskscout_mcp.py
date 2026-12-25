@@ -25,7 +25,7 @@ mcp = FastMCP("taskscout", instructions=(
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, update_priority to set, change, or clear priority (H, M, L, or 'clear'), and update_tags to add, remove, or clear tags. Handle all requested task actions before replying. Use find_open then complete with "
-    "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
+    "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting, stopping, or explicitly deleting an existing task, use find_open and then start, stop, or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
     "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts, health flags (no next action, blocked, overdue, stale, missing metadata), next actions, and single-project metadata or origin dates (meaning, intention, earliest task, first observed, completed count), call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
@@ -841,7 +841,7 @@ def update_tags(
 
 @mcp.tool()
 def find_open(title: str) -> dict:
-    """Look up an existing task to answer a question about that specific task (e.g. when it is due, its status, project, tags, or recurrence) or before starting, deleting, completing, renaming, or linking it. For topic lists or 'what X tasks remain?', use query instead. Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
+    """Look up an existing open task to get its verified UUID and stored fields before starting, stopping, deleting, completing, renaming, updating, or linking it. For answering user questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies, or notes), use inspect; for topic lists or 'what X tasks remain?', use query. Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
     result = run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {
@@ -903,6 +903,13 @@ def complete_task(
 def start_task(uuid: UUID, expected_title: str) -> dict:
     """Mark the verified open task as started (in progress). Use the UUID and exact stored title from find_open or a verified report. Sync and verify its start timestamp; starting an already started task preserves its original timestamp. Call when the user asks to start or mark a task in progress."""
     return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", "--start",
+               key="task", expected=dict)
+
+
+@mcp.tool(name="stop")
+def stop_task(uuid: UUID, expected_title: str) -> dict:
+    """Clear the start timestamp on a verified open task (remove from in-progress). Use the UUID and exact stored title from find_open or a verified report. Sync and verify that start is cleared; stopping an unstarted task preserves its state."""
+    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", "--stop",
                key="task", expected=dict)
 
 

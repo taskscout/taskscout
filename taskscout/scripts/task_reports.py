@@ -122,21 +122,77 @@ def export_rows(executable, filters, *command):
     return json.loads(run_task(executable, "rc.json.array=on", *filters, *command))
 
 
+def _split_filter_tokens(expression):
+    """Split Taskwarrior filter tokens while separating unquoted parentheses."""
+    tokens, buf = [], []
+    quote = None
+    in_token = False
+    i, n = 0, len(expression)
+    while i < n:
+        ch = expression[i]
+        if quote:
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                buf.append(expression[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(expression[i + 1])
+            in_token = True
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            in_token = True
+        elif ch.isspace():
+            if in_token:
+                tokens.append("".join(buf))
+                buf.clear()
+                in_token = False
+        elif ch in ("(", ")"):
+            if in_token:
+                tokens.append("".join(buf))
+                buf.clear()
+                in_token = False
+            tokens.append(ch)
+        else:
+            buf.append(ch)
+            in_token = True
+        i += 1
+    if quote is not None:
+        raise ValueError("Unclosed quote in Taskwarrior filter.")
+    if in_token:
+        tokens.append("".join(buf))
+    return tokens
+
+
 def label_filter(expression):
-    tokens = shlex.split(expression)
+    tokens = _split_filter_tokens(expression)
     if not tokens:
         raise ValueError("Provide a Taskwarrior filter, such as +PENDING or +COMPLETED end.after:sow.")
+    normalized = []
     for token in tokens:
-        if token in {"(", ")", "and", "or", "xor"}:
+        if token in {"(", ")"}:
+            normalized.append(token)
+            continue
+        if token.lower() in {"and", "or", "xor"}:
+            normalized.append(token.lower())
             continue
         if re.fullmatch(r"[+-][\w.-]+", token):
+            normalized.append(token)
             continue
         field = token.partition(":")[0].casefold()
         if (re.fullmatch(r"[a-zA-Z][\w.-]*:[^\r\n]*", token)
                 and field not in {"rc", "limit"} and not field.startswith("rc.")):
+            normalized.append(token)
             continue
         raise ValueError(f"Unsupported filter term {token!r}. Use tags or field:value filters.")
-    return tokens
+    return normalized
 
 
 def inline_code(value):
@@ -465,10 +521,12 @@ def fold_text(text):
 
 
 def query_report(executable, expression, zone, limit, include_records=False, search=""):
+    search_text = search.strip()
+    if not expression.strip() and search_text:
+        expression = OPEN_FILTER
     filters = label_filter(expression)
     effective_filters = filters if has_status_filter(filters) else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
     rows = export_rows(executable, ["rc.context=none", *effective_filters], "export")
-    search_text = search.strip()
     if terms := fold_text(search_text).split():
         filtered = []
         for row in rows:

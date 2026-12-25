@@ -352,6 +352,8 @@ def main(stack):
                         help="tag name to remove (without '-'), repeatable")
     update.add_argument("--clear-tags", action="store_true",
                         help="remove all existing tags before applying any --add-tag")
+    update.add_argument("--stop", action="store_true",
+                        help="clear start time on a started task")
     for command in (add, update):
         for field in ("due", "wait", "scheduled"):
             command.add_argument(f"--{field}", help=DAY_HELP)
@@ -450,8 +452,10 @@ def main(stack):
                     date_only.add(f"{field}_local")
                 expected[field] = task_timestamp(local_datetime(day, clock or default, zone, now))
         if args.operation == "modify":
-            if not expected and not args.start and not has_tag_change:
-                parser.error("specify a field to change or --start")
+            if args.start and args.stop:
+                parser.error("--start cannot be combined with --stop")
+            if not expected and not args.start and not args.stop and not has_tag_change:
+                parser.error("specify a field to change or --start/--stop")
             if any(field in expected for field in ("due", "wait", "scheduled")) and not args.expect_title:
                 parser.error("--expect-title is required for timing corrections")
         elif args.depends:
@@ -760,13 +764,24 @@ def main(stack):
     if args.start and not row.get("start"):
         write(task_uuid, "start")
         row = record(task_uuid)
-    if row["status"] not in OPEN or not fields(row, expected) or (args.start and not row.get("start")):
+    if getattr(args, "stop", False) and row.get("start"):
+        write(task_uuid, "stop")
+        row = record(task_uuid)
+    if (
+        row["status"] not in OPEN
+        or not fields(row, expected)
+        or (args.start and not row.get("start"))
+        or (getattr(args, "stop", False) and row.get("start"))
+    ):
         raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     if args.operation == "add":
         row["created"] = True
     action = "Added" if args.operation == "add" else "Updated"
-    if args.operation == "modify" and args.start and not expected:
-        action = "Already started" if before.get("start") else "Started"
+    if args.operation == "modify" and not expected and not has_tag_change:
+        if args.start:
+            action = "Already started" if before.get("start") else "Started"
+        elif args.stop:
+            action = "Stopped" if before.get("start") else "Already stopped"
     print_verified(row, action, zone, date_only=date_only,
                    show_project=(args.operation == "modify" and args.project is not None),
                    show_priority=(args.operation == "modify" and args.priority is not None),
