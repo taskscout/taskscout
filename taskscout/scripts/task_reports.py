@@ -924,6 +924,132 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
     }
 
 
+HYGIENE_STOPWORDS = frozenset({
+    "about", "add", "after", "all", "also", "and", "any", "are", "before", "buy",
+    "call", "can", "change", "check", "clean", "clear", "complete", "could", "create",
+    "date", "day", "days", "delete", "done", "due", "each", "edit", "email", "end",
+    "every", "find", "finish", "fix", "for", "from", "get", "give", "have", "help",
+    "into", "item", "just", "keep", "last", "later", "list", "look", "make", "may",
+    "meet", "more", "most", "move", "need", "new", "next", "not", "note", "notes",
+    "now", "off", "old", "one", "only", "open", "order", "other", "our", "out",
+    "over", "pay", "plan", "put", "read", "ready", "remind", "reminder", "remove",
+    "renew", "repair", "reply", "report", "review", "run", "save", "schedule",
+    "scheduled", "see", "send", "set", "should", "some", "soon", "start", "still",
+    "stop", "take", "task", "tasks", "tell", "than", "that", "the", "their", "them",
+    "then", "there", "these", "they", "this", "those", "through", "time", "today",
+    "tomorrow", "too", "try", "turn", "under", "until", "update", "use", "very",
+    "wait", "waiting", "want", "was", "week", "weekly", "well", "were", "what",
+    "when", "where", "which", "while", "who", "will", "with", "work", "would",
+    "write", "year", "yet", "you", "your",
+})
+
+
+def _suggestion_tokens(text, *, split_delims=False):
+    if not text:
+        return set()
+    cleaned = re.sub(r"['’]s\b", "", text.casefold())
+    tokens = {
+        raw for raw in re.findall(r"[^\W_]+", cleaned)
+        if len(raw) >= 3 and raw not in HYGIENE_STOPWORDS
+    }
+    if split_delims:
+        for part in re.split(r"[-_.]+", cleaned):
+            for raw in re.findall(r"[^\W_]+", part):
+                if len(raw) >= 3 and raw not in HYGIENE_STOPWORDS:
+                    tokens.add(raw)
+        full = cleaned.strip()
+        if len(full) >= 3 and full not in HYGIENE_STOPWORDS:
+            tokens.add(full)
+    return tokens
+
+
+def build_project_suggestion_index(open_rows, glossary):
+    """Build per-project keyword evidence from project names, glossary meanings, and open tasks."""
+    glossary_projects = glossary.get("projects", {})
+    if not isinstance(glossary_projects, dict):
+        glossary_projects = {}
+    candidates = {row["project"] for row in open_rows if row.get("project")}
+    candidates.update(
+        name for name, entry in glossary_projects.items()
+        if isinstance(entry, dict) and entry.get("observed") is True
+    )
+    name_tokens = {}
+    meta_tokens = {}
+    task_tokens = {}
+    for proj in candidates:
+        name_tokens[proj] = _suggestion_tokens(proj, split_delims=True)
+        entry = glossary_projects.get(proj, {})
+        if not isinstance(entry, dict):
+            entry = {}
+        meta_tokens[proj] = (
+            _suggestion_tokens(entry.get("meaning", ""))
+            | _suggestion_tokens(entry.get("finish_condition", ""))
+        )
+        task_tokens[proj] = set()
+    for row in open_rows:
+        proj = row.get("project")
+        if not proj:
+            continue
+        tokens = _suggestion_tokens(row.get("description", ""))
+        for tag in row.get("tags", ()):
+            tokens |= _suggestion_tokens(tag, split_delims=True)
+        task_tokens[proj].update(tokens)
+    task_doc_freq = Counter()
+    for tokens in task_tokens.values():
+        task_doc_freq.update(tokens)
+    return {
+        "candidates": sorted(candidates),
+        "name_tokens": name_tokens,
+        "meta_tokens": meta_tokens,
+        "task_tokens": task_tokens,
+        "task_doc_freq": task_doc_freq,
+    }
+
+
+def suggest_project_for_task(row, index):
+    """Return read-only project suggestion metadata for an unassigned task, if well supported."""
+    if not index["candidates"]:
+        return {}
+    row_tokens = _suggestion_tokens(row.get("description", ""))
+    for tag in row.get("tags", ()):
+        row_tokens |= _suggestion_tokens(tag, split_delims=True)
+    if not row_tokens:
+        return {}
+    ranked = []
+    doc_freq = index["task_doc_freq"]
+    for proj in index["candidates"]:
+        name_hits = sorted(row_tokens & index["name_tokens"][proj])
+        seen_hits = set(name_hits)
+        meta_hits = sorted((row_tokens & index["meta_tokens"][proj]) - seen_hits)
+        seen_hits.update(meta_hits)
+        task_only = (row_tokens & index["task_tokens"][proj]) - seen_hits
+        unique_hits = sorted(tok for tok in task_only if doc_freq[tok] == 1)
+        shared_hits = sorted(tok for tok in task_only if doc_freq[tok] == 2)
+        score = 4 * len(name_hits) + 2 * len(meta_hits) + 2 * len(unique_hits) + len(shared_hits)
+        if score >= 2:
+            reasons = name_hits + meta_hits + unique_hits + shared_hits
+            ranked.append((score, proj, reasons))
+    if not ranked:
+        return {}
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    top_score = ranked[0][0]
+    tied = [item for item in ranked if item[0] == top_score]
+    if len(tied) == 1:
+        return {
+            "suggested_project": tied[0][1],
+            "suggestion_reason": ", ".join(tied[0][2][:3]),
+        }
+    combined_reasons = []
+    for _, _, reasons in tied[:3]:
+        for term in reasons:
+            if term not in combined_reasons:
+                combined_reasons.append(term)
+    return {
+        "suggested_projects": [item[1] for item in tied[:3]],
+        "suggestion_reason": ", ".join(combined_reasons[:3]),
+    }
+
+
 def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, limit=10, include_records=False):
     """Audit open tasks for planning gaps, missing projects, staleness, and duplicates."""
     open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
@@ -973,6 +1099,11 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
             key=lambda g: (-len(g), g[0]["description"].casefold()),
         )
     ]
+    proj_index = (
+        build_project_suggestion_index(open_rows, read_glossary(glossary_path()))
+        if not scoped_project and no_project
+        else None
+    )
     return {
         "project": scoped_project,
         "due_days": due_days,
@@ -986,7 +1117,10 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
         },
         "due_unscheduled": [details(r) for r in due_unscheduled[:limit]],
         "scheduled_undated": [details(r) for r in scheduled_undated[:limit]],
-        "no_project": [details(r) for r in no_project[:limit]],
+        "no_project": [
+            details(r, **(suggest_project_for_task(r, proj_index) if proj_index else {}))
+            for r in no_project[:limit]
+        ],
         "stale": [details(r, days_stale=days) for _, days, r in stale[:limit]],
         "duplicates": duplicates[:limit],
     }
@@ -1110,7 +1244,12 @@ def markdown_text(value):
 
 def compact_task(row, include_details):
     return row if include_details else {
-        key: row[key] for key in ("uuid", "description", "blocked_by", "blocked_by_refs") if key in row
+        key: row[key]
+        for key in (
+            "uuid", "description", "blocked_by", "blocked_by_refs",
+            "suggested_project", "suggested_projects", "suggestion_reason",
+        )
+        if key in row
     }
 
 
@@ -1140,6 +1279,13 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
     if stale and "days_stale" in row:
         days = row["days_stale"]
         fields.append(f"untouched: {days} {'day' if days == 1 else 'days'}")
+    if suggested := row.get("suggested_project"):
+        reason = f" ({markdown_text(row['suggestion_reason'])})" if row.get("suggestion_reason") else ""
+        fields.append(f"suggested: {inline_code(suggested)}{reason}")
+    elif candidates := row.get("suggested_projects"):
+        joined = " or ".join(inline_code(name) for name in candidates)
+        reason = f" ({markdown_text(row['suggestion_reason'])})" if row.get("suggestion_reason") else ""
+        fields.append(f"suggested: {joined}{reason}")
     if event and (when := row.get("event_time")):
         fields.append(f"{row['event_label']}: {display_date(when, row['event_field'])}")
     if dates:

@@ -1013,3 +1013,49 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         healthy_flagged = json.loads(self.run_command(*reporter, "--project", "healthy", "--flagged-only"))
         self.assertEqual(healthy_flagged["count"], 0)
         self.assertEqual(healthy_flagged["reply_to_user"], "No flagged projects.")
+
+    def test_hygiene_suggests_projects_for_unassigned_tasks_read_only(self):
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({
+            "projects": {
+                "church": {
+                    "observed": True,
+                    "meaning": "St Luke's parish and choir",
+                    "intention": "perpetual",
+                },
+            },
+        }), encoding="utf-8")
+        self.run_command("task", "add", "project:home", "--", "Paint porch")
+        self.run_command("task", "add", "project:home", "--", "Check smoke alarm")
+        self.run_command("task", "add", "project:work", "--", "Check smoke alarm")
+        self.run_command("task", "add", "project:taskscout", "--", "Release MCP server")
+        self.run_command("task", "add", "--", "Fix porch railing")
+        self.run_command("task", "add", "--", "Pay St Luke’s")
+        self.run_command("task", "add", "--", "Document TaskScout hygiene")
+        self.run_command("task", "add", "--", "Test smoke alarm")
+        self.run_command("task", "add", "--", "Unrelated future item")
+
+        report = json.loads(self.run_command(
+            sys.executable, str(SCRIPTS / "task_reports.py"), "hygiene", "--render-report", "--limit", "10",
+        ))
+        by_title = {item["description"]: item for item in report["no_project"]}
+        self.assertEqual(by_title["Fix porch railing"]["suggested_project"], "home")
+        self.assertEqual(by_title["Fix porch railing"]["suggestion_reason"], "porch")
+        self.assertEqual(by_title["Pay St Luke’s"]["suggested_project"], "church")
+        self.assertEqual(by_title["Pay St Luke’s"]["suggestion_reason"], "luke")
+        self.assertEqual(by_title["Document TaskScout hygiene"]["suggested_project"], "taskscout")
+        self.assertEqual(by_title["Document TaskScout hygiene"]["suggestion_reason"], "taskscout")
+        self.assertEqual(by_title["Test smoke alarm"]["suggested_projects"], ["home", "work"])
+        self.assertEqual(by_title["Test smoke alarm"]["suggestion_reason"], "alarm, smoke")
+        self.assertNotIn("suggested_project", by_title["Unrelated future item"])
+        self.assertNotIn("suggested_projects", by_title["Unrelated future item"])
+
+        reply = report["reply_to_user"]
+        self.assertIn("Fix porch railing — suggested: `home` (porch)", reply)
+        self.assertIn("Pay St Luke’s — suggested: `church` (luke)", reply)
+        self.assertIn("Document TaskScout hygiene — suggested: `taskscout` (taskscout)", reply)
+        self.assertIn("Test smoke alarm — suggested: `home` or `work` (alarm, smoke)", reply)
+
+        exported = json.loads(self.run_command("task", "export"))
+        for title in ("Fix porch railing", "Pay St Luke’s", "Document TaskScout hygiene", "Test smoke alarm", "Unrelated future item"):
+            row = next(r for r in exported if r["description"] == title)
+            self.assertNotIn("project", row)
