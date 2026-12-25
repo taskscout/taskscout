@@ -290,7 +290,7 @@ def resolve_completion_date(day_text, timezone_name):
     return zone, target, end_ts
 
 
-def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, extra_labels=()):
+def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, show_tags=False, extra_labels=()):
     timing = verified_timing(row, zone)
     labels = list(extra_labels)
     if action in {"Added", "Found existing task"}:
@@ -307,6 +307,12 @@ def print_verified(row, action, zone=None, *, date_only=(), show_project=False, 
                 labels.append(f"project: `{project}`")
             else:
                 labels.append("project: cleared")
+        if show_tags:
+            if tags := row.get("tags"):
+                formatted_tags = " ".join(f"`+{tag}`" for tag in tags)
+                labels.append(f"tags: {formatted_tags}")
+            else:
+                labels.append("tags: cleared")
         if show_priority:
             if priority := row.get("priority"):
                 labels.append(f"priority: {priority}")
@@ -340,6 +346,12 @@ def main(stack):
     update.add_argument("uuid", type=UUID)
     update.add_argument("--title")
     update.add_argument("--expect-title")
+    update.add_argument("--add-tag", action="append", default=[], metavar="TAG",
+                        help="tag name to add (without '+'), repeatable")
+    update.add_argument("--remove-tag", action="append", default=[], metavar="TAG",
+                        help="tag name to remove (without '-'), repeatable")
+    update.add_argument("--clear-tags", action="store_true",
+                        help="remove all existing tags before applying any --add-tag")
     for command in (add, update):
         for field in ("due", "wait", "scheduled"):
             command.add_argument(f"--{field}", help=DAY_HELP)
@@ -396,6 +408,20 @@ def main(stack):
                 expected["priority"] = cleaned_priority.upper()
             else:
                 parser.error("invalid priority")
+    add_tags = []
+    remove_tags = []
+    has_tag_change = False
+    if args.operation == "modify":
+        add_tags = list(dict.fromkeys(tag.strip() for tag in args.add_tag))
+        remove_tags = list(dict.fromkeys(tag.strip() for tag in args.remove_tag))
+        invalid_tags = [tag for tag in (*add_tags, *remove_tags) if not re.fullmatch(r"[\w][\w.-]*", tag)]
+        if invalid_tags:
+            parser.error("invalid tag name(s): " + ", ".join(invalid_tags))
+        if args.clear_tags and remove_tags:
+            parser.error("--clear-tags cannot be combined with --remove-tag")
+        if overlap := sorted(set(add_tags) & set(remove_tags)):
+            parser.error("cannot both add and remove tag(s): " + ", ".join(overlap))
+        has_tag_change = bool(add_tags or remove_tags or args.clear_tags)
 
     zone = None
     backdated_day = None
@@ -424,7 +450,7 @@ def main(stack):
                     date_only.add(f"{field}_local")
                 expected[field] = task_timestamp(local_datetime(day, clock or default, zone, now))
         if args.operation == "modify":
-            if not expected and not args.start:
+            if not expected and not args.start and not has_tag_change:
                 parser.error("specify a field to change or --start")
             if any(field in expected for field in ("due", "wait", "scheduled")) and not args.expect_title:
                 parser.error("--expect-title is required for timing corrections")
@@ -550,6 +576,8 @@ def main(stack):
                 raise ValueError("Inspect the classic recurring series before changing its project.")
             if "priority" in expected and (before.get("parent") or before.get("recur")):
                 raise ValueError("Inspect the classic recurring series before changing its priority.")
+            if has_tag_change and (before.get("parent") or before.get("recur")):
+                raise ValueError("Inspect the classic recurring series before changing its tags.")
         if args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
             if before["description"] != args.expect_title:
                 raise ValueError("Title does not match the supplied UUID.")
@@ -710,8 +738,21 @@ def main(stack):
             return
         if before["status"] not in OPEN:
             raise ValueError("The selected task is not open.")
+        if has_tag_change:
+            current_tags = set(before.get("tags", ()))
+            base_tags = set() if args.clear_tags else current_tags
+            expected["tags"] = sorted((base_tags - set(remove_tags)) | set(add_tags))
         if not fields(before, expected):
-            write(task_uuid, "modify", *(f"{key}:{value}" for key, value in expected.items()))
+            modifiers = []
+            current_tags = set(before.get("tags", ()))
+            for key, value in expected.items():
+                if key == "tags":
+                    desired_tags = set(value)
+                    modifiers.extend(f"-{tag}" for tag in sorted(current_tags - desired_tags))
+                    modifiers.extend(f"+{tag}" for tag in sorted(desired_tags - current_tags))
+                else:
+                    modifiers.append(f"{key}:{value}")
+            write(task_uuid, "modify", *modifiers)
 
     row = record(task_uuid)
     if row["status"] not in OPEN or not fields(row, expected):
@@ -728,7 +769,8 @@ def main(stack):
         action = "Already started" if before.get("start") else "Started"
     print_verified(row, action, zone, date_only=date_only,
                    show_project=(args.operation == "modify" and args.project is not None),
-                   show_priority=(args.operation == "modify" and args.priority is not None))
+                   show_priority=(args.operation == "modify" and args.priority is not None),
+                   show_tags=(args.operation == "modify" and has_tag_change))
 
 
 if __name__ == "__main__":
