@@ -24,7 +24,7 @@ mcp = FastMCP("taskscout", instructions=(
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task. Handle all requested task actions before replying. Use find_open then complete with "
-    "the returned UUID when the user reports finishing an existing task. For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
+    "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
     "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
@@ -408,7 +408,7 @@ def hygiene(
 
 @mcp.tool()
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
-    """List projects or tags on tasks matching a Taskwarrior filter.
+    """List project or tag names (not tasks—use query to list tasks for a topic) matching a Taskwarrior filter.
 
     Default to +PENDING. For an explicitly scoped request, use tags or field:value
     filters, for example +COMPLETED end.after:sow. Copy reply_to_user as Markdown.
@@ -820,9 +820,24 @@ def unlink_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
 
 
 @mcp.tool(name="complete")
-def complete_task(uuid: UUID) -> dict:
-    """Complete the verified open record only after matching its action and any relevant date to the user’s request. Sync and return newly unblocked tasks. Taskwarrior advances recurring dates natively."""
-    return run(WRITE, "done", str(uuid), key="task", expected=dict)
+def complete_task(
+    uuid: UUID,
+    completed_date: Annotated[
+        str,
+        Field(description="Optional local completion date (today, yesterday, or YYYY-MM-DD). Omit or pass today for current time; past dates stamp 23:59:59 local time; future dates are rejected."),
+    ] = "",
+) -> dict:
+    """Complete the verified open record only after matching its action and any relevant date to the user’s request. Pass completed_date only when the user specifies a completion date (yesterday or a past YYYY-MM-DD). Sync and return newly unblocked tasks. Taskwarrior advances recurring dates natively."""
+    args = ["done", str(uuid)]
+    if day := completed_date.strip():
+        zone = os.environ.get("TASKSCOUT_TIMEZONE")
+        if not zone:
+            return {
+                "status": "error",
+                "message": "TaskScout could not save the completion date because its local server time zone is not configured.",
+            }
+        args.extend(["--date", day, "--timezone", zone])
+    return run(WRITE, *args, key="task", expected=dict)
 
 
 @mcp.tool(name="start")
