@@ -103,8 +103,10 @@ def display_task_dates(data, zone):
     if isinstance(data, list):
         return [display_task_dates(item, zone) for item in data]
     if isinstance(data, dict):
-        return {key: display_timestamp(value, zone) if key in {"due", "wait", "scheduled", "start", "end", "entry", "modified", "until"}
-                else display_task_dates(value, zone) for key, value in data.items()}
+        return {key: display_timestamp(value, zone) if key in {
+            "due", "wait", "scheduled", "start", "end", "entry", "modified", "until",
+            "first_observed", "earliest_entry",
+        } else display_task_dates(value, zone) for key, value in data.items()}
     return data
 
 
