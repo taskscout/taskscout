@@ -2,7 +2,7 @@
 """Write an ordinary Taskwarrior task, sync, and verify its stored fields."""
 
 import argparse
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from contextlib import ExitStack
 import fcntl
 import json
@@ -260,9 +260,39 @@ def selected_labels(rows, requested):
     return projects, tags, unseen
 
 
-def print_verified(row, action, zone=None, *, date_only=(), show_project=False):
+def resolve_completion_date(day_text, timezone_name):
+    """Resolve an optional completion date; past dates stamp 23:59:59 local time."""
+    cleaned = (day_text or "").strip()
+    if not cleaned:
+        return None, None, None
+    if not timezone_name:
+        raise ValueError("--timezone is required with --date")
+    zone = ZoneInfo(timezone_name)
+    now = datetime.now(zone)
+    today = now.date()
+    lowered = cleaned.casefold()
+    if lowered == "today":
+        target = today
+    elif lowered == "yesterday":
+        target = today - timedelta(days=1)
+    elif lowered == "tomorrow":
+        target = today + timedelta(days=1)
+    else:
+        try:
+            target = date.fromisoformat(cleaned)
+        except ValueError as error:
+            raise ValueError("Completion date must be today, yesterday, or YYYY-MM-DD.") from error
+    if target > today:
+        raise ValueError("Completion date cannot be in the future.")
+    if target == today:
+        return zone, None, None
+    end_ts = task_timestamp(local_datetime(target.isoformat(), time(23, 59, 59), zone, now))
+    return zone, target, end_ts
+
+
+def print_verified(row, action, zone=None, *, date_only=(), show_project=False, extra_labels=()):
     timing = verified_timing(row, zone)
-    labels = []
+    labels = list(extra_labels)
     if action in {"Added", "Found existing task"}:
         if project := row.get("project"):
             labels.append(f"project: `{project}`")
@@ -325,6 +355,8 @@ def main(stack):
     unlink.add_argument("prerequisite_uuid", type=UUID)
     complete = commands.add_parser("done")
     complete.add_argument("uuid", type=UUID)
+    complete.add_argument("--date", help="Completion date (today, yesterday, or YYYY-MM-DD)")
+    complete.add_argument("--timezone", help="IANA time zone, required with --date")
     reopen = commands.add_parser("reopen")
     reopen.add_argument("uuid", type=UUID)
     reopen.add_argument("--expect-title", required=True)
@@ -349,6 +381,10 @@ def main(stack):
                 expected["project"] = args.project
 
     zone = None
+    backdated_day = None
+    backdated_end = None
+    if args.operation == "done" and args.date:
+        zone, backdated_day, backdated_end = resolve_completion_date(args.date, args.timezone)
     if args.operation in ("add", "modify"):
         date_fields = (
             ("due", args.due, args.due_time, time(23, 59, 59)),
@@ -576,17 +612,47 @@ def main(stack):
             return
         if args.operation == "done":
             if before["status"] == "completed":
-                print_verified(before, "Already completed")
-                return
+                if backdated_end is None or before.get("end") == backdated_end:
+                    labels = [f"completed: {backdated_day.isoformat()}"] if backdated_day else ()
+                    print_verified(before, "Already completed", zone, extra_labels=labels)
+                    return
+                raise ValueError("The selected task is already completed.")
             if before["status"] not in OPEN:
                 raise ValueError("The selected task is not open.")
             dependents = [
                 row for row in export("+BLOCKED")
                 if task_uuid in row.get("depends", ())
             ]
-            write(task_uuid, "done")
+            chained_backdate = (
+                backdated_end is not None
+                and before.get("status") == "iterative"
+                and before.get("iter_type") == "chained"
+            )
+            prior_iterative = {r["uuid"] for r in export("status:iterative")} if chained_backdate else set()
+            if backdated_end is None:
+                write(task_uuid, "done")
+            else:
+                try:
+                    task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "done").check_returncode()
+                    if chained_backdate:
+                        actual_end = datetime.strptime(record(task_uuid)["end"], TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
+                        target_end = datetime.strptime(backdated_end, TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
+                        delta = target_end - actual_end
+                        for successor in export("status:iterative"):
+                            if successor["uuid"] not in prior_iterative and successor["description"] == before["description"]:
+                                shifts = []
+                                for field in ("due", "wait"):
+                                    if raw := successor.get(field):
+                                        shifted = datetime.strptime(raw, TASK_TIMESTAMP).replace(tzinfo=timezone.utc) + delta
+                                        shifts.append(f"{field}:{task_timestamp(shifted)}")
+                                if shifts:
+                                    task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor["uuid"], "modify", *shifts).check_returncode()
+                                break
+                    task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "modify", f"end:{backdated_end}").check_returncode()
+                finally:
+                    task("sync").check_returncode()
             row = record(task_uuid)
-            if row["status"] != "completed":
+            if row["status"] != "completed" or (backdated_end is not None and row.get("end") != backdated_end):
                 raise ValueError("Completion could not be verified after sync.")
             still_blocked = {task["uuid"] for task in export("+BLOCKED")} if dependents else set()
             row["unblocked"] = [
@@ -594,7 +660,8 @@ def main(stack):
                 if dependent["uuid"] not in still_blocked
                 and (current := record(dependent["uuid"]))["status"] in OPEN
             ]
-            print_verified(row, "Completed")
+            labels = [f"completed: {backdated_day.isoformat()}"] if backdated_day else ()
+            print_verified(row, "Completed", zone, extra_labels=labels)
             return
         if args.operation == "reopen":
             if before["description"] != args.expect_title:

@@ -128,6 +128,20 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             MCP.WRITE, "unlink-dependency", str(uid), str(prereq),
         ))
 
+    def test_complete_forwards_optional_completed_date_and_requires_timezone(self):
+        uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
+             patch.object(MCP, "run", return_value={"status": "ok"}) as mocked:
+            MCP.complete_task(uid)
+            MCP.complete_task(uid, completed_date="2026-12-20")
+        self.assertEqual(mocked.call_args_list[0].args, (MCP.WRITE, "done", str(uid)))
+        self.assertEqual(mocked.call_args_list[1].args, (
+            MCP.WRITE, "done", str(uid), "--date", "2026-12-20", "--timezone", "America/Boise",
+        ))
+        with patch.dict(os.environ, {}, clear=True):
+            err = MCP.complete_task(uid, completed_date="2026-12-20")
+        self.assertEqual(err["status"], "error")
+
     def test_query_forwards_filter_limit_and_details(self):
         with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
             result = MCP.query(filter="project:home", limit=10, include_details=True)
@@ -798,3 +812,62 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         clean = json.loads(self.run_command(*hygiene_cmd, "--project", "clean"))
         self.assertEqual(clean["reply_to_user"], "No hygiene issues found in `clean`.")
+
+    def test_complete_supports_past_date_today_and_rejects_future_date(self):
+        from datetime import datetime, time, timedelta
+        from zoneinfo import ZoneInfo
+        from task_dates import local_datetime, task_timestamp
+
+        zone = ZoneInfo("America/Boise")
+        today = datetime.now(zone).date()
+        past_day = today - timedelta(days=3)
+        future_day = today + timedelta(days=1)
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+
+        self.run_command("task", "add", "--", "Read chess book")
+        self.run_command("task", "add", "--", "Sweep porch")
+        self.run_command("task", "add", f"due:{today.isoformat()}", "iter:P1D", "iter_type:fixed+", "--", "Play chess")
+        self.run_command("task", "add", f"due:{past_day.isoformat()}", "iter:P4D", "iter_type:chained", "--", "Water fern")
+        rows = {row["description"]: row["uuid"] for row in json.loads(self.run_command("task", "export"))}
+
+        past_done = json.loads(self.run_command(
+            *writer, "done", rows["Read chess book"], "--date", past_day.isoformat(), "--timezone", "America/Boise",
+        ))
+        expected_past_ts = task_timestamp(local_datetime(past_day.isoformat(), time(23, 59, 59), zone))
+        self.assertEqual(past_done["status"], "completed")
+        self.assertEqual(past_done["end"], expected_past_ts)
+        self.assertEqual(past_done["confirmation"], f"Completed *Read chess book* — completed: {past_day.isoformat()}.")
+
+        today_done = json.loads(self.run_command(
+            *writer, "done", rows["Sweep porch"], "--date", "today", "--timezone", "America/Boise",
+        ))
+        self.assertEqual(today_done["status"], "completed")
+        self.assertEqual(today_done["confirmation"], "Completed *Sweep porch*.")
+
+        chess_done = json.loads(self.run_command(
+            *writer, "done", rows["Play chess"], "--date", "yesterday", "--timezone", "America/Boise",
+        ))
+        yesterday = today - timedelta(days=1)
+        expected_yesterday_ts = task_timestamp(local_datetime(yesterday.isoformat(), time(23, 59, 59), zone))
+        self.assertEqual(chess_done["end"], expected_yesterday_ts)
+        self.assertEqual(
+            chess_done["confirmation"],
+            f"Completed *Play chess* — completed: {yesterday.isoformat()}; due: {today.isoformat()}.",
+        )
+
+        fern_done = json.loads(self.run_command(
+            *writer, "done", rows["Water fern"], "--date", past_day.isoformat(), "--timezone", "America/Boise",
+        ))
+        self.assertEqual(fern_done["end"], expected_past_ts)
+        all_rows = json.loads(self.run_command("task", "export"))
+        next_fern = [r for r in all_rows if r["description"] == "Water fern" and r["status"] == "iterative"][0]
+        expected_next_fern = task_timestamp(local_datetime((past_day + timedelta(days=4)).isoformat(), time(23, 59, 59), zone))
+        self.assertEqual(next_fern["due"], expected_next_fern)
+
+        for bad_day in (future_day.isoformat(), "tomorrow"):
+            err = subprocess.run(
+                [*writer, "done", next_fern["uuid"], "--date", bad_day, "--timezone", "America/Boise"],
+                env=self.env, text=True, capture_output=True,
+            )
+            self.assertNotEqual(err.returncode, 0)
+            self.assertIn("future", err.stderr.casefold())
