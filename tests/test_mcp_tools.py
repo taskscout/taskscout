@@ -1143,3 +1143,78 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             env=self.env, text=True, capture_output=True,
         )
         self.assertNotEqual(bad_tag.returncode, 0)
+
+    def test_projects_report_scoped_includes_metadata_history_and_closed_only(self):
+        from task_dates import display_task_dates
+        from zoneinfo import ZoneInfo
+
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({
+            "projects": {
+                "personal": {
+                    "meaning": "Household errands and personal upkeep",
+                    "intention": "perpetual",
+                    "first_observed": "20261221T150000Z",
+                },
+                "finished": {
+                    "meaning": "One-off setup",
+                    "intention": "finite",
+                    "finish_condition": "All steps done",
+                },
+            },
+        }), encoding="utf-8")
+        subprocess.run(
+            ["task", "import", "-"],
+            input=json.dumps([
+                {
+                    "uuid": "33333333-3333-4333-8333-333333333331",
+                    "description": "Old errand",
+                    "project": "personal",
+                    "status": "completed",
+                    "entry": "20261210T160000Z",
+                    "end": "20261211T160000Z",
+                },
+                {
+                    "uuid": "33333333-3333-4333-8333-333333333332",
+                    "description": "Buy AA batteries",
+                    "project": "personal",
+                    "status": "pending",
+                    "entry": "20261225T150000Z",
+                },
+                {
+                    "uuid": "33333333-3333-4333-8333-333333333333",
+                    "description": "Initial setup",
+                    "project": "finished",
+                    "status": "completed",
+                    "entry": "20261205T160000Z",
+                    "end": "20261206T160000Z",
+                },
+            ]),
+            env=self.env, text=True, check=True, capture_output=True,
+        )
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"), "projects", "--render-report")
+        scoped = json.loads(self.run_command(*reporter, "--project", "personal"))
+        self.assertEqual(scoped["count"], 1)
+        proj = scoped["projects"][0]
+        self.assertEqual(proj["project"], "personal")
+        self.assertEqual(proj["open_count"], 1)
+        self.assertEqual(proj["completed_count"], 1)
+        self.assertEqual(proj["meaning"], "Household errands and personal upkeep")
+        self.assertEqual(proj["intention"], "perpetual")
+        displayed = display_task_dates(proj, ZoneInfo("America/Boise"))
+        self.assertEqual(displayed["earliest_entry"], "2026-12-10T09:00")
+        self.assertEqual(displayed["first_observed"], "2026-12-21T08:00")
+        self.assertIn("- `personal` — 1 open · next: *Buy AA batteries*", scoped["reply_to_user"])
+        self.assertIn(
+            "  - Household errands and personal upkeep · perpetual · earliest task: 2026-12-10 09:00 · first observed: 2026-12-21 08:00 · 1 completed",
+            scoped["reply_to_user"],
+        )
+
+        closed_only = json.loads(self.run_command(*reporter, "--project", "finished"))
+        self.assertEqual(closed_only["count"], 1)
+        done_proj = closed_only["projects"][0]
+        self.assertEqual(done_proj["open_count"], 0)
+        self.assertEqual(done_proj["completed_count"], 1)
+        self.assertEqual(done_proj["flags"], [])
+        self.assertIn("- `finished` — 0 open", closed_only["reply_to_user"])
+        self.assertIn("finite (done when: All steps done) · earliest task: 2026-12-05 09:00 · 1 completed", closed_only["reply_to_user"])

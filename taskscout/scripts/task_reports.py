@@ -495,24 +495,44 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
     return result
 
 
+def parse_project_timestamp(value, zone):
+    """Parse a Taskwarrior or ISO timestamp into a local ISO string, or None."""
+    if not isinstance(value, str) or not (raw := value.strip()):
+        return None
+    try:
+        return local_timestamp(raw, zone).isoformat()
+    except ValueError:
+        pass
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=zone or timezone.utc)
+    return parsed.astimezone(zone).isoformat()
+
+
 def projects_report(executable, filters, zone, today, limit=20, stale_days=30, include_records=False, flagged_only=False):
     """Summarize open projects with workload counts, next actions, and health flags."""
+    scoped_project = next((f.split(":", 1)[1] for f in filters if f.startswith("project:")), "")
     open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
-    if not open_rows:
-        return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
-    ready_ids = {
-        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+PENDING", "+READY", "export")
-    }
-    overdue_ids = {
-        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], *REPORTS["overdue"][1])
-    }
-    waiting_ids = {
-        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+WAITING", "export")
-    }
-    open_titles = {row["uuid"]: row["description"] for row in open_rows}
+    all_rows = export_rows(executable, ["rc.context=none", *filters], "export") if scoped_project else []
     glossary_projects = read_glossary(glossary_path()).get("projects", {})
     if not isinstance(glossary_projects, dict):
         glossary_projects = {}
+    has_scoped_history = bool(scoped_project and (all_rows or isinstance(glossary_projects.get(scoped_project), dict)))
+    if not open_rows and not has_scoped_history:
+        return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
+    ready_ids = {
+        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+PENDING", "+READY", "export")
+    } if open_rows else set()
+    overdue_ids = {
+        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], *REPORTS["overdue"][1])
+    } if open_rows else set()
+    waiting_ids = {
+        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+WAITING", "export")
+    } if open_rows else set()
+    open_titles = {row["uuid"]: row["description"] for row in open_rows}
     stale_cutoff = today - timedelta(days=stale_days)
     grouped = {}
     unassigned_count = 0
@@ -521,6 +541,18 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             grouped.setdefault(name, []).append(row)
         else:
             unassigned_count += 1
+    project_history = {}
+    if scoped_project:
+        for row in all_rows:
+            if name := row.get("project"):
+                grouped.setdefault(name, [])
+                hist = project_history.setdefault(name, {"entries": [], "completed_count": 0})
+                if entry := row.get("entry"):
+                    hist["entries"].append(entry)
+                if row.get("status") == "completed":
+                    hist["completed_count"] += 1
+        if not grouped and isinstance(glossary_projects.get(scoped_project), dict):
+            grouped[scoped_project] = []
     summaries = []
     for name, rows in grouped.items():
         ready = sorted(
@@ -551,7 +583,7 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             if latest_day <= stale_cutoff:
                 days_stale = (today - latest_day).days
         flags = []
-        if not ready:
+        if rows and not ready:
             flags.append("no_next_action")
         if blocked_count:
             flags.append("blocked")
@@ -559,7 +591,8 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             flags.append("overdue")
         if days_stale is not None:
             flags.append("stale")
-        if not has_complete_metadata(glossary_projects.get(name)):
+        meta_entry = glossary_projects.get(name)
+        if not has_complete_metadata(meta_entry):
             flags.append("missing_metadata")
         summary = {
             "project": name,
@@ -571,6 +604,20 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             "flags": flags,
             "next_action": task_details(ready[0], zone, open_titles, include_records) if ready else None,
         }
+        if isinstance(meta_entry, dict):
+            if meaning := " ".join((meta_entry.get("meaning") or "").split()):
+                summary["meaning"] = meaning
+            if (intention := meta_entry.get("intention")) in ("finite", "perpetual"):
+                summary["intention"] = intention
+                if intention == "finite" and (finish := " ".join((meta_entry.get("finish_condition") or "").split())):
+                    summary["finish_condition"] = finish
+            if first_obs := parse_project_timestamp(meta_entry.get("first_observed"), zone):
+                summary["first_observed"] = first_obs
+        if scoped_project:
+            hist = project_history.get(name, {"entries": [], "completed_count": 0})
+            summary["completed_count"] = hist["completed_count"]
+            if hist["entries"] and (earliest := parse_project_timestamp(min(hist["entries"]), zone)):
+                summary["earliest_entry"] = earliest
         if days_stale is not None:
             summary["days_stale"] = days_stale
         summaries.append(summary)
@@ -578,13 +625,16 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     if flagged_only:
         summaries = [item for item in summaries if item["flags"]]
     summaries.sort(key=lambda item: (-item["open_count"], -item["overdue_count"], item["project"].casefold(), item["project"]))
-    return {
+    result = {
         "count": len(summaries),
         "total_projects": total_projects,
         "flagged_only": flagged_only,
         "unassigned_count": unassigned_count,
         "projects": summaries[:limit],
     }
+    if scoped_project:
+        result["scoped_project"] = scoped_project
+    return result
 
 
 INSPECT_TIME_FIELDS = ("wait", "scheduled", "due", "until", "entry", "start", "end", "modified")
@@ -1443,6 +1493,7 @@ def render_recent(report, include_details=False):
 def render_projects(report, include_details=False):
     bullets = []
     compact = []
+    scoped = bool(report.get("scoped_project"))
     for item in report["projects"]:
         fields = [f"{item['open_count']} open"]
         if item["overdue_count"]:
@@ -1460,7 +1511,7 @@ def render_projects(report, include_details=False):
             if timing:
                 label_text += f" ({', '.join(timing)})"
             fields.append(label_text)
-        else:
+        elif item["open_count"]:
             reasons = [
                 f"{count} {kind}"
                 for count, kind in ((item["blocked_count"], "blocked"), (item["waiting_count"], "waiting"))
@@ -1473,6 +1524,23 @@ def render_projects(report, include_details=False):
         if "missing_metadata" in flags:
             fields.append("missing metadata")
         bullets.append(f"- {inline_code(item['project'])} — " + " · ".join(fields))
+        if scoped:
+            details = []
+            if meaning := item.get("meaning"):
+                details.append(markdown_text(meaning))
+            if intention := item.get("intention"):
+                if intention == "finite" and (finish := item.get("finish_condition")):
+                    details.append(f"finite (done when: {markdown_text(finish)})")
+                else:
+                    details.append(intention)
+            if earliest := item.get("earliest_entry"):
+                details.append(f"earliest task: {display_date(earliest, 'entry')}")
+            if first_obs := item.get("first_observed"):
+                details.append(f"first observed: {display_date(first_obs, 'entry')}")
+            if completed := item.get("completed_count"):
+                details.append(f"{completed} completed")
+            if details:
+                bullets.append("  - " + " · ".join(details))
         compact.append({
             **item,
             "next_action": compact_task(next_action, include_details) if next_action is not None else None,
