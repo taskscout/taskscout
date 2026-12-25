@@ -117,11 +117,15 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         response["reply_to_user_bullet"] = f"- {confirmation}"
     if helper == WRITE and args[0] not in {"change-recurrence-type", "change-recurrence-interval"}:
         response["project_definition_prompt"] = None
-        definitions = run(PROJECT_METADATA, "pending", key="definitions", expected=dict)
-        if definitions["status"] == "ok":
-            projects = definitions["definitions"]["projects"]
-            if projects:
-                response["project_definition_prompt"] = projects[0]
+        written_task = response.get("task") or {}
+        written_project = written_task.get("project")
+        if written_project and written_task.get("created") is not False:
+            definitions = run(PROJECT_METADATA, "pending", "--project", written_project,
+                              key="definitions", expected=dict)
+            if definitions["status"] == "ok":
+                projects = definitions["definitions"]["projects"]
+                if projects:
+                    response["project_definition_prompt"] = projects[0]
     return response
 
 

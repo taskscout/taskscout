@@ -41,21 +41,21 @@ def has_complete_metadata(entry):
     return intention == "finite" and isinstance(finish, str) and bool(finish.strip())
 
 
-def pending(review=False):
+def pending(review=False, project=None):
     limit = 3 if review else 1
     projects = read_glossary(glossary_path()).get("projects", {})
-    rows = task_rows()
+    rows = task_rows("project.is:" + project) if project else task_rows()
     now = datetime.now(timezone.utc).timestamp()
     first_entries = {}
     for row in rows:
         name = row.get("project")
-        if name and row.get("entry"):
+        if name and (not project or name == project) and row.get("entry"):
             entry_time = row["entry"]
             first_entries[name] = min(first_entries.get(name, entry_time), entry_time)
     candidates = {}
     for row in rows:
         name = row.get("project")
-        if not name or row["status"] not in OPEN_STATUSES:
+        if not name or (project and name != project) or row["status"] not in OPEN_STATUSES:
             continue
         entry = projects.get(name, {})
         if has_complete_metadata(entry):
@@ -224,6 +224,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     pending_parser = commands.add_parser("pending")
     pending_parser.add_argument("--review", action="store_true", help="show up to three definitions")
+    pending_parser.add_argument("--project", help="check only this exact active project")
     save = commands.add_parser("save")
     save.add_argument("name")
     save.add_argument("meaning", nargs="?")
@@ -249,7 +250,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "pending":
-            result = pending(review=args.review)
+            result = pending(review=args.review, project=args.project)
         elif args.command == "save":
             result = update(args.name, meaning=args.meaning,
                             intention=args.intention_override or args.intention,
