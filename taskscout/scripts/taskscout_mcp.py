@@ -24,7 +24,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, update_priority to set, change, or clear priority (H, M, L, or 'clear'), and update_tags to add, remove, or clear tags. Handle all requested task actions before replying. Use find_open then complete with "
+    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, update_priority to set, change, or clear priority (H, M, L, or 'clear'), update_tags to add, remove, or clear tags, and annotate or denotate to add or remove task notes. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting, stopping, or explicitly deleting an existing task, use find_open and then start, stop, or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
     "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts, health flags (no next action, blocked, overdue, stale, missing metadata), next actions, and single-project metadata or origin dates (meaning, intention, earliest task, first observed, completed count), call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
@@ -837,6 +837,34 @@ def update_tags(
     for tag in dict.fromkeys(cleaned_remove):
         args.extend(["--remove-tag", tag])
     return run(WRITE, *args, key="task", expected=dict)
+
+
+@mcp.tool()
+def annotate(
+    uuid: UUID,
+    expected_title: str,
+    note: Annotated[str, Field(min_length=1, description="Note text to attach to the task.")],
+) -> dict:
+    """Add an annotation (note) to one verified open task using its UUID and exact stored title. Preserves all other fields and existing notes; identical notes are idempotent. On success copy reply_to_user."""
+    cleaned = note.strip()
+    if not cleaned:
+        return {"status": "error", "message": "Provide non-empty note text."}
+    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}",
+               "--annotate", cleaned, key="task", expected=dict)
+
+
+@mcp.tool()
+def denotate(
+    uuid: UUID,
+    expected_title: str,
+    note: Annotated[str, Field(min_length=1, description="Exact note text or a unique substring identifying the annotation to remove.")],
+) -> dict:
+    """Remove one matching annotation (note) from a verified open task using its UUID and exact stored title. Preserves all other fields and remaining notes. On success copy reply_to_user."""
+    cleaned = note.strip()
+    if not cleaned:
+        return {"status": "error", "message": "Provide non-empty note text to remove."}
+    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}",
+               "--denotate", cleaned, key="task", expected=dict)
 
 
 @mcp.tool()

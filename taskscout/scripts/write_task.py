@@ -2,6 +2,7 @@
 """Write an ordinary Taskwarrior task, sync, and verify its stored fields."""
 
 import argparse
+from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 from contextlib import ExitStack
 import fcntl
@@ -354,6 +355,8 @@ def main(stack):
                         help="remove all existing tags before applying any --add-tag")
     update.add_argument("--stop", action="store_true",
                         help="clear start time on a started task")
+    update.add_argument("--annotate", help="annotation text to add to the task")
+    update.add_argument("--denotate", help="annotation text or unique substring to remove from the task")
     for command in (add, update):
         for field in ("due", "wait", "scheduled"):
             command.add_argument(f"--{field}", help=DAY_HELP)
@@ -413,6 +416,9 @@ def main(stack):
     add_tags = []
     remove_tags = []
     has_tag_change = False
+    annotate_note = None
+    denotate_note = None
+    has_annotation_change = False
     if args.operation == "modify":
         add_tags = list(dict.fromkeys(tag.strip() for tag in args.add_tag))
         remove_tags = list(dict.fromkeys(tag.strip() for tag in args.remove_tag))
@@ -424,6 +430,17 @@ def main(stack):
         if overlap := sorted(set(add_tags) & set(remove_tags)):
             parser.error("cannot both add and remove tag(s): " + ", ".join(overlap))
         has_tag_change = bool(add_tags or remove_tags or args.clear_tags)
+        if args.annotate is not None:
+            annotate_note = args.annotate.strip()
+            if not annotate_note:
+                parser.error("--annotate requires non-empty text")
+        if args.denotate is not None:
+            denotate_note = args.denotate.strip()
+            if not denotate_note:
+                parser.error("--denotate requires non-empty text")
+        if annotate_note is not None and denotate_note is not None:
+            parser.error("--annotate cannot be combined with --denotate")
+        has_annotation_change = annotate_note is not None or denotate_note is not None
 
     zone = None
     backdated_day = None
@@ -454,7 +471,7 @@ def main(stack):
         if args.operation == "modify":
             if args.start and args.stop:
                 parser.error("--start cannot be combined with --stop")
-            if not expected and not args.start and not args.stop and not has_tag_change:
+            if not expected and not args.start and not args.stop and not has_tag_change and not has_annotation_change:
                 parser.error("specify a field to change or --start/--stop")
             if any(field in expected for field in ("due", "wait", "scheduled")) and not args.expect_title:
                 parser.error("--expect-title is required for timing corrections")
@@ -767,6 +784,34 @@ def main(stack):
     if getattr(args, "stop", False) and row.get("start"):
         write(task_uuid, "stop")
         row = record(task_uuid)
+    already_annotated = False
+    removed_note = None
+    expected_notes = None
+    if has_annotation_change:
+        before_notes = [item.get("description", "") for item in before.get("annotations", ()) if isinstance(item, dict)]
+        if annotate_note is not None:
+            already_annotated = annotate_note in before_notes
+            if not already_annotated:
+                write(task_uuid, "annotate", "--", annotate_note).check_returncode()
+                row = record(task_uuid)
+            expected_notes = Counter(before_notes) if already_annotated else Counter([*before_notes, annotate_note])
+        else:
+            exact = [text for text in before_notes if text == denotate_note]
+            if exact:
+                removed_note = exact[0]
+            else:
+                matches = [text for text in before_notes if denotate_note.casefold() in text.casefold()]
+                if not matches:
+                    raise ValueError("No matching annotation found on this task.")
+                if len(set(matches)) > 1:
+                    raise ValueError("Multiple annotations match; pass a more specific phrase.")
+                removed_note = matches[0]
+            write(task_uuid, "denotate", "--", removed_note).check_returncode()
+            row = record(task_uuid)
+            expected_notes = Counter(before_notes) - Counter([removed_note])
+        after_notes = [item.get("description", "") for item in row.get("annotations", ()) if isinstance(item, dict)]
+        if Counter(after_notes) != expected_notes:
+            raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     if (
         row["status"] not in OPEN
         or not fields(row, expected)
@@ -777,15 +822,30 @@ def main(stack):
     if args.operation == "add":
         row["created"] = True
     action = "Added" if args.operation == "add" else "Updated"
+    extra_labels = []
+    if annotate_note is not None:
+        escaped_note = re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", annotate_note)
+        extra_labels.append(f"note: {escaped_note}")
+    elif removed_note is not None:
+        escaped_note = re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", removed_note)
+        if not expected and not has_tag_change and not args.start and not args.stop:
+            extra_labels.append(escaped_note)
+        else:
+            extra_labels.append(f"removed note: {escaped_note}")
     if args.operation == "modify" and not expected and not has_tag_change:
         if args.start:
             action = "Already started" if before.get("start") else "Started"
         elif args.stop:
             action = "Stopped" if before.get("start") else "Already stopped"
+        elif annotate_note is not None:
+            action = "Already annotated" if already_annotated else "Annotated"
+        elif removed_note is not None:
+            action = "Removed note from"
     print_verified(row, action, zone, date_only=date_only,
                    show_project=(args.operation == "modify" and args.project is not None),
                    show_priority=(args.operation == "modify" and args.priority is not None),
-                   show_tags=(args.operation == "modify" and has_tag_change))
+                   show_tags=(args.operation == "modify" and has_tag_change),
+                   extra_labels=extra_labels)
 
 
 if __name__ == "__main__":
