@@ -132,6 +132,20 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             MCP.WRITE, "unlink-dependency", str(uid), str(prereq),
         ))
 
+    def test_annotate_and_denotate_forward_and_validate(self):
+        uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        with patch.object(MCP, "run", return_value={"status": "ok"}) as mocked:
+            MCP.annotate(uid, "Pay St Luke’s", "  Account #12345  ")
+            MCP.denotate(uid, "Pay St Luke’s", "  Account  ")
+        self.assertEqual(mocked.call_args_list[0].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=Pay St Luke’s", "--annotate", "Account #12345",
+        ))
+        self.assertEqual(mocked.call_args_list[1].args, (
+            MCP.WRITE, "modify", str(uid), "--expect-title=Pay St Luke’s", "--denotate", "Account",
+        ))
+        self.assertEqual(MCP.annotate(uid, "Pay St Luke’s", "   ")["status"], "error")
+        self.assertEqual(MCP.denotate(uid, "Pay St Luke’s", "   ")["status"], "error")
+
     def test_complete_forwards_optional_completed_date_and_requires_timezone(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
         with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
@@ -1292,3 +1306,73 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             *reporter, "query", "--render-report", "--filter=", "--search=book",
         ))
         self.assertEqual([t["description"] for t in search_only["tasks"]], ["Read book"])
+
+    def test_annotate_and_denotate_preserve_fields_and_handle_matches(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        added = json.loads(self.run_command(
+            *writer, "add", "--project", "church", "--priority", "H",
+            "--timezone", "America/Boise", "--due", "2027-01-10",
+            "--", "Pay St Luke’s",
+        ))
+        uid = added["uuid"]
+
+        first = json.loads(self.run_command(
+            *writer, "modify", uid, "--expect-title", "Pay St Luke’s",
+            "--annotate", "Account #12345",
+        ))
+        self.assertEqual(first["confirmation"], "Annotated *Pay St Luke’s* — note: Account #12345.")
+        self.assertEqual(first["project"], "church")
+        self.assertEqual(first["priority"], "H")
+        self.assertEqual([n["description"] for n in first["annotations"]], ["Account #12345"])
+
+        repeat = json.loads(self.run_command(
+            *writer, "modify", uid, "--expect-title", "Pay St Luke’s",
+            "--annotate", "Account #12345",
+        ))
+        self.assertEqual(repeat["confirmation"], "Already annotated *Pay St Luke’s* — note: Account #12345.")
+        self.assertEqual([n["description"] for n in repeat["annotations"]], ["Account #12345"])
+
+        second = json.loads(self.run_command(
+            *writer, "modify", uid, "--expect-title", "Pay St Luke’s",
+            "--annotate", "Account billing code: 99",
+        ))
+        self.assertEqual(
+            [n["description"] for n in second["annotations"]],
+            ["Account #12345", "Account billing code: 99"],
+        )
+
+        ambiguous = subprocess.run(
+            [*writer, "modify", uid, "--expect-title", "Pay St Luke’s", "--denotate", "Account"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(ambiguous.returncode, 0)
+        self.assertIn("Multiple annotations match", ambiguous.stderr)
+
+        missing = subprocess.run(
+            [*writer, "modify", uid, "--expect-title", "Pay St Luke’s", "--denotate", "nonexistent"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("No matching annotation found", missing.stderr)
+
+        removed = json.loads(self.run_command(
+            *writer, "modify", uid, "--expect-title", "Pay St Luke’s",
+            "--denotate", "billing code",
+        ))
+        self.assertEqual(removed["confirmation"], "Removed note from *Pay St Luke’s* — Account billing code: 99.")
+        self.assertEqual([n["description"] for n in removed["annotations"]], ["Account #12345"])
+        self.assertEqual(removed["project"], "church")
+        self.assertEqual(removed["priority"], "H")
+
+        inspected = json.loads(self.run_command(
+            sys.executable, str(SCRIPTS / "task_reports.py"), "inspect", "--render-report", "--uuid", uid,
+        ))
+        self.assertIn("Note (", inspected["reply_to_user"])
+        self.assertIn(r"Account \#12345", inspected["reply_to_user"])
+        self.assertNotIn("Account billing code: 99", inspected["reply_to_user"])
+
+        wrong_title = subprocess.run(
+            [*writer, "modify", uid, "--expect-title", "Wrong title", "--annotate", "Should fail"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(wrong_title.returncode, 0)
