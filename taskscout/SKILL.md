@@ -36,7 +36,7 @@ Syntax: `task [<filter>] <operation> [<modifiers>]`. On `add`, put fields before
 
 ## Create, update and complete tasks
 
-Create only when a new entry is requested or clearly implied. Use supplied information, leaving omitted timing, priority and other optional fields unset. Ask only when necessary to resolve an ambiguity. For an undated task or “Remind me to buy stamps”, use `add`. For dates or dependencies, use `add_with_details`. A returned `created:false` means an existing matching task. Do not create a duplicate.
+Create only when a new entry is requested or clearly implied. Use supplied information, leaving omitted timing, priority and other optional fields unset. Ask only when necessary to resolve an ambiguity. For an undated task or “Remind me to buy stamps”, use `add`. For dates, priority or dependencies, use `add_with_details`. Use `update_priority` (`H`, `M`, `L`, or `'clear'`) to set or clear priority on an open task. A returned `created:false` means an existing matching task. Do not create a duplicate.
 
 ### Titles and labels
 
@@ -90,7 +90,7 @@ Use the user's local day and scope. Reports are read-only. Copy the complete `re
 - Inspect one task: `inspect` with `uuid` or `title` (and `include_closed=true` for completed/deleted). CLI `task_reports.py inspect --uuid UUID|--title PHRASE --render-report`. Copy `reply_to_user`.
 - Dependency diagnostics: `dependencies` with optional `uuid`/`title` (one task's prerequisite chain and unlocks) or `project` (biggest blockers, cycles, dangling links), `limit` default 10. CLI `task_reports.py dependencies [--uuid UUID|--title PHRASE|--project NAME] --render-report`. Copy `reply_to_user`.
 - Hygiene audit: `hygiene` (read-only) for due-soon unscheduled tasks, scheduled tasks without deadlines, unassigned tasks, stale tasks, and exact duplicates, optionally scoped by `project`, `due_days` (default 7), `stale_days` (default 30), and `limit` (default 10). CLI `task_reports.py hygiene [--project NAME] --render-report`. Copy `reply_to_user`.
-- Filtered tasks: `query` with a Taskwarrior filter (e.g. `project:home`, `+WAITING`, `+BLOCKED`, `project:`) and/or case-insensitive `search` keywords, `limit` default 20; defaults to open tasks unless a status filter is given. CLI `task_reports.py query --filter FILTER --search TEXT --render-report`. Copy `reply_to_user`.
+- Filtered tasks: `query` with a Taskwarrior filter (e.g. `project:home`, `+WAITING`, `+BLOCKED`, `project:`, `priority:H`) and/or case-insensitive `search` keywords (use `query`, not `find_open`, for topic lists like “What X tasks remain?”), `limit` default 20; defaults to open tasks unless a status filter is given. CLI `task_reports.py query --filter FILTER --search TEXT --render-report`. Copy `reply_to_user`.
 - Recent activity: `recent` with `days` (default 7, 1 for today), optional `project`/`tags`, `limit` default 20. CLI `task_reports.py recent --days N --render-report`. Copy `reply_to_user`.
 - Projects summary: `projects` with optional `project`, `limit` default 20. CLI `task_reports.py projects --render-report`. Copy `reply_to_user`.
 - History/burndown/progress and weekly review: follow [report details](references/report-details.md) for exact tool sequence, time scope, chart response and project-closeout rules.

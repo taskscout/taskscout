@@ -23,7 +23,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task. Handle all requested task actions before replying. Use find_open then complete with "
+    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, and update_priority to set, change, or clear priority (H, M, L, or 'clear'). Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
     "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
@@ -491,6 +491,7 @@ def add_undated(
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    priority: Literal["H", "M", "L", ""] = "",
 ) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
@@ -506,6 +507,8 @@ def add_undated(
     args = ["--no-auto-labels"] if no_auto_labels else []
     if project:
         args.extend(["--project", project])
+    if priority:
+        args.extend(["--priority", priority])
     for label in labels or []:
         args.extend(["--labels", label])
     return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
@@ -522,6 +525,7 @@ def ensure_rolling_reminder(
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
     reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date to hide/defer the first occurrence until that date.")] = "",
     reminder_time: str = "",
+    priority: Literal["H", "M", "L", ""] = "",
 ) -> dict:
     """Ensure a reminder with a maximum gap measured from completion.
 
@@ -534,7 +538,7 @@ def ensure_rolling_reminder(
     """
     return ensure_recurring_reminder(
         title, iter, "chained", first_due_date, first_due_time, no_auto_labels, labels, project,
-        reminder_date, reminder_time,
+        reminder_date, reminder_time, priority,
     )
 
 
@@ -550,6 +554,7 @@ def ensure_recurring_reminder(
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
     reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date (hides/defers the first occurrence until this date, e.g. 'every September 1st' with an October deadline).")] = "",
     reminder_time: str = "",
+    priority: Literal["H", "M", "L", ""] = "",
 ) -> dict:
     """Check for an active recurring reminder, then create and verify it if missing.
 
@@ -592,6 +597,8 @@ def ensure_recurring_reminder(
         args.append("--no-auto-labels")
     if project:
         args.extend(["--project", project])
+    if priority:
+        args.extend(["--priority", priority])
     for label in labels or []:
         args.extend(["--labels", label])
     response = run(WRITE, "add", *args, "--", title, key="task", expected=dict)
@@ -680,8 +687,9 @@ def add_with_details(
     scheduled_date: Annotated[str, Field(description="Taskwarrior scheduled date (planned work date, not wait).")] = "",
     scheduled_time: Annotated[str, Field(description="Planned local start time in 24-hour format.")] = "",
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    priority: Literal["H", "M", "L", ""] = "",
 ) -> dict:
-    """Add, sync, and verify a task with a deadline, wait/reminder, planned start, or prerequisite.
+    """Add, sync, and verify a task with a deadline, wait/reminder, planned start, priority, or prerequisite.
 
     Use only for a new task. deadline_date sets due, reminder_date sets Taskwarrior's wait field (hides/defers until date), and scheduled_date sets scheduled. Pass project only when the user explicitly names one; otherwise when this tool returns needs_labels, choose fitting
     names and call it again with labels, using [] if none fit. Set no_auto_labels
@@ -715,6 +723,8 @@ def add_with_details(
         return selection
     if project:
         args.extend(["--project", project])
+    if priority:
+        args.extend(["--priority", priority])
     for flag, value in (
         ("--due", deadline_date), ("--due-time", deadline_time),
         ("--wait", reminder_date), ("--wait-time", reminder_time),
@@ -781,8 +791,20 @@ def update_project(
 
 
 @mcp.tool()
+def update_priority(
+    uuid: UUID,
+    expected_title: str,
+    priority: Annotated[Literal["H", "M", "L", "clear"], Field(description="Taskwarrior priority (H, M, L) or 'clear' to remove it.")],
+) -> dict:
+    """Set, change, or clear the priority on one verified open task (ordinary or iterative) using its UUID and exact stored title. Preserves all other fields. On success copy reply_to_user."""
+    value = "clear" if priority == "clear" else priority
+    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", f"--priority={value}",
+               key="task", expected=dict)
+
+
+@mcp.tool()
 def find_open(title: str) -> dict:
-    """Look up an existing task to answer a question about that specific task (e.g. when it is due, its status, project, tags, or recurrence) or before starting, deleting, completing, renaming, or linking it. Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
+    """Look up an existing task to answer a question about that specific task (e.g. when it is due, its status, project, tags, or recurrence) or before starting, deleting, completing, renaming, or linking it. For topic lists or 'what X tasks remain?', use query instead. Sync and find open tasks, including active recurring occurrences. Search by the action phrase when known. Before writing, verify that the description and any relevant dates fit what the user did. A single topic match is insufficient when its action is unclear. A missing match never triggers an add."""
     result = run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {
