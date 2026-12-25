@@ -146,6 +146,22 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         self.assertEqual(MCP.annotate(uid, "Pay St Luke’s", "   ")["status"], "error")
         self.assertEqual(MCP.denotate(uid, "Pay St Luke’s", "   ")["status"], "error")
 
+    def test_add_and_add_with_details_forward_and_validate_note(self):
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
+             patch.object(MCP, "label_choices", return_value={"status": "ok", "enabled": False}), \
+             patch.object(MCP, "run", return_value={"status": "ok"}) as mocked:
+            MCP.add_undated("Check tax portal", note="  https://irs.gov/portal  ")
+            MCP.add_with_details("Pay St Luke’s", deadline_date="today", project="church", note="  Account #12345  ")
+        self.assertEqual(mocked.call_args_list[0].args, (
+            MCP.WRITE, "add", "--annotate", "https://irs.gov/portal", "--", "Check tax portal",
+        ))
+        self.assertEqual(mocked.call_args_list[1].args, (
+            MCP.WRITE, "add", "--timezone", "America/Boise", "--project", "church",
+            "--annotate", "Account #12345", "--due", "today", "--", "Pay St Luke’s",
+        ))
+        self.assertEqual(MCP.add_undated("Check tax portal", note="   ")["status"], "error")
+        self.assertEqual(MCP.add_with_details("Pay St Luke’s", deadline_date="today", note="   ")["status"], "error")
+
     def test_complete_forwards_optional_completed_date_and_requires_timezone(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
         with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
@@ -1376,3 +1392,36 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True,
         )
         self.assertNotEqual(wrong_title.returncode, 0)
+
+    def test_add_with_annotate_persists_and_verifies_idempotency(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        added = json.loads(self.run_command(
+            *writer, "add", "--project", "church", "--timezone", "America/Boise",
+            "--due", "2027-01-10", "--annotate", "https://billing.example.com",
+            "--", "Check billing portal",
+        ))
+        self.assertTrue(added["created"])
+        self.assertEqual(
+            added["confirmation"],
+            "Added *Check billing portal* — note: https://billing.example.com; project: `church`; due: 2027-01-10.",
+        )
+        self.assertEqual([n["description"] for n in added["annotations"]], ["https://billing.example.com"])
+
+        repeat = json.loads(self.run_command(
+            *writer, "add", "--project", "church", "--timezone", "America/Boise",
+            "--due", "2027-01-10", "--annotate", "https://billing.example.com",
+            "--", "Check billing portal",
+        ))
+        self.assertFalse(repeat["created"])
+        self.assertEqual(
+            repeat["confirmation"],
+            "Found existing task *Check billing portal* — note: https://billing.example.com; project: `church`; due: 2027-01-10.",
+        )
+
+        different_note = subprocess.run(
+            [*writer, "add", "--project", "church", "--timezone", "America/Boise",
+             "--due", "2027-01-10", "--annotate", "https://other.example.com",
+             "--", "Check billing portal"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(different_note.returncode, 0)

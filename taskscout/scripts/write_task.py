@@ -291,6 +291,14 @@ def resolve_completion_date(day_text, timezone_name):
     return zone, target, end_ts
 
 
+def task_notes(row):
+    return [item.get("description", "") for item in row.get("annotations", ()) if isinstance(item, dict)]
+
+
+def escape_note(text):
+    return re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", text)
+
+
 def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, show_tags=False, extra_labels=()):
     timing = verified_timing(row, zone)
     labels = list(extra_labels)
@@ -355,7 +363,6 @@ def main(stack):
                         help="remove all existing tags before applying any --add-tag")
     update.add_argument("--stop", action="store_true",
                         help="clear start time on a started task")
-    update.add_argument("--annotate", help="annotation text to add to the task")
     update.add_argument("--denotate", help="annotation text or unique substring to remove from the task")
     for command in (add, update):
         for field in ("due", "wait", "scheduled"):
@@ -365,6 +372,7 @@ def main(stack):
         command.add_argument("--project")
         command.add_argument("--priority", help="Taskwarrior priority (H, M, L, or clear on modify)")
         command.add_argument("--start", action="store_true")
+        command.add_argument("--annotate", help="annotation text to add to the task")
     correction = commands.add_parser("change-recurrence-type")
     correction.add_argument("uuid", type=UUID)
     correction.add_argument("recurrence_type", choices=("chained", "fixed", "fixed+"))
@@ -418,7 +426,10 @@ def main(stack):
     has_tag_change = False
     annotate_note = None
     denotate_note = None
-    has_annotation_change = False
+    if args.operation in ("add", "modify") and args.annotate is not None:
+        annotate_note = args.annotate.strip()
+        if not annotate_note:
+            parser.error("--annotate requires non-empty text")
     if args.operation == "modify":
         add_tags = list(dict.fromkeys(tag.strip() for tag in args.add_tag))
         remove_tags = list(dict.fromkeys(tag.strip() for tag in args.remove_tag))
@@ -430,17 +441,13 @@ def main(stack):
         if overlap := sorted(set(add_tags) & set(remove_tags)):
             parser.error("cannot both add and remove tag(s): " + ", ".join(overlap))
         has_tag_change = bool(add_tags or remove_tags or args.clear_tags)
-        if args.annotate is not None:
-            annotate_note = args.annotate.strip()
-            if not annotate_note:
-                parser.error("--annotate requires non-empty text")
         if args.denotate is not None:
             denotate_note = args.denotate.strip()
             if not denotate_note:
                 parser.error("--denotate requires non-empty text")
         if annotate_note is not None and denotate_note is not None:
             parser.error("--annotate cannot be combined with --denotate")
-        has_annotation_change = annotate_note is not None or denotate_note is not None
+    has_annotation_change = annotate_note is not None or denotate_note is not None
 
     zone = None
     backdated_day = None
@@ -560,12 +567,15 @@ def main(stack):
             if any(alias_key(words(row["description"]), aliases) == key for row in open_tasks):
                 raise ValueError("A matching registration task is already open. Look up the existing task before adding another.")
         if existing:
+            existing_notes = task_notes(existing[0]) if len(existing) == 1 else []
             if (
                 len(existing) == 1
                 and fields(existing[0], expected)
                 and (not args.start or existing[0].get("start"))
+                and (annotate_note is None or annotate_note in existing_notes)
             ):
-                print_verified({**existing[0], "created": False}, "Found existing task", zone, date_only=date_only)
+                extra = [f"note: {escape_note(annotate_note)}"] if annotate_note is not None else ()
+                print_verified({**existing[0], "created": False}, "Found existing task", zone, date_only=date_only, extra_labels=extra)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
         if cadence:
@@ -788,7 +798,7 @@ def main(stack):
     removed_note = None
     expected_notes = None
     if has_annotation_change:
-        before_notes = [item.get("description", "") for item in before.get("annotations", ()) if isinstance(item, dict)]
+        before_notes = [] if args.operation == "add" else task_notes(before)
         if annotate_note is not None:
             already_annotated = annotate_note in before_notes
             if not already_annotated:
@@ -809,7 +819,7 @@ def main(stack):
             write(task_uuid, "denotate", "--", removed_note).check_returncode()
             row = record(task_uuid)
             expected_notes = Counter(before_notes) - Counter([removed_note])
-        after_notes = [item.get("description", "") for item in row.get("annotations", ()) if isinstance(item, dict)]
+        after_notes = task_notes(row)
         if Counter(after_notes) != expected_notes:
             raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     if (
@@ -824,10 +834,9 @@ def main(stack):
     action = "Added" if args.operation == "add" else "Updated"
     extra_labels = []
     if annotate_note is not None:
-        escaped_note = re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", annotate_note)
-        extra_labels.append(f"note: {escaped_note}")
+        extra_labels.append(f"note: {escape_note(annotate_note)}")
     elif removed_note is not None:
-        escaped_note = re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", removed_note)
+        escaped_note = escape_note(removed_note)
         if not expected and not has_tag_change and not args.start and not args.stop:
             extra_labels.append(escaped_note)
         else:

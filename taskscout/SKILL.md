@@ -36,7 +36,7 @@ Syntax: `task [<filter>] <operation> [<modifiers>]`. On `add`, put fields before
 
 ## Create, update and complete tasks
 
-Create only when a new entry is requested or clearly implied. Use supplied information, leaving omitted timing, priority and other optional fields unset. Ask only when necessary to resolve an ambiguity. For an undated task or “Remind me to buy stamps”, use `add`. For dates, priority or dependencies, use `add_with_details`. Use `update_priority` (`H`, `M`, `L`, or `'clear'`) to set or clear priority on an open task, and `annotate` or `denotate` (with verified UUID and `expected_title`) to add or remove task notes. A returned `created:false` means an existing matching task. Do not create a duplicate.
+Create only when a new entry is requested or clearly implied. Use supplied information, leaving omitted timing, priority and other optional fields unset. Ask only when necessary to resolve an ambiguity. For an undated task or “Remind me to buy stamps”, use `add`. For dates, priority or dependencies, use `add_with_details`. Use `update_priority` (`H`, `M`, `L`, or `'clear'`) to set or clear priority on an open task, and `annotate` or `denotate` (with verified UUID and `expected_title`) to add or remove task notes. When extra details (such as a URL, reference ID, or context note) do not fit cleanly in the concise title, store them via `note` on `add`/`add_with_details` or `annotate` on an existing task; show annotations only when specifically inspecting a task (`inspect`). A returned `created:false` means an existing matching task. Do not create a duplicate.
 
 ### Titles and labels
 
