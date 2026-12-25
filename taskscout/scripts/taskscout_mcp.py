@@ -405,7 +405,7 @@ def hygiene(
     limit: PositiveInt = 10,
     include_details: bool = False,
 ) -> dict:
-    """Audit open tasks for hygiene issues without modifying anything: due soon without scheduled work, scheduled without a deadline, missing project, stale untouched tasks, and exact duplicate titles. Pass project to scope. Copy reply_to_user. Set include_details for extra task metadata."""
+    """Audit open tasks for hygiene issues without modifying anything: due soon without scheduled work, scheduled without a deadline, missing project (with read-only project suggestions), stale untouched tasks, and exact duplicate titles. Pass project to scope. Copy reply_to_user. Set include_details for extra task metadata."""
     args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit)]
     if proj := project.strip():
         args.extend(["--project", proj])
