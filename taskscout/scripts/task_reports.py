@@ -884,6 +884,74 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
     }
 
 
+def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, limit=10, include_records=False):
+    """Audit open tasks for planning gaps, missing projects, staleness, and duplicates."""
+    open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
+    due_cutoff = today + timedelta(days=due_days)
+    stale_cutoff = today - timedelta(days=stale_days)
+    scoped_project = next((f.split(":", 1)[1] for f in filters if f.startswith("project:")), "")
+
+    def details(row, **extra):
+        item = task_details(row, zone, {}, include_records)
+        if extra:
+            item.update(extra)
+        return item
+
+    due_unscheduled = []
+    scheduled_undated = []
+    no_project = []
+    stale = []
+    by_title = {}
+    for row in open_rows:
+        has_due = bool(row.get("due"))
+        has_scheduled = bool(row.get("scheduled"))
+        if has_due and not has_scheduled and local_timestamp(row["due"], zone).date() <= due_cutoff:
+            due_unscheduled.append(row)
+        if has_scheduled and not has_due:
+            scheduled_undated.append(row)
+        if not scoped_project and not row.get("project"):
+            no_project.append(row)
+        if row.get("status") != "waiting" and (touched := row.get("modified") or row.get("entry")):
+            touched_day = local_timestamp(touched, zone).date()
+            if touched_day <= stale_cutoff:
+                stale.append((touched, (today - touched_day).days, row))
+        norm = " ".join(row["description"].casefold().split())
+        by_title.setdefault(norm, []).append(row)
+
+    due_unscheduled.sort(key=lambda r: (r["due"], r["description"].casefold(), r["uuid"]))
+    scheduled_undated.sort(key=lambda r: (r["scheduled"], r["description"].casefold(), r["uuid"]))
+    no_project.sort(key=lambda r: (-float(r.get("urgency", 0)), r["description"].casefold(), r["uuid"]))
+    stale.sort(key=lambda item: (item[0], item[2]["description"].casefold(), item[2]["uuid"]))
+    duplicates = [
+        {
+            "title": group[0]["description"],
+            "count": len(group),
+            "tasks": [details(r) for r in sorted(group, key=lambda r: (r.get("entry", ""), r["uuid"]))],
+        }
+        for group in sorted(
+            (g for g in by_title.values() if len(g) >= 2),
+            key=lambda g: (-len(g), g[0]["description"].casefold()),
+        )
+    ]
+    return {
+        "project": scoped_project,
+        "due_days": due_days,
+        "stale_days": stale_days,
+        "counts": {
+            "due_unscheduled": len(due_unscheduled),
+            "scheduled_undated": len(scheduled_undated),
+            "no_project": len(no_project),
+            "stale": len(stale),
+            "duplicates": len(duplicates),
+        },
+        "due_unscheduled": [details(r) for r in due_unscheduled[:limit]],
+        "scheduled_undated": [details(r) for r in scheduled_undated[:limit]],
+        "no_project": [details(r) for r in no_project[:limit]],
+        "stale": [details(r, days_stale=days) for _, days, r in stale[:limit]],
+        "duplicates": duplicates[:limit],
+    }
+
+
 def read_reports(executable, args):
     filters = task_filters(args)
     zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
@@ -911,6 +979,11 @@ def read_reports(executable, args):
         return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
     if args.mode == "projects":
         return projects_report(executable, filters, zone, args.limit, args.task_records)
+    if args.mode == "hygiene":
+        return hygiene_report(
+            executable, filters, zone, today,
+            due_days=args.days, stale_days=args.stale_days, limit=args.limit, include_records=args.task_records,
+        )
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days, args.task_records)
     choice = configured_wip_choice(args.wip_limit) if args.mode in ("weekly", "finish", "next") else None
@@ -1007,7 +1080,7 @@ def display_date(value, field):
     return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
 
 
-def task_bullet(row, *, dates=False, age=False, meta=False, event=False):
+def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=False):
     fields = []
     if meta:
         if (status := row.get("status")) == "waiting" or (not event and status in {"completed", "deleted"}):
@@ -1021,6 +1094,9 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False):
     if age:
         days = row["days_in_progress"]
         fields.append(f"in progress: {days} {'day' if days == 1 else 'days'}")
+    if stale and "days_stale" in row:
+        days = row["days_stale"]
+        fields.append(f"untouched: {days} {'day' if days == 1 else 'days'}")
     if event and (when := row.get("event_time")):
         fields.append(f"{row['event_label']}: {display_date(when, row['event_field'])}")
     if dates:
@@ -1389,6 +1465,45 @@ def render_dependencies(report, include_details=False):
     }
 
 
+def render_hygiene(report, include_details=False):
+    """Render the open-task hygiene audit into concise Markdown."""
+    sections = []
+    counts = report["counts"]
+    compact_report = {
+        "project": report["project"],
+        "due_days": report["due_days"],
+        "stale_days": report["stale_days"],
+        "counts": counts,
+    }
+    specs = (
+        ("due_unscheduled", "Due soon without scheduled work", False),
+        ("scheduled_undated", "Scheduled without a deadline", False),
+        ("no_project", "Unassigned (no project)", False),
+        ("stale", f"Stale ({report['stale_days']}+ days untouched)", True),
+    )
+    for key, heading, is_stale in specs:
+        items = report[key]
+        compact_report[key] = [compact_task(row, include_details) for row in items]
+        if items:
+            bullets = [task_bullet(row, dates=True, meta=True, stale=is_stale) for row in items]
+            if hidden := counts[key] - len(items):
+                bullets.append(f"- ... and {hidden} more")
+            sections.append(section(heading, bullets))
+    dups = report["duplicates"]
+    compact_report["duplicates"] = [
+        {"title": g["title"], "count": g["count"], "tasks": [compact_task(t, include_details) for t in g["tasks"]]}
+        for g in dups
+    ]
+    if dups:
+        dup_bullets = [f"- *{markdown_text(g['title'])}* ({g['count']} open)" for g in dups]
+        if hidden := counts["duplicates"] - len(dups):
+            dup_bullets.append(f"- ... and {hidden} more")
+        sections.append(section("Possible duplicates", dup_bullets))
+    scope_note = f" in {inline_code(report['project'])}" if report["project"] else ""
+    compact_report["reply_to_user"] = report_text(sections, f"No hygiene issues found{scope_note}.")
+    return compact_report
+
+
 def render_report(mode, report, include_details, selected_reports=None):
     if mode == "agenda":
         dates = bool(selected_reports and "overdue" in selected_reports
@@ -1415,6 +1530,8 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_inspect(report, include_details)
     elif mode == "dependencies":
         result = render_dependencies(report, include_details)
+    elif mode == "hygiene":
+        result = render_hygiene(report, include_details)
     else:
         return report
     return result
@@ -1422,7 +1539,7 @@ def render_report(mode, report, include_details, selected_reports=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "inspect", "dependencies", "set-wip-limit"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "inspect", "dependencies", "hygiene", "set-wip-limit"))
     parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
     parser.add_argument("--search", default="", help="case-insensitive text search across description, project, tags, and annotations")
     parser.add_argument("--uuid", default=None, help="task UUID for inspect")
@@ -1443,7 +1560,8 @@ def main():
     parser.add_argument("--someday-tag", type=label, default=os.environ.get("TASKSCOUT_SOMEDAY_TAG"),
                         help="existing tag for Someday/Maybe")
     parser.add_argument("--days", type=int, choices=range(366), default=None,
-                        metavar="0–365", help="days ahead for deadline reports or back for recent activity")
+                        metavar="0–365", help="days ahead for deadline/hygiene reports or back for recent activity")
+    parser.add_argument("--stale-days", type=int, default=30, help="untouched days threshold for hygiene")
     parser.add_argument("--wip-limit", type=wip_choice,
                         help="positive work-in-progress limit or unlimited")
     args = parser.parse_args()
@@ -1453,14 +1571,16 @@ def main():
         if args.mode == "next":
             args.summary = True
     if args.days is None:
-        args.days = 7 if args.mode == "recent" else 0
+        args.days = 7 if args.mode in {"recent", "hygiene"} else 0
     if args.mode == "recent" and args.days < 1:
         parser.error("--days must be at least 1 for recent")
+    if args.stale_days < 1:
+        parser.error("--stale-days must be at least 1")
     if args.limit is None:
         args.limit = (
             AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None
             else 20 if args.mode in {"query", "recent", "projects"}
-            else 10 if args.mode == "dependencies"
+            else 10 if args.mode in {"dependencies", "hygiene"}
             else 5
         )
     if args.limit < 1:

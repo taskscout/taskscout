@@ -25,7 +25,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
-    "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. "
+    "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
@@ -282,6 +282,7 @@ def save_project_metadata(name: str, meaning: str | None = None,
                           finish_condition: str | None = None) -> dict:
     """Save metadata for an exact existing Taskwarrior project.
 
+    For a brand-new project, add or move a task with project=<name> first.
     Use finite or perpetual as the intention label in replies. Clarify whether
     a project described as ongoing has an intended finish condition.
 
@@ -388,6 +389,21 @@ def dependencies(
     elif proj := project.strip():
         args.extend(["--project", proj])
     return rendered_report("dependencies", *args, include_details=include_details)
+
+
+@mcp.tool()
+def hygiene(
+    project: str = "",
+    due_days: Annotated[int, Field(ge=0, le=90)] = 7,
+    stale_days: Annotated[int, Field(ge=1, le=365)] = 30,
+    limit: PositiveInt = 10,
+    include_details: bool = False,
+) -> dict:
+    """Audit open tasks for hygiene issues without modifying anything: due soon without scheduled work, scheduled without a deadline, missing project, stale untouched tasks, and exact duplicate titles. Pass project to scope. Copy reply_to_user. Set include_details for extra task metadata."""
+    args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit)]
+    if proj := project.strip():
+        args.extend(["--project", proj])
+    return rendered_report("hygiene", *args, include_details=include_details)
 
 
 @mcp.tool()
