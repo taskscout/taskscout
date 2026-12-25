@@ -237,6 +237,27 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         self.assertIn("**Dangling links**", rendered["reply_to_user"])
         self.assertIn(u_miss, rendered["reply_to_user"])
 
+    def test_hygiene_forwards_scope_thresholds_limit_and_details(self):
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            MCP.hygiene()
+            MCP.hygiene(project="  home ", due_days=14, stale_days=45, limit=3, include_details=True)
+        self.assertEqual(
+            mocked.call_args_list[0].args,
+            ("hygiene", "--days", "7", "--stale-days", "30", "--limit", "10"),
+        )
+        self.assertEqual(mocked.call_args_list[0].kwargs, {"include_details": False})
+        self.assertEqual(
+            mocked.call_args_list[1].args,
+            ("hygiene", "--days", "14", "--stale-days", "45", "--limit", "3", "--project", "home"),
+        )
+        self.assertEqual(mocked.call_args_list[1].kwargs, {"include_details": True})
+
+        import project_metadata as PM
+        with patch.object(PM, "task_rows", return_value=[]):
+            with self.assertRaises(ValueError) as ctx:
+                PM.update("gridscout", meaning="Open-source software products", intention="perpetual")
+        self.assertIn("Add or move a task with project='gridscout' first", str(ctx.exception))
+
     def test_update_project_and_explicit_new_project_adds_forward_project(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
         glossary = {"status": "ok", "enabled": True, "projects": [{"name": "finance", "meaning": ""}], "tags": []}
@@ -729,3 +750,51 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         clean = json.loads(self.run_command(*deps_cmd, "--project", "clean"))
         self.assertEqual(clean["blocker_count"], 0)
         self.assertEqual(clean["reply_to_user"], "No open dependencies, cycles, or dangling links in `clean`.")
+
+    def test_hygiene_report_audits_missing_dates_unassigned_stale_and_duplicates(self):
+        self.run_command("task", "add", "project:home", "due:tomorrow", "--", "Pay utility bill")
+        self.run_command("task", "add", "project:home", "scheduled:tomorrow", "--", "Paint porch")
+        self.run_command("task", "add", "due:2099-01-01", "--", "Unassigned future item")
+        subprocess.run(
+            ["task", "import", "-"],
+            input=json.dumps([{
+                "uuid": "11111111-1111-4111-8111-111111111119",
+                "description": "Old backlog chore",
+                "project": "home",
+                "status": "pending",
+                "entry": "20200101T120000Z",
+                "modified": "20200101T120000Z",
+            }]),
+            env=self.env, text=True, check=True, capture_output=True,
+        )
+        self.run_command("task", "add", "project:home", "--", "Check smoke alarm")
+        self.run_command("task", "add", "project:work", "--", "check  smoke alarm")
+        self.run_command("task", "add", "project:clean", "due:2099-01-01", "scheduled:2098-12-20", "--", "Well planned")
+
+        hygiene_cmd = (sys.executable, str(SCRIPTS / "task_reports.py"), "hygiene", "--render-report")
+        full = json.loads(self.run_command(*hygiene_cmd, "--limit", "5"))
+        self.assertEqual(full["counts"]["due_unscheduled"], 1)
+        self.assertEqual(full["counts"]["scheduled_undated"], 1)
+        self.assertEqual(full["counts"]["no_project"], 1)
+        self.assertEqual(full["counts"]["stale"], 1)
+        self.assertEqual(full["counts"]["duplicates"], 1)
+        reply = full["reply_to_user"]
+        self.assertIn("**Due soon without scheduled work**", reply)
+        self.assertIn("Pay utility bill", reply)
+        self.assertIn("**Scheduled without a deadline**", reply)
+        self.assertIn("Paint porch", reply)
+        self.assertIn("**Unassigned (no project)**", reply)
+        self.assertIn("Unassigned future item", reply)
+        self.assertIn("**Stale (30+ days untouched)**", reply)
+        self.assertIn("Old backlog chore", reply)
+        self.assertIn("untouched:", reply)
+        self.assertIn("**Possible duplicates**", reply)
+        self.assertIn("*Check smoke alarm* (2 open)", reply)
+
+        home_only = json.loads(self.run_command(*hygiene_cmd, "--project", "home"))
+        self.assertEqual(home_only["counts"]["no_project"], 0)
+        self.assertEqual(home_only["counts"]["duplicates"], 0)
+        self.assertEqual(home_only["counts"]["due_unscheduled"], 1)
+
+        clean = json.loads(self.run_command(*hygiene_cmd, "--project", "clean"))
+        self.assertEqual(clean["reply_to_user"], "No hygiene issues found in `clean`.")

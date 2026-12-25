@@ -97,7 +97,10 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
     if snooze_days is None and all(value is None for value in (meaning, intention, finish_condition)):
         raise ValueError("Provide at least one project metadata field to update.")
     if not any(row.get("project") == name for row in task_rows("project.is:" + name)):
-        raise ValueError(f"No task uses project {name!r}. Look up the exact existing project name.")
+        raise ValueError(
+            f"No task uses project {name!r}. Add or move a task with project={name!r} first, "
+            "or look up the exact existing project name."
+        )
 
     with edit_glossary() as glossary:
         entry = glossary.setdefault("projects", {}).setdefault(name, {})

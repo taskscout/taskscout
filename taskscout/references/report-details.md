@@ -15,6 +15,7 @@ Apply the sync conventions in [TaskScout](../SKILL.md) and [response presentatio
 | Filtered task list (project, tag, blocked, projectless, or topic search) | `query` | `query --filter FILTER [--search TEXT] --render-report` |
 | Recent completions, starts, adds, updates, deletes | `recent` | `recent --days N --render-report` |
 | Project workload, stuck projects, next action per project | `projects` | `projects --render-report` |
+| Hygiene audit (missing dates/projects, stale tasks, duplicates) | `hygiene` | `hygiene [--project NAME] --render-report` |
 | Project/tag inventory and saved meanings | `list_labels` | `labels --kind KIND --filter FILTER` |
 | Progress burndown chart | `history` | `task_history.py` |
 
