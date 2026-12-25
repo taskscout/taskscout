@@ -25,7 +25,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
     "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task. For starting or explicitly deleting an existing task, use find_open and then start or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
-    "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. "
+    "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts and next actions, call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
@@ -372,6 +372,25 @@ def inspect_task(
 
 
 @mcp.tool()
+def dependencies(
+    uuid: UUID | None = None,
+    title: str = "",
+    project: str = "",
+    limit: PositiveInt = 10,
+    include_details: bool = False,
+) -> dict:
+    """Analyze open dependency chains: biggest blockers, shortest prerequisite paths, cycles, and dangling links. Pass uuid or title for one task's chain, or project to scope overview. Copy reply_to_user. Set include_details for extra task metadata."""
+    args = ["--limit", str(limit)]
+    if uuid is not None:
+        args.extend(["--uuid", str(uuid)])
+    elif phrase := title.strip():
+        args.extend(["--title", phrase])
+    elif proj := project.strip():
+        args.extend(["--project", proj])
+    return rendered_report("dependencies", *args, include_details=include_details)
+
+
+@mcp.tool()
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
     """List projects or tags on tasks matching a Taskwarrior filter.
 
@@ -524,7 +543,8 @@ def ensure_recurring_reminder(
     without asking about the type. All three use native iter. For corrections
     to an existing series, call change_recurrence_type or change_recurrence_interval.
     An existing matching series keeps its deadline. A conflict stops before
-    writing. Pass reminder_date (and optional reminder_time) when the first
+    writing. Default "every <Month>" without a day to the 1st of that month.
+    Pass reminder_date (and optional reminder_time) when the first
     occurrence should wait until a reminder date (e.g. 'every September 1st to
     get a flu shot by October 15' -> reminder_date='2027-09-01',
     first_due_date='2027-10-15'). The first deadline defaults to reminder_date

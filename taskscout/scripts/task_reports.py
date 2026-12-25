@@ -2,7 +2,7 @@
 """Project synced Taskwarrior reports into compact JSON for chat."""
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -635,6 +635,255 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
     }
 
 
+def task_sort_key(row):
+    return (-float(row.get("urgency", 0)), row.get("due", "9999"), row["description"].casefold(), row["uuid"])
+
+
+def bfs_reach(starts, adj):
+    seen = set()
+    queue = deque(starts)
+    while queue:
+        node = queue.popleft()
+        for nxt in adj.get(node, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+    return seen
+
+
+def shortest_root_path(target, prereqs):
+    parent = {target: None}
+    queue = deque([target])
+    while queue:
+        node = queue.popleft()
+        for dep in prereqs.get(node, ()):
+            if dep not in parent:
+                parent[dep] = node
+                if not prereqs.get(dep):
+                    path = []
+                    cur = dep
+                    while cur is not None:
+                        path.append(cur)
+                        cur = parent[cur]
+                    return path
+                queue.append(dep)
+    return []
+
+
+def dependency_graph(executable, open_rows):
+    open_by_uuid = {row["uuid"]: row for row in open_rows}
+    prereqs = {u: [] for u in open_by_uuid}
+    unlocks = {u: [] for u in open_by_uuid}
+    external_refs = {}
+    for row in open_rows:
+        uid = row["uuid"]
+        for dep in row.get("depends", ()):
+            if dep in open_by_uuid:
+                if dep not in prereqs[uid]:
+                    prereqs[uid].append(dep)
+                    unlocks[dep].append(uid)
+            else:
+                external_refs.setdefault(dep, []).append(uid)
+    for deps in unlocks.values():
+        deps.sort(key=lambda u: task_sort_key(open_by_uuid[u]))
+
+    dangling = []
+    if external_refs:
+        fetched = {}
+        ext_uuids = sorted(external_refs)
+        for i in range(0, len(ext_uuids), 50):
+            chunk = ext_uuids[i:i + 50]
+            or_tokens = []
+            for j, dep in enumerate(chunk):
+                if j:
+                    or_tokens.append("or")
+                or_tokens.append(f"uuid:{dep}")
+            for row in export_rows(executable, ["rc.context=none", "(", *or_tokens, ")"], "export"):
+                fetched[row["uuid"]] = row
+        for dep, task_uuids in external_refs.items():
+            ext = fetched.get(dep)
+            if ext and ext.get("status") == "completed":
+                continue
+            reason = ext.get("status", "missing") if ext else "missing"
+            ext_desc = ext.get("description", "") if ext else ""
+            for tu in task_uuids:
+                row = open_by_uuid[tu]
+                dangling.append({
+                    "task_uuid": tu,
+                    "task_description": row["description"],
+                    "project": row.get("project", ""),
+                    "prerequisite_uuid": dep,
+                    "prerequisite_description": ext_desc,
+                    "reason": reason,
+                })
+        dangling.sort(key=lambda d: (d["task_description"].casefold(), d["task_uuid"], d["prerequisite_uuid"]))
+
+    color = {}
+    seen_cycles = set()
+    cycles = []
+    for start in sorted(open_by_uuid):
+        if color.get(start):
+            continue
+        stack = [[start, 0]]
+        color[start] = 1
+        path = [start]
+        while stack:
+            node, idx = stack[-1]
+            nbrs = prereqs[node]
+            if idx < len(nbrs):
+                stack[-1][1] = idx + 1
+                nxt = nbrs[idx]
+                state = color.get(nxt, 0)
+                if state == 0:
+                    color[nxt] = 1
+                    path.append(nxt)
+                    stack.append([nxt, 0])
+                elif state == 1:
+                    cyc = path[path.index(nxt):]
+                    min_i = min(range(len(cyc)), key=cyc.__getitem__)
+                    norm = tuple(cyc[min_i:] + cyc[:min_i])
+                    if norm not in seen_cycles:
+                        seen_cycles.add(norm)
+                        cycles.append([*norm, norm[0]])
+            else:
+                color[node] = 2
+                stack.pop()
+                path.pop()
+    cycle_nodes = {u for cyc in cycles for u in cyc}
+    cycle_blocked = cycle_nodes | bfs_reach(cycle_nodes, unlocks)
+    return {
+        "open_by_uuid": open_by_uuid,
+        "prereqs": prereqs,
+        "unlocks": unlocks,
+        "dangling": dangling,
+        "cycles": cycles,
+        "cycle_nodes": cycle_nodes,
+        "cycle_blocked": cycle_blocked,
+    }
+
+
+def dependencies_report(executable, zone, target_uuid=None, title="", project="", limit=10, include_records=False):
+    phrase = title.strip()
+    open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
+    graph = dependency_graph(executable, open_rows)
+    open_by_uuid = graph["open_by_uuid"]
+    open_titles = {u: row["description"] for u, row in open_by_uuid.items()}
+    prereqs = graph["prereqs"]
+    unlocks = graph["unlocks"]
+    ref = lambda u: {"uuid": u, "description": open_titles[u]}
+
+    if target_uuid or phrase:
+        if target_uuid:
+            if row := open_by_uuid.get(target_uuid):
+                matches = [row]
+            else:
+                matches = export_rows(executable, ["rc.context=none", f"uuid:{target_uuid}"], "export")[:1]
+        else:
+            matches = match_tasks(open_rows, phrase)
+        if not matches:
+            return {"mode": "task", "found": False, "task": None}
+        if len(matches) > 1:
+            return {
+                "mode": "task",
+                "found": False,
+                "ambiguous": True,
+                "candidates": [row["description"] for row in matches],
+                "matches": [task_details(row, zone, open_titles, include_records) for row in matches],
+            }
+        row = matches[0]
+        u = row["uuid"]
+        if u not in open_by_uuid:
+            return {
+                "mode": "task",
+                "found": True,
+                "task": {**task_details(row, zone, open_titles, include_uuid=True), "open": False},
+                "cycles": [],
+                "dangling": [],
+            }
+        all_prereqs = bfs_reach([u], prereqs) - {u}
+        root_ids = sorted((r for r in all_prereqs if not prereqs[r]), key=lambda r: task_sort_key(open_by_uuid[r]))
+        shortest_ids = shortest_root_path(u, prereqs)
+        all_unlocks = bfs_reach([u], unlocks) - {u}
+        relevant = {u} | all_prereqs
+        task_cycles = [
+            [ref(n) for n in cyc]
+            for cyc in graph["cycles"]
+            if any(n in relevant for n in cyc)
+        ]
+        task_dangling = [d for d in graph["dangling"] if d["task_uuid"] in relevant]
+        details = task_details(row, zone, open_titles, include_uuid=True) if include_records else {
+            "uuid": u,
+            "description": row["description"],
+            "status": row["status"],
+            **({"project": row["project"]} if row.get("project") else {}),
+        }
+        return {
+            "mode": "task",
+            "found": True,
+            "task": {
+                **details,
+                "open": True,
+                "actionable": not prereqs[u] and row.get("status") != "waiting" and u not in graph["cycle_blocked"],
+                "in_cycle": u in graph["cycle_nodes"],
+                "blocked_by_cycle": u in graph["cycle_blocked"],
+                "root_prerequisites": [
+                    {**ref(r), "status": open_by_uuid[r]["status"]} for r in root_ids
+                ],
+                "shortest_path": [ref(n) for n in shortest_ids],
+                "direct_prerequisites": [ref(n) for n in prereqs[u]],
+                "total_prerequisites": len(all_prereqs),
+                "direct_unlocks": [ref(n) for n in unlocks[u]],
+                "total_unlocks": len(all_unlocks),
+            },
+            "cycles": task_cycles,
+            "dangling": task_dangling,
+        }
+
+    scoped = {u for u, row in open_by_uuid.items() if not project or row.get("project") == project}
+    blockers = []
+    for u in scoped:
+        if not unlocks[u]:
+            continue
+        row = open_by_uuid[u]
+        all_unlocks = bfs_reach([u], unlocks) - {u}
+        readiness = (
+            "in_cycle" if u in graph["cycle_nodes"]
+            else "cycle_blocked" if u in graph["cycle_blocked"]
+            else "waiting" if row.get("status") == "waiting"
+            else "blocked" if prereqs[u]
+            else "ready"
+        )
+        item = {
+            **(task_details(row, zone, open_titles, include_uuid=True) if include_records else {
+                "uuid": u,
+                "description": row["description"],
+                **({"project": row["project"]} if row.get("project") else {}),
+            }),
+            "readiness": readiness,
+            "direct_unlocks_count": len(unlocks[u]),
+            "transitive_unlocks_count": len(all_unlocks),
+            "direct_unlocks": [ref(n) for n in unlocks[u][:3]],
+            "_sort": (-len(all_unlocks), -len(unlocks[u]), readiness != "ready", *task_sort_key(row)),
+        }
+        blockers.append(item)
+    blockers.sort(key=lambda item: item.pop("_sort"))
+    scoped_cycles = [
+        [ref(n) for n in cyc]
+        for cyc in graph["cycles"]
+        if any(n in scoped for n in cyc)
+    ]
+    scoped_dangling = [d for d in graph["dangling"] if d["task_uuid"] in scoped]
+    return {
+        "mode": "overview",
+        "project": project,
+        "blocker_count": len(blockers),
+        "blockers": blockers[:limit],
+        "cycles": scoped_cycles,
+        "dangling": scoped_dangling,
+        "cycle_blocked_count": len(scoped & graph["cycle_blocked"]),
+    }
+
+
 def read_reports(executable, args):
     filters = task_filters(args)
     zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
@@ -652,6 +901,11 @@ def read_reports(executable, args):
         return inspect_report(
             executable, zone, target_uuid=args.uuid, title=args.title,
             include_closed=args.include_closed, include_records=args.task_records,
+        )
+    if args.mode == "dependencies":
+        return dependencies_report(
+            executable, zone, target_uuid=args.uuid, title=args.title,
+            project=args.project or "", limit=args.limit, include_records=args.task_records,
         )
     if args.mode == "recent":
         return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
@@ -1023,6 +1277,118 @@ def render_inspect(report, include_details=False):
     return {"found": True, "task": compact, "reply_to_user": "\n".join(lines)}
 
 
+def render_dependencies(report, include_details=False):
+    if report.get("mode") == "task":
+        if report.get("ambiguous"):
+            matches = report["matches"]
+            bullets = [task_bullet(row, dates=True, meta=True) for row in matches]
+            return {
+                "found": False,
+                "ambiguous": True,
+                "candidates": report["candidates"],
+                "matches": [compact_task(row, include_details) for row in matches],
+                "reply_to_user": "Multiple tasks match:\n\n" + "\n".join(bullets),
+            }
+        task = report.get("task")
+        if not task:
+            return {"found": False, "task": None, "reply_to_user": "No matching task found."}
+        lines = [f"**{markdown_text(task['description'])}**", ""]
+        if not task.get("open", True):
+            lines.append(f"- Status: {task['status']} (no open dependency chain).")
+            return {"found": True, "task": task, "reply_to_user": "\n".join(lines)}
+        state = (
+            "in dependency cycle" if task["in_cycle"]
+            else "blocked by dependency cycle" if task["blocked_by_cycle"]
+            else "ready" if task["actionable"]
+            else "waiting" if task["status"] == "waiting"
+            else "blocked"
+        )
+        meta = [f"Status: {state}"]
+        if project := task.get("project"):
+            meta.append(f"project: {inline_code(project)}")
+        lines.append("- " + " · ".join(meta))
+        if roots := task["root_prerequisites"]:
+            root_labels = [
+                f"*{markdown_text(r['description'])}*" + (" (waiting)" if r["status"] == "waiting" else "")
+                for r in roots
+            ]
+            lines.append("- Start with: " + ", ".join(root_labels))
+        if path := task["shortest_path"]:
+            lines.append("- Shortest prerequisite path: " + " → ".join(f"*{markdown_text(n['description'])}*" for n in path))
+        if direct := task["direct_prerequisites"]:
+            lines.append(f"- Direct prerequisites ({len(direct)}): " + ", ".join(f"*{markdown_text(n['description'])}*" for n in direct))
+        if task["total_prerequisites"] > len(task["direct_prerequisites"]):
+            lines.append(f"- Total open prerequisites: {task['total_prerequisites']}")
+        if unlocks := task["direct_unlocks"]:
+            shown = [f"*{markdown_text(n['description'])}*" for n in unlocks[:5]]
+            suffix = f", ... and {len(unlocks) - 5} more" if len(unlocks) > 5 else ""
+            lines.append(f"- Unlocks ({task['total_unlocks']} total, {len(unlocks)} direct): " + ", ".join(shown) + suffix)
+        for cyc in report.get("cycles", ()):
+            lines.append("- Cycle: " + " → ".join(f"*{markdown_text(n['description'])}*" for n in cyc))
+        for item in report.get("dangling", ()):
+            dep_label = (
+                f"*{markdown_text(item['prerequisite_description'])}*"
+                if item["prerequisite_description"] else inline_code(item["prerequisite_uuid"])
+            )
+            lines.append(f"- Dangling link on *{markdown_text(item['task_description'])}*: {dep_label} ({item['reason']})")
+        if len(lines) == 3 and not report.get("cycles") and not report.get("dangling"):
+            lines.append("- No open prerequisites, dependents, cycles, or dangling links.")
+        return {
+            "found": True,
+            "task": task,
+            "cycles": report.get("cycles", []),
+            "dangling": report.get("dangling", []),
+            "reply_to_user": "\n".join(lines),
+        }
+
+    sections = []
+    if blockers := report["blockers"]:
+        bullets = []
+        for item in blockers:
+            note = {"ready": "ready", "waiting": "waiting", "blocked": "blocked",
+                    "in_cycle": "in cycle", "cycle_blocked": "blocked by cycle"}[item["readiness"]]
+            head = f"*{markdown_text(item['description'])}*"
+            if project := item.get("project"):
+                head += f" ({inline_code(project)}, {note})"
+            else:
+                head += f" ({note})"
+            children = ", ".join(f"*{markdown_text(c['description'])}*" for c in item["direct_unlocks"])
+            if item["direct_unlocks_count"] > len(item["direct_unlocks"]):
+                children += f", +{item['direct_unlocks_count'] - len(item['direct_unlocks'])} more"
+            bullets.append(
+                f"- {head} — unlocks {item['transitive_unlocks_count']} total ({item['direct_unlocks_count']} direct): {children}"
+            )
+        if hidden := report["blocker_count"] - len(blockers):
+            bullets.append(f"- ... and {hidden} more")
+        sections.append(section("Biggest blockers", bullets))
+    if cycles := report["cycles"]:
+        cyc_bullets = ["- " + " → ".join(f"*{markdown_text(n['description'])}*" for n in cyc) for cyc in cycles]
+        if blocked_count := report["cycle_blocked_count"]:
+            cyc_bullets.append(f"- {blocked_count} open {'task cannot' if blocked_count == 1 else 'tasks cannot'} become actionable until cycles are broken")
+        sections.append(section("Dependency cycles", cyc_bullets))
+    if dangling := report["dangling"]:
+        dang_bullets = []
+        for item in dangling:
+            dep_label = (
+                f"*{markdown_text(item['prerequisite_description'])}* ({item['reason']})"
+                if item["prerequisite_description"]
+                else f"{inline_code(item['prerequisite_uuid'])} ({item['reason']})"
+            )
+            dang_bullets.append(f"- *{markdown_text(item['task_description'])}* — {dep_label}")
+        sections.append(section("Dangling links", dang_bullets))
+    scope_note = f" in {inline_code(report['project'])}" if report.get("project") else ""
+    empty = f"No open dependencies, cycles, or dangling links{scope_note}."
+    return {
+        "project": report.get("project", ""),
+        "blocker_count": report["blocker_count"],
+        "blockers": report["blockers"],
+        "cycles": report["cycles"],
+        "dangling": report["dangling"],
+        "cycle_blocked_count": report["cycle_blocked_count"],
+        "reply_to_user": report_text(sections, empty),
+    }
+
+
 def render_report(mode, report, include_details, selected_reports=None):
     if mode == "agenda":
         dates = bool(selected_reports and "overdue" in selected_reports
@@ -1047,6 +1413,8 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_projects(report, include_details)
     elif mode == "inspect":
         result = render_inspect(report, include_details)
+    elif mode == "dependencies":
+        result = render_dependencies(report, include_details)
     else:
         return report
     return result
@@ -1054,7 +1422,7 @@ def render_report(mode, report, include_details, selected_reports=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "inspect", "set-wip-limit"))
+    parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "inspect", "dependencies", "set-wip-limit"))
     parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
     parser.add_argument("--search", default="", help="case-insensitive text search across description, project, tags, and annotations")
     parser.add_argument("--uuid", default=None, help="task UUID for inspect")
@@ -1092,17 +1460,18 @@ def main():
         args.limit = (
             AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None
             else 20 if args.mode in {"query", "recent", "projects"}
+            else 10 if args.mode == "dependencies"
             else 5
         )
     if args.limit < 1:
         parser.error("--limit must be positive")
-    if args.mode == "inspect":
+    if args.mode in {"inspect", "dependencies"}:
         if args.uuid is not None:
             try:
                 args.uuid = str(UUID(args.uuid))
             except ValueError:
                 parser.error("--uuid must be a valid UUID")
-        elif not args.title.strip():
+        elif args.mode == "inspect" and not args.title.strip():
             parser.error("inspect requires --uuid or --title")
     if args.mode == "set-wip-limit":
         try:
