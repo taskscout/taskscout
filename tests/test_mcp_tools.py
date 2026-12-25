@@ -200,6 +200,43 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         self.assertEqual(mocked.call_args_list[1].args, ("inspect", "--title", "Buy stamps", "--include-closed"))
         self.assertEqual(mocked.call_args_list[1].kwargs, {"include_details": False})
 
+    def test_dependencies_forwards_scope_limit_and_details_and_detects_cycles(self):
+        uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            MCP.dependencies()
+            MCP.dependencies(uuid=uid, include_details=True)
+            MCP.dependencies(title="  Mail card  ")
+            MCP.dependencies(project="  home ", limit=5)
+        self.assertEqual(mocked.call_args_list[0].args, ("dependencies", "--limit", "10"))
+        self.assertEqual(mocked.call_args_list[1].args, ("dependencies", "--limit", "10", "--uuid", str(uid)))
+        self.assertEqual(mocked.call_args_list[1].kwargs, {"include_details": True})
+        self.assertEqual(mocked.call_args_list[2].args, ("dependencies", "--limit", "10", "--title", "Mail card"))
+        self.assertEqual(mocked.call_args_list[3].args, ("dependencies", "--limit", "5", "--project", "home"))
+
+        import task_reports as REPORTS
+        u1, u2, u3, u_miss = (
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "33333333-3333-4333-8333-333333333333",
+            "44444444-4444-4444-8444-444444444444",
+        )
+        open_rows = [
+            {"uuid": u1, "description": "Task A", "status": "pending", "depends": [u2]},
+            {"uuid": u2, "description": "Task B", "status": "pending", "depends": [u1]},
+            {"uuid": u3, "description": "Task C", "status": "pending", "depends": [u1, u_miss]},
+        ]
+        with patch.object(REPORTS, "export_rows", side_effect=[open_rows, []]):
+            raw = REPORTS.dependencies_report("task", None)
+        rendered = REPORTS.render_dependencies(raw)
+        self.assertEqual(len(rendered["cycles"]), 1)
+        self.assertEqual(rendered["cycle_blocked_count"], 3)
+        self.assertEqual(len(rendered["dangling"]), 1)
+        self.assertEqual(rendered["dangling"][0]["reason"], "missing")
+        self.assertIn("**Dependency cycles**", rendered["reply_to_user"])
+        self.assertIn("3 open tasks cannot become actionable until cycles are broken", rendered["reply_to_user"])
+        self.assertIn("**Dangling links**", rendered["reply_to_user"])
+        self.assertIn(u_miss, rendered["reply_to_user"])
+
     def test_update_project_and_explicit_new_project_adds_forward_project(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
         glossary = {"status": "ok", "enabled": True, "projects": [{"name": "finance", "meaning": ""}], "tags": []}
@@ -631,3 +668,64 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         )
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("uppercase letter", bad.stdout)
+
+    def test_dependencies_report_analyzes_blockers_shortest_path_and_dangling(self):
+        self.run_command("task", "add", "project:home", "--", "Get address")
+        self.run_command("task", "add", "project:home", "--", "Buy stamps")
+        self.run_command("task", "add", "project:home", "--", "Done prep")
+        self.run_command("task", "add", "project:home", "--", "Cancelled prep")
+        self.run_command("task", "add", "project:clean", "--", "Standalone chore")
+        rows = json.loads(self.run_command("task", "export"))
+        by_desc = {r["description"]: r["uuid"] for r in rows}
+
+        self.run_command("task", by_desc["Done prep"], "done")
+        self.run_command("task", by_desc["Cancelled prep"], "delete")
+        self.run_command("task", "add", "project:home", f"depends:{by_desc['Get address']}", "--", "Address card")
+        rows = json.loads(self.run_command("task", "export"))
+        addr_card_uuid = next(r["uuid"] for r in rows if r["description"] == "Address card")
+
+        self.run_command(
+            "task", "add", "project:home",
+            f"depends:{by_desc['Buy stamps']},{addr_card_uuid},{by_desc['Done prep']}",
+            "--", "Mail thank-you card",
+        )
+        rows = json.loads(self.run_command("task", "export"))
+        mail_uuid = next(r["uuid"] for r in rows if r["description"] == "Mail thank-you card")
+
+        self.run_command("task", "add", "project:home", f"depends:{mail_uuid}", "--", "Confirm delivery")
+        self.run_command("task", "add", "project:home", f"depends:{by_desc['Cancelled prep']}", "--", "Orphan task")
+
+        deps_cmd = (sys.executable, str(SCRIPTS / "task_reports.py"), "dependencies", "--render-report")
+        card = json.loads(self.run_command(*deps_cmd, "--title", "Mail thank-you card"))
+        self.assertTrue(card["found"])
+        self.assertEqual(card["task"]["total_prerequisites"], 3)
+        self.assertEqual(card["task"]["total_unlocks"], 1)
+        self.assertEqual(
+            [n["description"] for n in card["task"]["shortest_path"]],
+            ["Buy stamps", "Mail thank-you card"],
+        )
+        self.assertEqual(
+            {n["description"] for n in card["task"]["root_prerequisites"]},
+            {"Buy stamps", "Get address"},
+        )
+        self.assertEqual(card["dangling"], [])
+        self.assertIn("- Start with: *Buy stamps*, *Get address*", card["reply_to_user"])
+        self.assertIn("- Shortest prerequisite path: *Buy stamps* → *Mail thank-you card*", card["reply_to_user"])
+        self.assertIn("- Total open prerequisites: 3", card["reply_to_user"])
+        self.assertIn("- Unlocks (1 total, 1 direct): *Confirm delivery*", card["reply_to_user"])
+
+        overview = json.loads(self.run_command(*deps_cmd, "--project", "home"))
+        self.assertEqual(overview["blockers"][0]["description"], "Get address")
+        self.assertEqual(overview["blockers"][0]["transitive_unlocks_count"], 3)
+        self.assertEqual(overview["blockers"][0]["direct_unlocks_count"], 1)
+        self.assertEqual(len(overview["dangling"]), 1)
+        self.assertEqual(overview["dangling"][0]["task_description"], "Orphan task")
+        self.assertEqual(overview["dangling"][0]["reason"], "deleted")
+        self.assertIn("**Biggest blockers**", overview["reply_to_user"])
+        self.assertIn("unlocks 3 total (1 direct)", overview["reply_to_user"])
+        self.assertIn("**Dangling links**", overview["reply_to_user"])
+        self.assertIn("*Cancelled prep* (deleted)", overview["reply_to_user"])
+
+        clean = json.loads(self.run_command(*deps_cmd, "--project", "clean"))
+        self.assertEqual(clean["blocker_count"], 0)
+        self.assertEqual(clean["reply_to_user"], "No open dependencies, cycles, or dangling links in `clean`.")
