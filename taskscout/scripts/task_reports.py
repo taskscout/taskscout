@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from find_open_tasks import match_tasks
 from lookup_aliases import glossary_path, read_glossary
-from project_metadata import closeout_cycle, edit_glossary
+from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
 from task_dates import TASK_TIMESTAMP, display_iteration_rule
 
 
@@ -495,10 +495,11 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
     return result
 
 
-def projects_report(executable, filters, zone, limit, include_records=False):
+def projects_report(executable, filters, zone, today, limit=20, stale_days=30, include_records=False, flagged_only=False):
+    """Summarize open projects with workload counts, next actions, and health flags."""
     open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
     if not open_rows:
-        return {"count": 0, "unassigned_count": 0, "projects": []}
+        return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
     ready_ids = {
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+PENDING", "+READY", "export")
     }
@@ -509,6 +510,10 @@ def projects_report(executable, filters, zone, limit, include_records=False):
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+WAITING", "export")
     }
     open_titles = {row["uuid"]: row["description"] for row in open_rows}
+    glossary_projects = read_glossary(glossary_path()).get("projects", {})
+    if not isinstance(glossary_projects, dict):
+        glossary_projects = {}
+    stale_cutoff = today - timedelta(days=stale_days)
     grouped = {}
     unassigned_count = 0
     for row in open_rows:
@@ -527,6 +532,7 @@ def projects_report(executable, filters, zone, limit, include_records=False):
                 row["uuid"],
             ),
         )
+        overdue_count = sum(1 for row in rows if row["uuid"] in overdue_ids)
         waiting_count = sum(1 for row in rows if row["uuid"] in waiting_ids)
         blocked_count = sum(
             1 for row in rows
@@ -534,17 +540,51 @@ def projects_report(executable, filters, zone, limit, include_records=False):
             and row["uuid"] not in waiting_ids
             and any(dep in open_titles for dep in row.get("depends", ()))
         )
-        summaries.append({
+        non_waiting_days = [
+            local_timestamp(touched, zone).date()
+            for row in rows
+            if row["uuid"] not in waiting_ids and (touched := row.get("modified") or row.get("entry"))
+        ]
+        days_stale = None
+        if non_waiting_days:
+            latest_day = max(non_waiting_days)
+            if latest_day <= stale_cutoff:
+                days_stale = (today - latest_day).days
+        flags = []
+        if not ready:
+            flags.append("no_next_action")
+        if blocked_count:
+            flags.append("blocked")
+        if overdue_count:
+            flags.append("overdue")
+        if days_stale is not None:
+            flags.append("stale")
+        if not has_complete_metadata(glossary_projects.get(name)):
+            flags.append("missing_metadata")
+        summary = {
             "project": name,
             "open_count": len(rows),
             "ready_count": len(ready),
-            "overdue_count": sum(1 for row in rows if row["uuid"] in overdue_ids),
+            "overdue_count": overdue_count,
             "waiting_count": waiting_count,
             "blocked_count": blocked_count,
+            "flags": flags,
             "next_action": task_details(ready[0], zone, open_titles, include_records) if ready else None,
-        })
+        }
+        if days_stale is not None:
+            summary["days_stale"] = days_stale
+        summaries.append(summary)
+    total_projects = len(summaries)
+    if flagged_only:
+        summaries = [item for item in summaries if item["flags"]]
     summaries.sort(key=lambda item: (-item["open_count"], -item["overdue_count"], item["project"].casefold(), item["project"]))
-    return {"count": len(summaries), "unassigned_count": unassigned_count, "projects": summaries[:limit]}
+    return {
+        "count": len(summaries),
+        "total_projects": total_projects,
+        "flagged_only": flagged_only,
+        "unassigned_count": unassigned_count,
+        "projects": summaries[:limit],
+    }
 
 
 INSPECT_TIME_FIELDS = ("wait", "scheduled", "due", "until", "entry", "start", "end", "modified")
@@ -978,7 +1018,10 @@ def read_reports(executable, args):
     if args.mode == "recent":
         return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
     if args.mode == "projects":
-        return projects_report(executable, filters, zone, args.limit, args.task_records)
+        return projects_report(
+            executable, filters, zone, today, args.limit,
+            stale_days=args.stale_days, include_records=args.task_records, flagged_only=args.flagged_only,
+        )
     if args.mode == "hygiene":
         return hygiene_report(
             executable, filters, zone, today,
@@ -1260,6 +1303,8 @@ def render_projects(report, include_details=False):
             fields.append(f"{item['overdue_count']} overdue")
         next_action = item["next_action"]
         if next_action is not None:
+            if item["blocked_count"]:
+                fields.append(f"{item['blocked_count']} blocked")
             timing = [
                 f"{field}: {display_date(value, field)}"
                 for field in ("scheduled", "due")
@@ -1276,6 +1321,11 @@ def render_projects(report, include_details=False):
                 if count
             ]
             fields.append("no ready action" + (f" ({', '.join(reasons)})" if reasons else ""))
+        flags = set(item.get("flags", ()))
+        if "stale" in flags:
+            fields.append(f"stale ({item['days_stale']}d)")
+        if "missing_metadata" in flags:
+            fields.append("missing metadata")
         bullets.append(f"- {inline_code(item['project'])} — " + " · ".join(fields))
         compact.append({
             **item,
@@ -1283,15 +1333,22 @@ def render_projects(report, include_details=False):
         })
     if hidden := report["count"] - len(report["projects"]):
         bullets.append(f"- ... and {hidden} more")
-    body = "\n".join(bullets) if bullets else "No open projects."
+    empty_message = (
+        "No flagged projects." if report.get("flagged_only") and report.get("total_projects")
+        else "No open projects."
+    )
+    body = "\n".join(bullets) if bullets else empty_message
     if unassigned := report["unassigned_count"]:
         body += f"\n\nUnassigned (no project): {unassigned} open."
-    return {
+    result = {
         "count": report["count"],
         "unassigned_count": unassigned,
         "projects": compact,
         "reply_to_user": body,
     }
+    if report.get("flagged_only"):
+        result["flagged_only"] = True
+    return result
 
 
 def render_inspect(report, include_details=False):
@@ -1561,7 +1618,8 @@ def main():
                         help="existing tag for Someday/Maybe")
     parser.add_argument("--days", type=int, choices=range(366), default=None,
                         metavar="0–365", help="days ahead for deadline/hygiene reports or back for recent activity")
-    parser.add_argument("--stale-days", type=int, default=30, help="untouched days threshold for hygiene")
+    parser.add_argument("--stale-days", type=int, default=30, help="untouched days threshold for hygiene and projects")
+    parser.add_argument("--flagged-only", action="store_true", help="include only projects with health flags in projects")
     parser.add_argument("--wip-limit", type=wip_choice,
                         help="positive work-in-progress limit or unlimited")
     args = parser.parse_args()

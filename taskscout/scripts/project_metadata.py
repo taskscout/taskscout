@@ -27,6 +27,20 @@ def task_rows(*filters):
     ))
 
 
+def has_complete_metadata(entry):
+    """Return whether a project glossary entry has a purpose and complete intention."""
+    if not isinstance(entry, dict):
+        return False
+    meaning = entry.get("meaning")
+    intention = entry.get("intention")
+    finish = entry.get("finish_condition")
+    if not (isinstance(meaning, str) and meaning.strip()):
+        return False
+    if intention == "perpetual":
+        return True
+    return intention == "finite" and isinstance(finish, str) and bool(finish.strip())
+
+
 def pending(review=False):
     limit = 3 if review else 1
     projects = read_glossary(glossary_path()).get("projects", {})
@@ -44,12 +58,9 @@ def pending(review=False):
         if not name or row["status"] not in OPEN_STATUSES:
             continue
         entry = projects.get(name, {})
-        intention = entry.get("intention")
-        if entry.get("meaning", "").strip() and (
-            intention == "perpetual"
-            or intention == "finite" and entry.get("finish_condition", "").strip()
-        ):
+        if has_complete_metadata(entry):
             continue
+        intention = entry.get("intention")
         if entry.get("prompt_after", 0) > now:
             continue
         if name not in candidates:

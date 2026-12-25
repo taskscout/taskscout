@@ -197,10 +197,19 @@ class McpUpdateTimingToolTests(unittest.TestCase):
     def test_projects_forwards_scope_limit_and_details(self):
         with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
             result = MCP.projects(project="home", limit=10, include_details=True)
+            flagged = MCP.projects(stale_days=14, flagged_only=True)
         self.assertEqual(result, {"status": "ok"})
-        mocked.assert_called_once_with(
-            "projects", "--limit", "10", "--project", "home", include_details=True,
+        self.assertEqual(flagged, {"status": "ok"})
+        self.assertEqual(
+            mocked.call_args_list[0].args,
+            ("projects", "--limit", "10", "--project", "home"),
         )
+        self.assertEqual(mocked.call_args_list[0].kwargs, {"include_details": True})
+        self.assertEqual(
+            mocked.call_args_list[1].args,
+            ("projects", "--limit", "20", "--stale-days", "14", "--flagged-only"),
+        )
+        self.assertEqual(mocked.call_args_list[1].kwargs, {"include_details": False})
 
     def test_inspect_forwards_uuid_title_closed_details_and_validates(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
@@ -391,6 +400,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         rc.write_text(f"data.location={root / 'data'}\nsync.local.server_dir={root / 'sync'}\n"
                       "confirmation=off\nhooks=off\n")
         self.env = dict(os.environ, TASKRC=str(rc), TASKDATA=str(root / "data"),
+                        TASKSCOUT_LABELS=str(root / "labels.json"),
                         TASKSCOUT_SYNC="on", TASKSCOUT_TIMEZONE="America/Boise", TZ="America/Boise")
 
     def run_command(self, *command):
@@ -951,3 +961,55 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             env=self.env, text=True, capture_output=True,
         )
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_projects_report_flags_stale_blocked_overdue_and_missing_metadata(self):
+        from pathlib import Path
+
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({
+            "projects": {
+                "healthy": {"meaning": "Ongoing upkeep", "intention": "perpetual"},
+                "deferred": {"meaning": "Future prep", "intention": "finite", "finish_condition": "Done"},
+                "stale_proj": {"meaning": "Backlog", "intention": "perpetual"},
+            },
+        }))
+        self.run_command("task", "add", "project:healthy", "--", "Replace air filter")
+        self.run_command("task", "add", "project:deferred", "wait:2030-01-01", "--", "Wait on permit")
+        self.run_command("task", "add", "project:partial", "--", "First step")
+        self.run_command("task", "add", "project:partial", "--", "Second step")
+        rows = json.loads(self.run_command("task", "export"))
+        first_uuid = next(r["uuid"] for r in rows if r["description"] == "First step")
+        second_uuid = next(r["uuid"] for r in rows if r["description"] == "Second step")
+        self.run_command("task", second_uuid, "modify", f"depends:{first_uuid}")
+        subprocess.run(
+            ["task", "import", "-"],
+            input=json.dumps([{
+                "uuid": "22222222-2222-4222-8222-222222222229",
+                "description": "Dust off old plan",
+                "project": "stale_proj",
+                "status": "pending",
+                "entry": "20200101T120000Z",
+                "modified": "20200101T120000Z",
+            }]),
+            env=self.env, text=True, check=True, capture_output=True,
+        )
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"), "projects", "--render-report")
+        full = json.loads(self.run_command(*reporter))
+        by_name = {item["project"]: item for item in full["projects"]}
+        self.assertEqual(by_name["healthy"]["flags"], [])
+        self.assertEqual(by_name["deferred"]["flags"], ["no_next_action"])
+        self.assertEqual(by_name["partial"]["flags"], ["blocked", "missing_metadata"])
+        self.assertEqual(by_name["stale_proj"]["flags"], ["stale"])
+        self.assertGreater(by_name["stale_proj"]["days_stale"], 30)
+        self.assertIn("- `healthy` — 1 open · next: *Replace air filter*\n", full["reply_to_user"])
+        self.assertIn("1 blocked · next: *First step* · missing metadata", full["reply_to_user"])
+        self.assertIn(f"stale ({by_name['stale_proj']['days_stale']}d)", full["reply_to_user"])
+
+        flagged = json.loads(self.run_command(*reporter, "--flagged-only"))
+        self.assertTrue(flagged["flagged_only"])
+        self.assertEqual(flagged["count"], 3)
+        self.assertNotIn("healthy", {item["project"] for item in flagged["projects"]})
+
+        healthy_flagged = json.loads(self.run_command(*reporter, "--project", "healthy", "--flagged-only"))
+        self.assertEqual(healthy_flagged["count"], 0)
+        self.assertEqual(healthy_flagged["reply_to_user"], "No flagged projects.")
