@@ -515,6 +515,10 @@ def has_status_filter(tokens):
     )
 
 
+def task_sort_key(row):
+    return (-float(row.get("urgency", 0)), row.get("due", "9999"), row["description"].casefold(), row["uuid"])
+
+
 def fold_text(text):
     decomposed = unicodedata.normalize("NFD", text.casefold())
     return "".join(char for char in decomposed if not unicodedata.combining(char))
@@ -535,12 +539,7 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
             if all(term in haystack for term in terms):
                 filtered.append(row)
         rows = filtered
-    rows.sort(key=lambda row: (
-        -float(row.get("urgency", 0)),
-        row.get("due", "9999"),
-        row["description"].casefold(),
-        row["uuid"],
-    ))
+    rows.sort(key=task_sort_key)
     selected = rows[:limit]
     dependencies = dependency_titles(executable, selected)
     result = {
@@ -613,15 +612,7 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             grouped[scoped_project] = []
     summaries = []
     for name, rows in grouped.items():
-        ready = sorted(
-            (row for row in rows if row["uuid"] in ready_ids),
-            key=lambda row: (
-                -float(row.get("urgency", 0)),
-                row.get("due", "9999"),
-                row["description"].casefold(),
-                row["uuid"],
-            ),
-        )
+        ready = sorted((row for row in rows if row["uuid"] in ready_ids), key=task_sort_key)
         overdue_count = sum(1 for row in rows if row["uuid"] in overdue_ids)
         waiting_count = sum(1 for row in rows if row["uuid"] in waiting_ids)
         blocked_count = sum(
@@ -749,12 +740,7 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
         for dep in row.get("depends", ()):
             unlocks_by_uuid.setdefault(dep, []).append(row)
     for dependents in unlocks_by_uuid.values():
-        dependents.sort(key=lambda r: (
-            -float(r.get("urgency", 0)),
-            r.get("due", "9999"),
-            r["description"].casefold(),
-            r["uuid"],
-        ))
+        dependents.sort(key=task_sort_key)
     if target_uuid:
         if row := open_by_uuid.get(target_uuid):
             matches = [row]
@@ -781,10 +767,6 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
         "found": True,
         "task": inspect_details(matches[0], zone, open_by_uuid, unlocks_by_uuid, include_records),
     }
-
-
-def task_sort_key(row):
-    return (-float(row.get("urgency", 0)), row.get("due", "9999"), row["description"].casefold(), row["uuid"])
 
 
 def bfs_reach(starts, adj):

@@ -24,7 +24,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, update_priority to set, change, or clear priority (H, M, L, or 'clear'), update_tags to add, remove, or clear tags, and annotate or denotate to add or remove task notes. Handle all requested task actions before replying. Use find_open then complete with "
+    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, update_priority to set, change, or clear priority (H, M, L, or 'clear'), update_tags to add, remove, or clear tags, and annotate or denotate to add or remove task notes. When a user includes extra details that do not fit cleanly in a concise title (such as a URL, reference ID, or context note), store them in note on add/add_with_details or annotate on an existing task; display annotations only when specifically inspecting a task. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting, stopping, or explicitly deleting an existing task, use find_open and then start, stop, or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
     "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts, health flags (no next action, blocked, overdue, stale, missing metadata), next actions, and single-project metadata or origin dates (meaning, intention, earliest task, first observed, completed count), call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
@@ -68,6 +68,11 @@ LabelNames = Annotated[
         "Use the exact name field of one fitting project and any fitting tags. "
         "Meanings are descriptions. Pass an empty list if none fit."
     )),
+]
+
+NoteText = Annotated[
+    str,
+    Field(description="Optional annotation (URL, reference ID, phone number, or extra detail that does not fit cleanly in the concise title)."),
 ]
 
 IterationRule = Annotated[
@@ -499,6 +504,7 @@ def add_undated(
     labels: LabelNames | None = None,
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
     priority: Literal["H", "M", "L", ""] = "",
+    note: NoteText = "",
 ) -> dict:
     """Add, sync, and verify one new undated task or reminder.
 
@@ -508,7 +514,10 @@ def add_undated(
     user explicitly names a project (including a new one); otherwise when this
     tool returns needs_labels, choose fitting names and call it again with labels,
     using [] if none fit. Set no_auto_labels when the user asks to leave the task unlabeled.
+    Store extra details (such as a URL or reference note) in note rather than bloating title.
     """
+    if note and not note.strip():
+        return {"status": "error", "message": "Provide non-empty note text."}
     if selection := pending_label_selection(labels, no_auto_labels, project):
         return selection
     args = ["--no-auto-labels"] if no_auto_labels else []
@@ -516,6 +525,8 @@ def add_undated(
         args.extend(["--project", project])
     if priority:
         args.extend(["--priority", priority])
+    if cleaned_note := note.strip():
+        args.extend(["--annotate", cleaned_note])
     for label in labels or []:
         args.extend(["--labels", label])
     return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
@@ -695,15 +706,16 @@ def add_with_details(
     scheduled_time: Annotated[str, Field(description="Planned local start time in 24-hour format.")] = "",
     project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
     priority: Literal["H", "M", "L", ""] = "",
+    note: NoteText = "",
 ) -> dict:
-    """Add, sync, and verify a task with a deadline, wait/reminder, planned start, priority, or prerequisite.
+    """Add, sync, and verify a task with a deadline, wait/reminder, planned start, priority, note, or prerequisite.
 
     Use only for a new task. deadline_date sets due, reminder_date sets Taskwarrior's wait field (hides/defers until date), and scheduled_date sets scheduled. Pass project only when the user explicitly names one; otherwise when this tool returns needs_labels, choose fitting
     names and call it again with labels, using [] if none fit. Set no_auto_labels
     when the user asks to leave the task unlabeled.
     “Remind me to do X by the end of the day” means deadline_date=today only.
     Set reminder fields only for a separately requested notification time.
-    Prefer concise action titles without unnecessary articles or other synsemantic words (without changing word order); preserve explicitly named or quoted titles and meaningful wording. Keep timing out of the title. Pass the intended date
+    Prefer concise action titles without unnecessary articles or other synsemantic words (without changing word order); preserve explicitly named or quoted titles and meaningful wording. Keep timing out of the title, and store extra details (such as a URL or reference note) in note. Pass the intended date
     (today, tomorrow, a weekday name, eoy, or YYYY-MM-DD) with any requested local time in zero-padded 24-hour HH:MM or HH:MM:SS.
     Pass a named weekday directly so TaskScout resolves it in the configured time zone.
     Ask if the intended day or AM/PM is unclear. “Remind me” alone supplies no date.
@@ -711,6 +723,8 @@ def add_with_details(
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
+    if note and not note.strip():
+        return {"status": "error", "message": "Provide non-empty note text."}
     if any(clock and not day for day, clock in (
         (deadline_date, deadline_time), (reminder_date, reminder_time), (scheduled_date, scheduled_time),
     )):
@@ -732,6 +746,8 @@ def add_with_details(
         args.extend(["--project", project])
     if priority:
         args.extend(["--priority", priority])
+    if cleaned_note := note.strip():
+        args.extend(["--annotate", cleaned_note])
     for flag, value in (
         ("--due", deadline_date), ("--due-time", deadline_time),
         ("--wait", reminder_date), ("--wait-time", reminder_time),
