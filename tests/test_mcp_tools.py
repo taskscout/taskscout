@@ -116,15 +116,19 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         prereq = UUID("11111111-2222-3333-4444-555555555555")
         with patch.object(MCP, "run", return_value={"status": "ok"}) as mocked:
             MCP.start_task(uid, "Train in rope-climbing")
+            MCP.stop_task(uid, "Train in rope-climbing")
             MCP.delete_task(uid, "Get Claude Code")
             MCP.unlink_dependency(uid, prereq)
         self.assertEqual(mocked.call_args_list[0].args, (
             MCP.WRITE, "modify", str(uid), "--expect-title=Train in rope-climbing", "--start",
         ))
         self.assertEqual(mocked.call_args_list[1].args, (
-            MCP.WRITE, "delete", str(uid), "--expect-title=Get Claude Code",
+            MCP.WRITE, "modify", str(uid), "--expect-title=Train in rope-climbing", "--stop",
         ))
         self.assertEqual(mocked.call_args_list[2].args, (
+            MCP.WRITE, "delete", str(uid), "--expect-title=Get Claude Code",
+        ))
+        self.assertEqual(mocked.call_args_list[3].args, (
             MCP.WRITE, "unlink-dependency", str(uid), str(prereq),
         ))
 
@@ -1218,3 +1222,73 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(done_proj["flags"], [])
         self.assertIn("- `finished` — 0 open", closed_only["reply_to_user"])
         self.assertIn("finite (done when: All steps done) · earliest task: 2026-12-05 09:00 · 1 completed", closed_only["reply_to_user"])
+
+    def test_stop_clears_start_preserving_fields_and_is_idempotent(self):
+        added = json.loads(self.run_command(
+            sys.executable, str(SCRIPTS / "write_task.py"), "add",
+            "--project", "home", "--priority", "M", "--start", "--", "Organize garage",
+        ))
+        uid = added["uuid"]
+        self.assertIn("start", added)
+
+        stopped = json.loads(self.run_command(
+            sys.executable, str(SCRIPTS / "write_task.py"), "modify", uid,
+            "--expect-title", "Organize garage", "--stop",
+        ))
+        self.assertEqual(stopped["confirmation"], "Stopped *Organize garage*.")
+        self.assertNotIn("start", stopped)
+        self.assertEqual(stopped["project"], "home")
+        self.assertEqual(stopped["priority"], "M")
+
+        again = json.loads(self.run_command(
+            sys.executable, str(SCRIPTS / "write_task.py"), "modify", uid,
+            "--expect-title", "Organize garage", "--stop",
+        ))
+        self.assertEqual(again["confirmation"], "Already stopped *Organize garage*.")
+
+        mismatch = subprocess.run(
+            [sys.executable, str(SCRIPTS / "write_task.py"), "modify", uid,
+             "--expect-title", "Wrong title", "--stop"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(mismatch.returncode, 0)
+
+        conflict = subprocess.run(
+            [sys.executable, str(SCRIPTS / "write_task.py"), "modify", uid,
+             "--expect-title", "Organize garage", "--start", "--stop"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(conflict.returncode, 0)
+
+    def test_query_and_labels_accept_attached_parens_case_insensitive_ops_and_empty_filter_search(self):
+        self.run_command("task", "add", "project:rec.xmas2026", "+xmas", "--", "Water the Christmas tree")
+        self.run_command("task", "add", "project:errands", "+holiday", "--", "Buy stamps (forever)")
+        self.run_command("task", "add", "project:personal", "--", "Read book")
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"))
+        labels = json.loads(self.run_command(
+            *reporter, "labels", "--kind", "both",
+            "--filter=+PENDING (tags:xmas OR tags:holiday OR project:rec.xmas2026)",
+        ))
+        self.assertEqual([p["name"] for p in labels["projects"]], ["errands", "rec.xmas2026"])
+        self.assertEqual([t["name"] for t in labels["tags"]], ["holiday", "xmas"])
+
+        grouped = json.loads(self.run_command(
+            *reporter, "query", "--render-report",
+            "--filter=(project:rec.xmas2026 OR project:errands)",
+        ))
+        self.assertEqual(
+            {t["description"] for t in grouped["tasks"]},
+            {"Water the Christmas tree", "Buy stamps (forever)"},
+        )
+
+        quoted = json.loads(self.run_command(
+            *reporter, "query", "--render-report",
+            '--filter=description:"Buy stamps (forever)"',
+        ))
+        self.assertEqual([t["description"] for t in quoted["tasks"]], ["Buy stamps (forever)"])
+
+        search_only = json.loads(self.run_command(
+            *reporter, "query", "--render-report", "--filter=", "--search=book",
+        ))
+        self.assertEqual([t["description"] for t in search_only["tasks"]], ["Read book"])
