@@ -1836,6 +1836,19 @@ def render_hygiene(report, include_details=False):
     return compact_report
 
 
+REPORT_RENDERERS = {
+    "next": render_next,
+    "finish": render_finish,
+    "weekly": render_weekly,
+    "query": render_query,
+    "recent": render_recent,
+    "projects": render_projects,
+    "inspect": render_inspect,
+    "dependencies": render_dependencies,
+    "hygiene": render_hygiene,
+}
+
+
 def render_report(mode, report, include_details, selected_reports=None):
     if mode == "agenda":
         dates = bool(selected_reports and "overdue" in selected_reports
@@ -1843,30 +1856,12 @@ def render_report(mode, report, include_details, selected_reports=None):
         result = render_agenda(report, include_details, dates)
         if dates:
             result["reports"] = result.pop("agenda")
-    elif mode == "deadlines":
+        return result
+    if mode == "deadlines":
         sections, records = render_sections(report, include_details, dates=True)
-        result = {"reports": records, "reply_to_user": report_text(sections)}
-    elif mode == "next":
-        result = render_next(report, include_details)
-    elif mode == "finish":
-        result = render_finish(report, include_details)
-    elif mode == "weekly":
-        result = render_weekly(report, include_details)
-    elif mode == "query":
-        result = render_query(report, include_details)
-    elif mode == "recent":
-        result = render_recent(report, include_details)
-    elif mode == "projects":
-        result = render_projects(report, include_details)
-    elif mode == "inspect":
-        result = render_inspect(report, include_details)
-    elif mode == "dependencies":
-        result = render_dependencies(report, include_details)
-    elif mode == "hygiene":
-        result = render_hygiene(report, include_details)
-    else:
-        return report
-    return result
+        return {"reports": records, "reply_to_user": report_text(sections)}
+    renderer = REPORT_RENDERERS.get(mode)
+    return renderer(report, include_details) if renderer is not None else report
 
 
 def main():
