@@ -644,6 +644,8 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+WAITING", "export")
     } if open_rows else set()
     open_titles = {row["uuid"]: row["description"] for row in open_rows}
+    if filters:
+        open_titles.update(dependency_titles(executable, open_rows))
     stale_cutoff = today - timedelta(days=stale_days)
     grouped = {}
     unassigned_count = 0

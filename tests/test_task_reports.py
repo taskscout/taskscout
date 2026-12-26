@@ -915,3 +915,18 @@ class ReportTests(unittest.TestCase):
             task_reports._timing_fields({"entry": "2026-12-01T05:00:00-07:00"}, (("entry", "added"), ("due", "due"))),
             ["added: 2026-12-01 05:00"],
         )
+
+    def test_scoped_projects_report_counts_cross_project_blockers(self):
+        blocker = self.add_task("Buy hardware", "project:errands")
+        done_blocker = self.add_task("Measure wall", "project:errands")
+        subprocess.run(["task", done_blocker, "done"], env=self.env, check=True, capture_output=True, text=True)
+        self.add_task("Mount shelf", "project:home", f"depends:{blocker}")
+        self.add_task("Paint trim", "project:home", f"depends:{done_blocker}")
+
+        report = self.report("projects", "--project", "home", "--render-report")
+        self.assertEqual(report["count"], 1)
+        home = report["projects"][0]
+        self.assertEqual((home["open_count"], home["ready_count"], home["blocked_count"]), (2, 1, 1))
+        self.assertIn("blocked", home["flags"])
+        self.assertNotIn("no_next_action", home["flags"])
+        self.assertIn("1 blocked · next: *Paint trim*", report["reply_to_user"])
