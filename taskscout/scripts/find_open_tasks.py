@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import unicodedata
@@ -13,9 +14,10 @@ TASK = "task"
 
 
 STOPWORDS = frozenset({
-    "a", "an", "and", "at", "by", "for", "from", "in", "into",
+    "a", "an", "and", "at", "by", "for", "from", "i", "in", "into",
     "my", "of", "on", "or", "our", "that", "the", "this", "to", "with",
 })
+CONTRACTION_SUFFIX = re.compile(r"['’](?:s|ve|m|d|ll|re)\b", re.IGNORECASE)
 
 # Map common irregular past/participle verb forms to their base lemmas so
 # completion reports like "I ground my heels" match open tasks like "Grind heels".
@@ -113,6 +115,7 @@ IRREGULAR_LEMMAS = {
     "took": "take", "taken": "take",
     "tore": "tear", "torn": "tear",
     "understood": "understand",
+    "used": "use", "using": "use",
     "wept": "weep",
     "woke": "wake", "woken": "wake",
     "won": "win",
@@ -127,8 +130,20 @@ def contains(tokens, phrase):
 
 
 def accent_folded_words(text):
-    decomposed = unicodedata.normalize("NFD", text.casefold())
+    stripped = CONTRACTION_SUFFIX.sub("", text).casefold()
+    decomposed = unicodedata.normalize("NFD", stripped)
     return words("".join(char for char in decomposed if not unicodedata.combining(char)))
+
+
+def _inflection_stems(word):
+    """Return the normalized stem and plausible alternate base forms for -ing/-ed words."""
+    for suffix, min_len in (("ing", 6), ("ed", 5)):
+        if len(word) >= min_len and word.endswith(suffix) and not (suffix == "ed" and word.endswith("ied")):
+            stem = word[:-len(suffix)]
+            if len(stem) >= 4 and stem[-1] == stem[-2]:
+                return stem[:-1], (stem,)
+            return stem, (stem + "e",)
+    return None, ()
 
 
 def normalize_term(word):
@@ -137,12 +152,9 @@ def normalize_term(word):
         return word
     if word.endswith(("ies", "ied")) and len(word) >= 5:
         return word[:-3] + "y"
-    if word.endswith("ing") and len(word) >= 6:
-        stem = word[:-3]
-        return stem[:-1] if len(stem) >= 4 and stem[-1] == stem[-2] else stem
-    if word.endswith("ed") and len(word) >= 5:
-        stem = word[:-2]
-        return stem[:-1] if len(stem) >= 4 and stem[-1] == stem[-2] else stem
+    stem, _ = _inflection_stems(word)
+    if stem is not None:
+        return stem
     if word.endswith(("ches", "shes", "xes", "zes", "ses")) and len(word) >= 5:
         return word[:-2]
     if word.endswith("s") and not word.endswith(("ss", "us")):
@@ -152,6 +164,8 @@ def normalize_term(word):
 
 def term_variants(word, aliases):
     variants = {normalize_term(word)}
+    _, extra = _inflection_stems(word)
+    variants.update(extra)
     if lemma := IRREGULAR_LEMMAS.get(word):
         variants.add(lemma)
     for canonical in aliases.get((word,), ()):

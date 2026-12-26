@@ -1546,3 +1546,29 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(closed_res["found"])
         self.assertNotIn("urgency", closed_res["task"])
         self.assertNotIn("urgency:", closed_res["reply_to_user"])
+
+    def test_find_open_matches_silent_e_double_consonants_and_contractions(self):
+        for title in (
+            "File cabinet",
+            "Fill cabinet",
+            "Schedule dentist",
+            "Tune Shannon's lap harp",
+            "Call dentist",
+            "Meditate",
+            "Take vitamins",
+        ):
+            self.run_command("task", "add", "--", title)
+
+        lookup = (sys.executable, str(SCRIPTS / "find_open_tasks.py"))
+        cases = (
+            ("filed cabinet", ["File cabinet"]),
+            ("filled cabinet", ["Fill cabinet"]),
+            ("I've scheduled the dentist", ["Schedule dentist"]),
+            ("tuned Shannon's lap harp", ["Tune Shannon's lap harp"]),
+            ("I called the dentist", ["Call dentist"]),
+            ("I meditated", ["Meditate"]),
+            ("taking vitamins", ["Take vitamins"]),
+        )
+        for query, expected in cases:
+            rows = json.loads(self.run_command(*lookup, query))
+            self.assertEqual([row["description"] for row in rows], expected, query)
