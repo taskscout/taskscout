@@ -1826,3 +1826,47 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             [t["description"] for t in REPORTS.filter_rows_by_search(tasks, "just tied")],
             ["Tie shoes"],
         )
+
+    def test_waiting_wait_dates_in_hygiene_and_dependencies(self):
+        import task_reports as REPORTS
+
+        self.assertTrue(REPORTS.is_waiting({"status": "waiting"}))
+        self.assertTrue(REPORTS.is_waiting({"status": "pending", "wait": "20990101T000000Z"}))
+        self.assertFalse(REPORTS.is_waiting({"status": "pending", "wait": "20200101T000000Z"}))
+
+        subprocess.run(
+            ["task", "import", "-"],
+            input=json.dumps([{
+                "uuid": "22222222-2222-4222-8222-222222222201",
+                "description": "Deferred spring task",
+                "project": "garden",
+                "status": "pending",
+                "wait": "20990101T070000Z",
+                "entry": "20200101T120000Z",
+                "modified": "20200101T120000Z",
+            }]),
+            env=self.env, text=True, check=True, capture_output=True,
+        )
+        self.run_command(
+            "task", "add", "project:garden",
+            "depends:22222222-2222-4222-8222-222222222201",
+            "--", "Plant seedlings",
+        )
+
+        hygiene_cmd = (sys.executable, str(SCRIPTS / "task_reports.py"), "hygiene", "--render-report")
+        hygiene_res = json.loads(self.run_command(*hygiene_cmd, "--project", "garden"))
+        self.assertEqual(hygiene_res["counts"]["stale"], 0)
+        self.assertEqual(hygiene_res["reply_to_user"], "No hygiene issues found in `garden`.")
+
+        deps_cmd = (sys.executable, str(SCRIPTS / "task_reports.py"), "dependencies", "--render-report")
+        overview = json.loads(self.run_command(*deps_cmd, "--project", "garden"))
+        self.assertEqual(overview["blockers"][0]["readiness"], "waiting")
+        self.assertIn("*Deferred spring task* (`garden`, waiting)", overview["reply_to_user"])
+
+        prereq = json.loads(self.run_command(*deps_cmd, "--title", "Deferred spring task"))
+        self.assertTrue(prereq["task"]["waiting"])
+        self.assertFalse(prereq["task"]["actionable"])
+        self.assertIn("- Status: waiting", prereq["reply_to_user"])
+
+        dependent = json.loads(self.run_command(*deps_cmd, "--title", "Plant seedlings"))
+        self.assertIn("- Start with: *Deferred spring task* (waiting)", dependent["reply_to_user"])

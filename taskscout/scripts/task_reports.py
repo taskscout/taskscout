@@ -275,6 +275,18 @@ def local_timestamp(value, zone):
     return datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
 
 
+def is_waiting(row, now=None):
+    """Return True when a task has waiting status or an unexpired wait timestamp."""
+    if row.get("status") == "waiting":
+        return True
+    if wait := row.get("wait"):
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        return datetime.strptime(wait, TASK_TIMESTAMP).replace(tzinfo=timezone.utc) > current
+    return False
+
+
 def rotating_overdue(rows, today, size=ROTATION_SIZE):
     """Pick one batch from a stable UUID shuffle using the local day as the index."""
     ordered = sorted(rows, key=lambda row: sha256(row["uuid"].encode("ascii")).digest())
@@ -401,8 +413,9 @@ def project_closeouts(executable, filters, zone, today):
 
 def weekly_review(executable, filters, args, zone, today, choice):
     rows = export_rows(executable, filters, OPEN_FILTER, "export")
+    now = datetime.now(timezone.utc)
     late = overdue_rows(executable, filters)
-    visible = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
+    visible = [row for row in rows if not is_waiting(row, now)]
     upcoming = upcoming_deadlines(visible, late, zone, today, 7)
 
     def tagged(row, tag):
@@ -415,7 +428,7 @@ def weekly_review(executable, filters, args, zone, today, choice):
     available_projects = {row.get("project") for row in ready if row["uuid"] not in excluded}
     projects = {row["project"] for row in rows if row.get("project") and not tagged(row, args.someday_tag)}
     waiting = sorted(
-        export_rows(executable, filters, "+WAITING", "export"),
+        (row for row in rows if is_waiting(row, now)),
         key=lambda row: (row.get("wait", ""), *task_sort_key(row)),
     )
     dependencies = dependency_titles(executable, late + upcoming)
@@ -640,9 +653,8 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     overdue_ids = {
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], *REPORTS["overdue"][1])
     } if open_rows else set()
-    waiting_ids = {
-        row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+WAITING", "export")
-    } if open_rows else set()
+    now = datetime.now(timezone.utc)
+    waiting_ids = {row["uuid"] for row in open_rows if is_waiting(row, now)}
     open_titles = {row["uuid"]: row["description"] for row in open_rows}
     if filters:
         open_titles.update(dependency_titles(executable, open_rows))
@@ -977,6 +989,7 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
     unlocks = graph["unlocks"]
     ref = lambda u: {"uuid": u, "description": open_titles[u]}
 
+    now = datetime.now(timezone.utc)
     if target_uuid or phrase:
         row, unresolved = resolve_task_target(
             executable, open_rows, open_by_uuid, open_titles, zone,
@@ -1010,17 +1023,24 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
             "status": row["status"],
             **({"project": row["project"]} if row.get("project") else {}),
         }
+        waiting = is_waiting(row, now)
         return {
             "mode": "task",
             "found": True,
             "task": {
                 **details,
                 "open": True,
-                "actionable": not prereqs[u] and row.get("status") != "waiting" and u not in graph["cycle_blocked"],
+                "waiting": waiting,
+                "actionable": not prereqs[u] and not waiting and u not in graph["cycle_blocked"],
                 "in_cycle": u in graph["cycle_nodes"],
                 "blocked_by_cycle": u in graph["cycle_blocked"],
                 "root_prerequisites": [
-                    {**ref(r), "status": open_by_uuid[r]["status"]} for r in root_ids
+                    {
+                        **ref(r),
+                        "status": open_by_uuid[r]["status"],
+                        **({"waiting": True} if is_waiting(open_by_uuid[r], now) else {}),
+                    }
+                    for r in root_ids
                 ],
                 "shortest_path": [ref(n) for n in shortest_ids],
                 "direct_prerequisites": [ref(n) for n in prereqs[u]],
@@ -1042,7 +1062,7 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
         readiness = (
             "in_cycle" if u in graph["cycle_nodes"]
             else "cycle_blocked" if u in graph["cycle_blocked"]
-            else "waiting" if row.get("status") == "waiting"
+            else "waiting" if is_waiting(row, now)
             else "blocked" if prereqs[u]
             else "ready"
         )
@@ -1206,6 +1226,7 @@ def suggest_project_for_task(row, index):
 def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, limit=10, include_records=False):
     """Audit open tasks for planning gaps, missing projects, staleness, and duplicates."""
     open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
+    now = datetime.now(timezone.utc)
     due_cutoff = today + timedelta(days=due_days)
     stale_cutoff = today - timedelta(days=stale_days)
     scoped_project = _scoped_project(filters)
@@ -1230,7 +1251,7 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
             scheduled_undated.append(row)
         if not scoped_project and not row.get("project"):
             no_project.append(row)
-        if row.get("status") != "waiting" and (touched := row.get("modified") or row.get("entry")):
+        if not is_waiting(row, now) and (touched := row.get("modified") or row.get("entry")):
             touched_day = local_timestamp(touched, zone).date()
             if touched_day <= stale_cutoff:
                 stale.append((touched, (today - touched_day).days, row))
@@ -1772,7 +1793,7 @@ def render_dependencies(report, include_details=False):
             "in dependency cycle" if task["in_cycle"]
             else "blocked by dependency cycle" if task["blocked_by_cycle"]
             else "ready" if task["actionable"]
-            else "waiting" if task["status"] == "waiting"
+            else "waiting" if task.get("waiting") or task["status"] == "waiting"
             else "blocked"
         )
         meta = [f"Status: {state}"]
@@ -1781,7 +1802,8 @@ def render_dependencies(report, include_details=False):
         lines.append("- " + " · ".join(meta))
         if roots := task["root_prerequisites"]:
             root_labels = [
-                f"*{markdown_text(r['description'])}*" + (" (waiting)" if r["status"] == "waiting" else "")
+                f"*{markdown_text(r['description'])}*"
+                + (" (waiting)" if r.get("waiting") or r["status"] == "waiting" else "")
                 for r in roots
             ]
             lines.append("- Start with: " + ", ".join(root_labels))
