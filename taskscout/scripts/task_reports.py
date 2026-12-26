@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from find_open_tasks import match_tasks
 from lookup_aliases import glossary_path, read_glossary
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
-from task_dates import TASK_TIMESTAMP, display_iteration_rule
+from task_dates import TASK_TIMESTAMP, display_iteration_rule, escape_markdown
 
 
 REPORTS = {
@@ -237,8 +237,7 @@ def label_inventory(executable, kind, expression):
                 value = entry.get(field)
                 if isinstance(value, str) and (value := " ".join(value.split())):
                     data[field] = value
-                    escaped = re.sub(r"([\\*_`\[\]~<>&])", r"\\\1", value)
-                    fields.append(f"done when: {escaped}" if field == "finish_condition" else escaped)
+                    fields.append(f"done when: {escape_markdown(value)}" if field == "finish_condition" else escape_markdown(value))
             labels.append(data)
             display_name = f"+{name}" if group == "tags" else name
             bullets.append(f"- {inline_code(display_name)} — " + " · ".join(fields))
