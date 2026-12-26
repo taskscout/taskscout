@@ -26,7 +26,7 @@ def load_taskscout_mcp():
 
     class _FastMCP:
         def __init__(self, *args, **kwargs):
-            pass
+            self.instructions = kwargs.get("instructions", "")
 
         def tool(self, *args, **kwargs):
             return lambda fn: fn
@@ -1752,3 +1752,15 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             meta = tool.__annotations__["include_details"].__metadata__[0]
             if meta is not None:
                 self.assertIn("custom task metadata", meta.description)
+        for tool in (MCP.add_undated, MCP.add_with_details):
+            self.assertIs(tool.__annotations__["title"], MCP.AddTitle)
+            self.assertIs(tool.__annotations__["priority"], MCP.PriorityChoice)
+        for tool in (MCP.ensure_rolling_reminder, MCP.ensure_recurring_reminder, MCP.add_with_details):
+            self.assertIs(tool.__annotations__["reminder_date"], MCP.WaitDate)
+            self.assertIs(tool.__annotations__["priority"], MCP.PriorityChoice)
+        for field in ("deadline_time", "reminder_time", "scheduled_time"):
+            self.assertIs(MCP.add_with_details.__annotations__[field], MCP.LocalTime)
+            self.assertIs(MCP.update_timing.__annotations__[field], MCP.LocalTime)
+        inst = (MCP.mcp.instructions or "").casefold()
+        for phrase in ("reply_to_user", "project_definition_prompt", "find_open", "find_closed", "inspect", "recent", "hygiene"):
+            self.assertIn(phrase, inst)
