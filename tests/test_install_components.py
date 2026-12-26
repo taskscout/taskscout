@@ -27,8 +27,10 @@ class ComponentInstallTests(unittest.TestCase):
         cls.repo = Path(fixture.name) / "repo"
         shutil.copytree(ROOT / "taskscout", cls.repo / "taskscout",
                         ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("LICENSE",):
+            shutil.copy2(ROOT / name, cls.repo / name)
         subprocess.run([GIT, "init", "-q", str(cls.repo)], check=True, capture_output=True)
-        subprocess.run([GIT, "-C", str(cls.repo), "add", "taskscout"], check=True)
+        subprocess.run([GIT, "-C", str(cls.repo), "add", "taskscout", "LICENSE"], check=True)
         subprocess.run([GIT, "-C", str(cls.repo), "-c", "user.name=Test",
                         "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false",
                         "commit", "-qm", "fixture"], check=True, capture_output=True)
@@ -37,7 +39,7 @@ class ComponentInstallTests(unittest.TestCase):
         cls.archive = Path(fixture.name) / "taskscout.tar.gz"
         subprocess.run([GIT, "-C", str(cls.repo), "archive", "--format=tar.gz",
                         f"--prefix=taskscout-{cls.revision}/",
-                        f"--output={cls.archive}", "HEAD", "taskscout"], check=True)
+                        f"--output={cls.archive}", "HEAD", "taskscout", "LICENSE"], check=True)
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
