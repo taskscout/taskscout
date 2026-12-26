@@ -112,6 +112,11 @@ def task_filters(args):
     return filters
 
 
+def _scoped_project(filters):
+    """Return the scoped project name from Taskwarrior filter tokens, if any."""
+    return next((f.split(":", 1)[1] for f in filters if f.startswith("project:")), "")
+
+
 def sync_before_report(executable, no_sync):
     if not no_sync and os.environ.get("TASKSCOUT_SYNC", os.environ.get("TASKWARRIOR_SKILL_SYNC")) != "off":
         try:
@@ -204,6 +209,18 @@ def inline_code(value):
     return f"{fence}{padding}{value}{padding}{fence}"
 
 
+def _project_meta(entry):
+    """Normalize a project glossary entry into (meaning, intention, finish_condition)."""
+    if not isinstance(entry, dict):
+        return None, None, None
+    meaning = " ".join((entry.get("meaning") or "").split()) or None
+    intention = entry.get("intention")
+    if intention not in ("finite", "perpetual"):
+        return meaning, None, None
+    finish = (" ".join((entry.get("finish_condition") or "").split()) or None) if intention == "finite" else None
+    return meaning, intention, finish
+
+
 def label_inventory(executable, kind, expression):
     filters = label_filter(expression)
     pending = filters == ["+PENDING"]
@@ -226,20 +243,21 @@ def label_inventory(executable, kind, expression):
         bullets = []
         for name in sorted(counts[group], key=lambda name: (name.casefold(), name)):
             entry = entries.get(name)
-            entry = entry if isinstance(entry, dict) else {}
             count = counts[group][name]
             data = {"name": name, "count": count}
             fields = [f"{count} {count_label}"]
-            intention = entry.get("intention")
-            if group == "projects" and intention in ("finite", "perpetual"):
+            meaning, intention, finish = _project_meta(entry)
+            if group != "projects":
+                intention, finish = None, None
+            if intention:
                 data["intention"] = intention
                 fields.append(intention)
-            metadata_fields = ("meaning", "finish_condition") if data.get("intention") == "finite" else ("meaning",)
-            for field in metadata_fields:
-                value = entry.get(field)
-                if isinstance(value, str) and (value := " ".join(value.split())):
-                    data[field] = value
-                    fields.append(f"done when: {escape_markdown(value)}" if field == "finish_condition" else escape_markdown(value))
+            if meaning:
+                data["meaning"] = meaning
+                fields.append(escape_markdown(meaning))
+            if finish:
+                data["finish_condition"] = finish
+                fields.append(f"done when: {escape_markdown(finish)}")
             labels.append(data)
             display_name = f"+{name}" if group == "tags" else name
             bullets.append(f"- {inline_code(display_name)} — " + " · ".join(fields))
@@ -603,9 +621,13 @@ def parse_project_timestamp(value, zone):
 
 def projects_report(executable, filters, zone, today, limit=20, stale_days=30, include_records=False, flagged_only=False):
     """Summarize open projects with workload counts, next actions, and health flags."""
-    scoped_project = next((f.split(":", 1)[1] for f in filters if f.startswith("project:")), "")
-    open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
-    all_rows = export_rows(executable, ["rc.context=none", *filters], "export") if scoped_project else []
+    scoped_project = _scoped_project(filters)
+    if scoped_project:
+        all_rows = export_rows(executable, ["rc.context=none", *filters], "export")
+        open_rows = [row for row in all_rows if row.get("status") in {"pending", "waiting", "iterative"}]
+    else:
+        all_rows = []
+        open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
     glossary_projects = read_glossary(glossary_path()).get("projects", {})
     if not isinstance(glossary_projects, dict):
         glossary_projects = {}
@@ -685,15 +707,15 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             "flags": flags,
             "next_action": task_details(ready[0], zone, open_titles, include_records) if ready else None,
         }
-        if isinstance(meta_entry, dict):
-            if meaning := " ".join((meta_entry.get("meaning") or "").split()):
-                summary["meaning"] = meaning
-            if (intention := meta_entry.get("intention")) in ("finite", "perpetual"):
-                summary["intention"] = intention
-                if intention == "finite" and (finish := " ".join((meta_entry.get("finish_condition") or "").split())):
-                    summary["finish_condition"] = finish
-            if first_obs := parse_project_timestamp(meta_entry.get("first_observed"), zone):
-                summary["first_observed"] = first_obs
+        meaning, intention, finish = _project_meta(meta_entry)
+        if meaning:
+            summary["meaning"] = meaning
+        if intention:
+            summary["intention"] = intention
+        if finish:
+            summary["finish_condition"] = finish
+        if isinstance(meta_entry, dict) and (first_obs := parse_project_timestamp(meta_entry.get("first_observed"), zone)):
+            summary["first_observed"] = first_obs
         if scoped_project:
             hist = project_history.get(name, {"entries": [], "completed_count": 0})
             summary["completed_count"] = hist["completed_count"]
@@ -1184,7 +1206,7 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
     open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
     due_cutoff = today + timedelta(days=due_days)
     stale_cutoff = today - timedelta(days=stale_days)
-    scoped_project = next((f.split(":", 1)[1] for f in filters if f.startswith("project:")), "")
+    scoped_project = _scoped_project(filters)
 
     def details(row, **extra):
         item = task_details(row, zone, {}, include_records)
@@ -1394,6 +1416,22 @@ def display_date(value, field):
     return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
 
 
+def _timing_fields(row, fields):
+    """Format present Taskwarrior timestamp fields as compact label/date strings."""
+    parts = []
+    for item in fields:
+        field, label_text = item if isinstance(item, tuple) else (item, item)
+        if value := row.get(field):
+            parts.append(f"{label_text}: {display_date(value, field)}")
+    return parts
+
+
+def _append_more(bullets, hidden):
+    """Append a standard overflow bullet when items were omitted."""
+    if hidden > 0:
+        bullets.append(f"- ... and {hidden} more")
+
+
 def _meta_fields(row):
     """Format compact project, tag, and priority labels for a task."""
     fields = []
@@ -1426,9 +1464,7 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
     if event and (when := row.get("event_time")):
         fields.append(f"{row['event_label']}: {display_date(when, row['event_field'])}")
     if dates:
-        for field in ("wait", "scheduled", "due"):
-            if value := row.get(field):
-                fields.append(f"{field}: {display_date(value, field)}")
+        fields.extend(_timing_fields(row, ("wait", "scheduled", "due")))
     if (dates or age) and row.get("blocked_by"):
         fields.append("depends on: " + _format_titles(row["blocked_by"]))
     title = markdown_text(row["description"])
@@ -1465,8 +1501,7 @@ def render_sections(report, include_details=False, dates=False):
                 sections.append(section(heading, [message]))
             continue
         bullets = [task_bullet(row, dates=dates) for row in rows]
-        if count := omitted.get(heading):
-            bullets.append(f"- ... and {count} more")
+        _append_more(bullets, omitted.get(heading, 0))
         sections.append(section(heading, bullets))
     if omitted or "omitted" in report:
         records["omitted"] = omitted
@@ -1547,8 +1582,7 @@ def render_weekly(report, include_details=False):
 def render_query(report, include_details=False):
     rows = report["tasks"]
     bullets = [task_bullet(row, dates=True, meta=True) for row in rows]
-    if hidden := report["count"] - len(rows):
-        bullets.append(f"- ... and {hidden} more")
+    _append_more(bullets, report["count"] - len(rows))
     return {
         **report,
         "tasks": [compact_task(row, include_details) for row in rows],
@@ -1592,11 +1626,7 @@ def render_projects(report, include_details=False):
         if next_action is not None:
             if item["blocked_count"]:
                 fields.append(f"{item['blocked_count']} blocked")
-            timing = [
-                f"{field}: {display_date(value, field)}"
-                for field in ("scheduled", "due")
-                if (value := next_action.get(field))
-            ]
+            timing = _timing_fields(next_action, ("scheduled", "due"))
             label_text = f"next: *{markdown_text(next_action['description'])}*"
             if timing:
                 label_text += f" ({', '.join(timing)})"
@@ -1635,8 +1665,7 @@ def render_projects(report, include_details=False):
             **item,
             "next_action": compact_task(next_action, include_details) if next_action is not None else None,
         })
-    if hidden := report["count"] - len(report["projects"]):
-        bullets.append(f"- ... and {hidden} more")
+    _append_more(bullets, report["count"] - len(report["projects"]))
     empty_message = (
         "No flagged projects." if report.get("flagged_only") and report.get("total_projects")
         else "No open projects."
@@ -1680,11 +1709,7 @@ def render_inspect(report, include_details=False):
     if (urgency := task.get("urgency")) is not None and task["status"] not in {"completed", "deleted"}:
         meta_parts.append(f"urgency: {urgency:g}")
     lines.append("- " + " · ".join(meta_parts))
-    timing_parts = [
-        f"{field}: {display_date(value, field)}"
-        for field in ("wait", "scheduled", "due", "until")
-        if (value := task.get(field))
-    ]
+    timing_parts = _timing_fields(task, ("wait", "scheduled", "due", "until"))
     if timing_parts:
         lines.append("- Timing: " + " · ".join(timing_parts))
     if iter_rule := task.get("iter"):
@@ -1697,11 +1722,9 @@ def render_inspect(report, include_details=False):
     if unlocks := task.get("unlocks"):
         lines.append("- Unlocks: " + _format_titles(unlocks))
     end_label = "deleted" if task["status"] == "deleted" else "completed"
-    timeline_parts = [
-        f"{label_text}: {display_date(value, field)}"
-        for field, label_text in (("entry", "added"), ("start", "started"), ("end", end_label), ("modified", "updated"))
-        if (value := task.get(field))
-    ]
+    timeline_parts = _timing_fields(
+        task, (("entry", "added"), ("start", "started"), ("end", end_label), ("modified", "updated")),
+    )
     if timeline_parts:
         lines.append("- Timeline: " + " · ".join(timeline_parts))
     for note in task.get("annotations", ()):
@@ -1803,8 +1826,7 @@ def render_dependencies(report, include_details=False):
             bullets.append(
                 f"- {head} — unlocks {item['transitive_unlocks_count']} total ({item['direct_unlocks_count']} direct): {children}"
             )
-        if hidden := report["blocker_count"] - len(blockers):
-            bullets.append(f"- ... and {hidden} more")
+        _append_more(bullets, report["blocker_count"] - len(blockers))
         sections.append(section("Biggest blockers", bullets))
     if cycles := report["cycles"]:
         cyc_bullets = [f"- {_format_cycle(cyc)}" for cyc in cycles]
@@ -1851,8 +1873,7 @@ def render_hygiene(report, include_details=False):
         compact_report[key] = [compact_task(row, include_details) for row in items]
         if items:
             bullets = [task_bullet(row, dates=True, meta=True, stale=is_stale) for row in items]
-            if hidden := counts[key] - len(items):
-                bullets.append(f"- ... and {hidden} more")
+            _append_more(bullets, counts[key] - len(items))
             sections.append(section(heading, bullets))
     dups = report["duplicates"]
     compact_report["duplicates"] = [
@@ -1861,8 +1882,7 @@ def render_hygiene(report, include_details=False):
     ]
     if dups:
         dup_bullets = [f"- *{markdown_text(g['title'])}* ({g['count']} open)" for g in dups]
-        if hidden := counts["duplicates"] - len(dups):
-            dup_bullets.append(f"- ... and {hidden} more")
+        _append_more(dup_bullets, counts["duplicates"] - len(dups))
         sections.append(section("Possible duplicates", dup_bullets))
     scope_note = f" in {inline_code(report['project'])}" if report["project"] else ""
     compact_report["reply_to_user"] = report_text(sections, f"No hygiene issues found{scope_note}.")

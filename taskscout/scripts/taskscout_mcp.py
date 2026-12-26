@@ -786,9 +786,6 @@ def add_with_details(
     return run(WRITE, *args, "--", title, key="task", expected=dict)
 
 
-CLEAR_DATES = CLEAR_VALUES
-
-
 @mcp.tool()
 def update_timing(
     uuid: UUID,

@@ -854,3 +854,64 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([row["description"] for row in agenda["Overdue"]["tasks"]], ["Overdue high", "Overdue low"])
         overdue = self.report("agenda", "--reports", "overdue")
         self.assertEqual(overdue["Overdue"], ["Overdue high", "Overdue low"])
+
+    def test_scoped_projects_report_avoids_duplicate_open_export_and_shared_render_helpers(self):
+        from unittest import mock
+        import task_reports
+
+        calls = []
+        sample_rows = [
+            {
+                "uuid": "11111111-1111-4111-8111-111111111111",
+                "description": "Active task",
+                "project": "home",
+                "status": "pending",
+                "entry": "20261201T120000Z",
+                "urgency": 4.0,
+            },
+            {
+                "uuid": "22222222-2222-4222-8222-222222222222",
+                "description": "Template task",
+                "project": "home",
+                "status": "recurring",
+                "entry": "20261201T120000Z",
+            },
+            {
+                "uuid": "33333333-3333-4333-8333-333333333333",
+                "description": "Done task",
+                "project": "home",
+                "status": "completed",
+                "entry": "20261120T120000Z",
+            },
+        ]
+
+        def fake_export(executable, filters, *command):
+            calls.append((filters, command))
+            if command == ("export",):
+                return sample_rows
+            if command == ("+PENDING", "+READY", "export"):
+                return [sample_rows[0]]
+            return []
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            report = task_reports.projects_report(
+                "task", ["project:home"], ZoneInfo("America/Boise"), date(2026, 12, 26),
+            )
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["projects"][0]["open_count"], 1)
+        self.assertEqual(report["projects"][0]["completed_count"], 1)
+        self.assertFalse(any(cmd[0] == task_reports.OPEN_FILTER for _, cmd in calls))
+
+        bullets = []
+        task_reports._append_more(bullets, 0)
+        task_reports._append_more(bullets, 2)
+        self.assertEqual(bullets, ["- ... and 2 more"])
+        self.assertEqual(task_reports._scoped_project(["+PENDING", "project:home"]), "home")
+        self.assertEqual(
+            task_reports._project_meta({"meaning": " House  upkeep ", "intention": "perpetual", "finish_condition": "ignored"}),
+            ("House upkeep", "perpetual", None),
+        )
+        self.assertEqual(
+            task_reports._timing_fields({"entry": "2026-12-01T05:00:00-07:00"}, (("entry", "added"), ("due", "due"))),
+            ["added: 2026-12-01 05:00"],
+        )
