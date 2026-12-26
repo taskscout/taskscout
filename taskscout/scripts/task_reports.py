@@ -1368,8 +1368,7 @@ def read_reports(executable, args):
 
 
 def markdown_text(value):
-    value = " ".join(value.splitlines())
-    value = re.sub(r"([\\*_`\[\]~<>&#])", r"\\\1", value)
+    value = escape_markdown(" ".join(value.splitlines())).replace("#", "\\#")
     return re.sub(r"^(\d{1,9})?([-+.)])(?=\s|$)", r"\1\\\2", value)
 
 

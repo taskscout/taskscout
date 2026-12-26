@@ -596,21 +596,21 @@ def main(stack):
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
+        if getattr(args, "expect_title", None) is not None and before["description"] != args.expect_title:
+            raise ValueError("Title does not match the supplied UUID.")
         if args.operation == "modify" and args.expect_title is not None:
-            if before["description"] != args.expect_title:
-                raise ValueError("Title does not match the supplied UUID.")
             if any(field in expected for field in ("due", "wait", "scheduled")) and (
                     before["status"] == "iterative" or before.get("parent") or before.get("recur")):
                 raise ValueError("Use the recurrence workflow for timing changes to recurring tasks.")
-            if "project" in expected and (before.get("parent") or before.get("recur")):
-                raise ValueError("Inspect the classic recurring series before changing its project.")
-            if "priority" in expected and (before.get("parent") or before.get("recur")):
-                raise ValueError("Inspect the classic recurring series before changing its priority.")
-            if has_tag_change and (before.get("parent") or before.get("recur")):
-                raise ValueError("Inspect the classic recurring series before changing its tags.")
+            if before.get("parent") or before.get("recur"):
+                for condition, field_name in (
+                    ("project" in expected, "project"),
+                    ("priority" in expected, "priority"),
+                    (has_tag_change, "tags"),
+                ):
+                    if condition:
+                        raise ValueError(f"Inspect the classic recurring series before changing its {field_name}.")
         if args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
-            if before["description"] != args.expect_title:
-                raise ValueError("Title does not match the supplied UUID.")
             change_type = args.operation == "change-recurrence-type"
             classic = before.get("recur") and (before.get("parent") or before["status"] in {"recurring", "deleted"})
             if classic:
@@ -741,8 +741,6 @@ def main(stack):
             print_verified(row, "Completed", zone, extra_labels=labels)
             return
         if args.operation == "reopen":
-            if before["description"] != args.expect_title:
-                raise ValueError("Title does not match the supplied UUID.")
             if any(key in before for key in ("parent", "recur", "iter", "iter_count")):
                 raise ValueError("Inspect the recurrence and its successor before reopening an occurrence.")
             if before["status"] == args.from_status:
@@ -755,8 +753,6 @@ def main(stack):
             print_verified(row, "Reopened")
             return
         if args.operation == "delete":
-            if before["description"] != args.expect_title:
-                raise ValueError("Title does not match the supplied UUID.")
             if before["status"] != "deleted":
                 if before["status"] not in OPEN:
                     raise ValueError("The selected task is not open.")

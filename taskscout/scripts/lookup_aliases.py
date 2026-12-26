@@ -2,6 +2,7 @@
 """Read and maintain user-confirmed task lookup aliases in the private glossary."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -71,16 +72,34 @@ def alias_key(tokens, aliases):
     return None
 
 
+@contextmanager
+def edit_glossary():
+    """Lock, read, and atomically update the private glossary when modified."""
+    path = glossary_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Share the inventory hook's lock so refreshes and updates preserve both.
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        glossary = read_glossary(path)
+        before = json.dumps(glossary, ensure_ascii=False, indent=2, sort_keys=True)
+        yield glossary
+        after = json.dumps(glossary, ensure_ascii=False, indent=2, sort_keys=True)
+        if before == after:
+            return
+        staged = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+        try:
+            with staged:
+                staged.write(after + "\n")
+            os.replace(staged.name, path)
+        finally:
+            Path(staged.name).unlink(missing_ok=True)
+
+
 def remember(canonical, alias):
     target, source = words(canonical), words(alias)
     if not target or not source or source == target:
         raise ValueError("Provide two distinct action phrases.")
-    path = glossary_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Share the inventory hook's lock so refreshes and alias updates preserve both.
-    with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        glossary = read_glossary(path)
+    with edit_glossary() as glossary:
         aliases = alias_map(glossary)
         target = aliases.get(target, target)
         previous = aliases.get(source)
@@ -92,15 +111,6 @@ def remember(canonical, alias):
         variants = groups.setdefault(" ".join(target), [])
         variants.append(" ".join(source))
         alias_map(glossary)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:
-            staged_path = Path(staged.name)
-            try:
-                json.dump(glossary, staged, ensure_ascii=False, indent=2)
-                staged.write("\n")
-                staged.flush()
-                os.replace(staged_path, path)
-            finally:
-                staged_path.unlink(missing_ok=True)
     return {"saved": True, "canonical": " ".join(target), "alias": " ".join(source)}
 
 

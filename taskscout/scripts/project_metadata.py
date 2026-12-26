@@ -2,19 +2,15 @@
 """Find active projects that need definitions and save confirmed metadata."""
 
 import argparse
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
-import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
-import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from lookup_aliases import glossary_path, read_glossary
+from lookup_aliases import edit_glossary, glossary_path, read_glossary
 
 
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
@@ -136,27 +132,6 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
         else:
             entry["prompt_after"] = (datetime.now(timezone.utc) + timedelta(days=snooze_days)).timestamp()
     return {"name": name, **entry}
-
-
-@contextmanager
-def edit_glossary():
-    path = glossary_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        glossary = read_glossary(path)
-        before = json.dumps(glossary, ensure_ascii=False, indent=2, sort_keys=True)
-        yield glossary
-        after = json.dumps(glossary, ensure_ascii=False, indent=2, sort_keys=True)
-        if before == after:
-            return
-        staged = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
-        try:
-            with staged:
-                staged.write(after + "\n")
-            os.replace(staged.name, path)
-        finally:
-            Path(staged.name).unlink(missing_ok=True)
 
 
 def save_tag_meaning(name, meaning, *, inferred=False):

@@ -1652,3 +1652,29 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual([t["description"] for t in played["activity"]["Completed"]], ["Play chess"])
         missed = json.loads(self.run_command(*recent_rep, "--search=dentist"))
         self.assertEqual(missed["count"], 0)
+
+    def test_shared_glossary_alias_and_additional_irregular_lemmas(self):
+        from project_metadata import edit_glossary
+
+        with patch.dict(os.environ, self.env):
+            with edit_glossary() as glossary:
+                glossary["auto_labeling"] = False
+        alias_cli = (sys.executable, str(SCRIPTS / "lookup_aliases.py"))
+        first = json.loads(self.run_command(*alias_cli, "say hello", "greet"))
+        self.assertEqual(first, {"saved": True, "canonical": "say hello", "alias": "greet"})
+        repeat = json.loads(self.run_command(*alias_cli, "say hello", "greet"))
+        self.assertEqual(repeat, {"saved": False, "canonical": "say hello", "alias": "greet"})
+        conflict = subprocess.run([*alias_cli, "call mom", "greet"], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(conflict.returncode, 0)
+
+        self.run_command("task", "add", "--", "Say hello to Alice")
+        self.run_command("task", "add", "--", "Speed up build")
+        lookup = (sys.executable, str(SCRIPTS / "find_open_tasks.py"))
+        self.assertEqual(
+            [row["description"] for row in json.loads(self.run_command(*lookup, "said hello to Alice"))],
+            ["Say hello to Alice"],
+        )
+        self.assertEqual(
+            [row["description"] for row in json.loads(self.run_command(*lookup, "sped up build"))],
+            ["Speed up build"],
+        )
