@@ -861,6 +861,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         deps_cmd = (sys.executable, str(SCRIPTS / "task_reports.py"), "dependencies", "--render-report")
         card = json.loads(self.run_command(*deps_cmd, "--title", "Mail thank-you card"))
         self.assertTrue(card["found"])
+        self.assertNotIn("blocked_by_refs", card["task"])
         self.assertEqual(card["task"]["total_prerequisites"], 3)
         self.assertEqual(card["task"]["total_unlocks"], 1)
         self.assertEqual(
@@ -877,8 +878,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("- Total open prerequisites: 3", card["reply_to_user"])
         self.assertIn("- Unlocks (1 total, 1 direct): *Confirm delivery*", card["reply_to_user"])
 
+        card_detailed = json.loads(self.run_command(*deps_cmd, "--task-records", "--title", "Mail thank-you card"))
+        self.assertIn("blocked_by_refs", card_detailed["task"])
+
         overview = json.loads(self.run_command(*deps_cmd, "--project", "home"))
         self.assertEqual(overview["blockers"][0]["description"], "Get address")
+        self.assertNotIn("status", overview["blockers"][0])
         self.assertEqual(overview["blockers"][0]["transitive_unlocks_count"], 3)
         self.assertEqual(overview["blockers"][0]["direct_unlocks_count"], 1)
         self.assertEqual(len(overview["dangling"]), 1)
@@ -1535,11 +1540,22 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             unlabeled_result = MCP.run(MCP.WRITE, "add", "--", "unlabeled", key="task", expected=dict)
             existing_result = MCP.run(MCP.WRITE, "add", "--labels", "service", "--", "Existing",
                                       key="task", expected=dict)
+            deleted_result = MCP.run(
+                MCP.WRITE, "delete", "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "--expect-title=Existing",
+                key="task", expected=dict,
+            )
+            unlinked_result = MCP.run(
+                MCP.WRITE, "unlink-dependency",
+                "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "11111111-1111-4111-8111-111111111111",
+                key="task", expected=dict,
+            )
         self.assertEqual(result["status"], "ok")
         self.assertIsNone(result["project_definition_prompt"])
         self.assertEqual(service_result["project_definition_prompt"]["name"], "service")
         self.assertIsNone(unlabeled_result["project_definition_prompt"])
         self.assertIsNone(existing_result["project_definition_prompt"])
+        self.assertIsNone(deleted_result["project_definition_prompt"])
+        self.assertIsNone(unlinked_result["project_definition_prompt"])
         meta_calls = [c.args[0][2:] for c in mocked.call_args_list if Path(c.args[0][1]).name == "project_metadata.py"]
         self.assertEqual(meta_calls, [["pending", "--project", "personal"], ["pending", "--project", "service"]])
 

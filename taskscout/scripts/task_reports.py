@@ -1440,15 +1440,23 @@ def markdown_text(value):
     return re.sub(r"^(\d{1,9})?([-+.)])(?=\s|$)", r"\1\\\2", value)
 
 
-def compact_task(row, include_details):
-    return row if include_details else {
-        key: row[key]
-        for key in (
-            "uuid", "description", "blocked_by", "blocked_by_refs",
-            "suggested_project", "suggested_projects", "suggestion_reason",
-        )
-        if key in row
-    }
+COMPACT_TASK_KEYS = (
+    "uuid", "description", "blocked_by", "blocked_by_refs",
+    "suggested_project", "suggested_projects", "suggestion_reason",
+)
+DEPENDENCY_TASK_KEYS = (
+    "uuid", "description", "status", "project", "open", "waiting", "actionable",
+    "in_cycle", "blocked_by_cycle", "root_prerequisites", "shortest_path",
+    "direct_prerequisites", "total_prerequisites", "direct_unlocks", "total_unlocks",
+)
+DEPENDENCY_BLOCKER_KEYS = (
+    "uuid", "description", "project", "readiness",
+    "direct_unlocks_count", "transitive_unlocks_count", "direct_unlocks",
+)
+
+
+def compact_task(row, include_details, keys=COMPACT_TASK_KEYS):
+    return row if include_details else {key: row[key] for key in keys if key in row}
 
 
 def display_date(value, field):
@@ -1853,7 +1861,7 @@ def render_dependencies(report, include_details=False):
             lines.append("- No open prerequisites, dependents, cycles, or dangling links.")
         return {
             "found": True,
-            "task": task,
+            "task": compact_task(task, include_details, DEPENDENCY_TASK_KEYS),
             "cycles": report.get("cycles", []),
             "dangling": report.get("dangling", []),
             "reply_to_user": "\n".join(lines),
@@ -1894,7 +1902,7 @@ def render_dependencies(report, include_details=False):
     return {
         "project": report.get("project", ""),
         "blocker_count": report["blocker_count"],
-        "blockers": report["blockers"],
+        "blockers": [compact_task(item, include_details, DEPENDENCY_BLOCKER_KEYS) for item in report["blockers"]],
         "cycles": report["cycles"],
         "dangling": report["dangling"],
         "cycle_blocked_count": report["cycle_blocked_count"],

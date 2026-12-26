@@ -131,7 +131,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         response["project_definition_prompt"] = None
         written_task = response.get("task") or {}
         written_project = written_task.get("project")
-        if written_project and written_task.get("created") is not False:
+        if args[0] not in {"delete", "unlink-dependency"} and written_project and written_task.get("created") is not False:
             definitions = run(PROJECT_METADATA, "pending", "--project", written_project,
                               key="definitions", expected=dict)
             if definitions["status"] == "ok":
