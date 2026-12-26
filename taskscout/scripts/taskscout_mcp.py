@@ -378,7 +378,7 @@ def inspect_task(
     include_closed: bool = False,
     include_details: bool = False,
 ) -> dict:
-    """Inspect one task's status, project, tags, priority, timing, recurrence, open prerequisites (depends on), dependents it unlocks, timeline, and annotations. Pass uuid when known, or title. Set include_closed to search completed or deleted tasks when no open task matches. Copy reply_to_user. Set include_details for extra task metadata."""
+    """Inspect one task's status, project, tags, priority, urgency, timing, recurrence, open prerequisites (depends on), dependents it unlocks, timeline, and annotations. Pass uuid when known, or title. Set include_closed to search completed or deleted tasks when no open task matches. Copy reply_to_user. Set include_details for extra task metadata."""
     phrase = title.strip()
     if uuid is None and not phrase:
         return {"status": "error", "message": "Provide a task uuid or title."}
@@ -498,6 +498,34 @@ def pending_label_selection(labels, no_auto_labels, project=""):
     }
 
 
+def _require_timezone(message: str) -> tuple[str, dict | None]:
+    zone = os.environ.get("TASKSCOUT_TIMEZONE")
+    if not zone:
+        return "", {"status": "error", "message": message}
+    return zone, None
+
+
+def _build_add_args(
+    *, no_auto_labels: bool = False, labels: list[str] | None = None,
+    project: str = "", priority: str = "", note: str = "", extra: tuple[str, ...] | list[str] = (),
+) -> tuple[list[str] | None, dict | None]:
+    if note and not note.strip():
+        return None, {"status": "error", "message": "Provide non-empty note text."}
+    if selection := pending_label_selection(labels, no_auto_labels, project):
+        return None, selection
+    args = ["--no-auto-labels"] if no_auto_labels else []
+    if project:
+        args.extend(["--project", project])
+    if priority:
+        args.extend(["--priority", priority])
+    if cleaned_note := note.strip():
+        args.extend(["--annotate", cleaned_note])
+    args.extend(extra)
+    for label in labels or []:
+        args.extend(["--labels", label])
+    return args, None
+
+
 @mcp.tool(name="add")
 def add_undated(
     title: Annotated[str, Field(description=(
@@ -520,19 +548,11 @@ def add_undated(
     using [] if none fit. Set no_auto_labels when the user asks to leave the task unlabeled.
     Store extra details (such as a URL or reference note) in note rather than bloating title.
     """
-    if note and not note.strip():
-        return {"status": "error", "message": "Provide non-empty note text."}
-    if selection := pending_label_selection(labels, no_auto_labels, project):
-        return selection
-    args = ["--no-auto-labels"] if no_auto_labels else []
-    if project:
-        args.extend(["--project", project])
-    if priority:
-        args.extend(["--priority", priority])
-    if cleaned_note := note.strip():
-        args.extend(["--annotate", cleaned_note])
-    for label in labels or []:
-        args.extend(["--labels", label])
+    args, error = _build_add_args(
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
+    )
+    if error is not None:
+        return error
     return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
 
 
@@ -599,11 +619,14 @@ def ensure_recurring_reminder(
     """
     if reminder_time and not reminder_date:
         return {"status": "error", "message": "A clock time needs a corresponding date."}
-    if selection := pending_label_selection(labels, no_auto_labels, project):
-        return selection
-    zone = os.environ.get("TASKSCOUT_TIMEZONE")
-    if not zone:
-        return {"status": "error", "message": "TASKSCOUT_TIMEZONE is required for the first deadline."}
+    common_args, error = _build_add_args(
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
+    )
+    if error is not None:
+        return error
+    zone, error = _require_timezone("TASKSCOUT_TIMEZONE is required for the first deadline.")
+    if error is not None:
+        return error
     due_date = first_due_date or reminder_date or "today"
     args = [
         f"--iter={iter}", "--repeat-type", recurrence_type,
@@ -615,14 +638,7 @@ def ensure_recurring_reminder(
         args.extend(["--wait", reminder_date])
     if reminder_time:
         args.extend(["--wait-time", reminder_time])
-    if no_auto_labels:
-        args.append("--no-auto-labels")
-    if project:
-        args.extend(["--project", project])
-    if priority:
-        args.extend(["--priority", priority])
-    for label in labels or []:
-        args.extend(["--labels", label])
+    args.extend(common_args)
     response = run(WRITE, "add", *args, "--", title, key="task", expected=dict)
     if response["status"] == "ok":
         cadence = {
@@ -727,42 +743,34 @@ def add_with_details(
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
-    if note and not note.strip():
-        return {"status": "error", "message": "Provide non-empty note text."}
     if any(clock and not day for day, clock in (
         (deadline_date, deadline_time), (reminder_date, reminder_time), (scheduled_date, scheduled_time),
     )):
         return {"status": "error", "message": "A clock time needs a corresponding date."}
     args = ["add"]
-    if no_auto_labels:
-        args.append("--no-auto-labels")
     if deadline_date or reminder_date or scheduled_date:
-        zone = os.environ.get("TASKSCOUT_TIMEZONE")
-        if not zone:
-            return {
-                "status": "error",
-                "message": "TaskScout could not save the timing because its local server time zone is not configured.",
-            }
+        zone, error = _require_timezone(
+            "TaskScout could not save the timing because its local server time zone is not configured."
+        )
+        if error is not None:
+            return error
         args.extend(["--timezone", zone])
-    if selection := pending_label_selection(labels, no_auto_labels, project):
-        return selection
-    if project:
-        args.extend(["--project", project])
-    if priority:
-        args.extend(["--priority", priority])
-    if cleaned_note := note.strip():
-        args.extend(["--annotate", cleaned_note])
+    extra = []
     for flag, value in (
         ("--due", deadline_date), ("--due-time", deadline_time),
         ("--wait", reminder_date), ("--wait-time", reminder_time),
         ("--scheduled", scheduled_date), ("--scheduled-time", scheduled_time),
     ):
         if value:
-            args.extend([flag, value])
+            extra.extend([flag, value])
     if prerequisite_uuid:
-        args.extend(["--depends", str(prerequisite_uuid)])
-    for label in labels or []:
-        args.extend(["--labels", label])
+        extra.extend(["--depends", str(prerequisite_uuid)])
+    common_args, error = _build_add_args(
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note, extra=extra,
+    )
+    if error is not None:
+        return error
+    args.extend(common_args)
     return run(WRITE, *args, "--", title, key="task", expected=dict)
 
 
@@ -790,9 +798,9 @@ def update_timing(
         return {"status": "error", "message": "Provide at least one changed date; a clock time needs a non-clear date."}
     args = ["modify", str(uuid), "--expect-title", expected_title]
     if any(day and day.strip().casefold() not in CLEAR_DATES for _, day, _ in dates):
-        zone = os.environ.get("TASKSCOUT_TIMEZONE")
-        if not zone:
-            return {"status": "error", "message": "TaskScout's local server time zone is not configured."}
+        zone, error = _require_timezone("TaskScout's local server time zone is not configured.")
+        if error is not None:
+            return error
         args.extend(["--timezone", zone])
     for flag, day, clock in dates:
         if day:
@@ -937,12 +945,11 @@ def complete_task(
     """Complete the verified open record only after matching its action and any relevant date to the user’s request. Pass completed_date only when the user specifies a completion date (yesterday or a past YYYY-MM-DD). Sync and return newly unblocked tasks. Taskwarrior advances recurring dates natively."""
     args = ["done", str(uuid)]
     if day := completed_date.strip():
-        zone = os.environ.get("TASKSCOUT_TIMEZONE")
-        if not zone:
-            return {
-                "status": "error",
-                "message": "TaskScout could not save the completion date because its local server time zone is not configured.",
-            }
+        zone, error = _require_timezone(
+            "TaskScout could not save the completion date because its local server time zone is not configured."
+        )
+        if error is not None:
+            return error
         args.extend(["--date", day, "--timezone", zone])
     return run(WRITE, *args, key="task", expected=dict)
 

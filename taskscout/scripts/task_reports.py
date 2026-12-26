@@ -319,7 +319,7 @@ def upcoming_deadlines(rows, late, zone, today, days):
     return sorted(
         (row for row in rows if row["uuid"] not in late_ids and row.get("due")
          and today <= local_timestamp(row["due"], zone).date() <= end),
-        key=lambda row: (row["due"], row["uuid"]),
+        key=lambda row: (row["due"], *task_sort_key(row)),
     )
 
 
@@ -694,9 +694,41 @@ INSPECT_EXTRA_SKIP = frozenset({
 })
 
 
+def resolve_task_target(
+    executable, open_rows, open_by_uuid, open_titles, zone,
+    *, target_uuid=None, title="", include_closed=False, include_records=False,
+):
+    phrase = title.strip()
+    if target_uuid:
+        if row := open_by_uuid.get(target_uuid):
+            matches = [row]
+        else:
+            matches = export_rows(executable, ["rc.context=none", f"uuid:{target_uuid}"], "export")[:1]
+    else:
+        matches = match_tasks(open_rows, phrase)
+        if not matches and include_closed:
+            closed_rows = export_rows(
+                executable, ["rc.context=none", "(", "status:completed", "or", "status:deleted", ")"], "export",
+            )
+            closed_rows.sort(key=lambda r: (r.get("end") or r.get("modified") or "", r["uuid"]), reverse=True)
+            matches = match_tasks(closed_rows, phrase)
+    if not matches:
+        return None, {"found": False, "task": None}
+    if len(matches) > 1:
+        return None, {
+            "found": False,
+            "ambiguous": True,
+            "candidates": [row["description"] for row in matches],
+            "matches": [task_details(row, zone, open_titles, include_records) for row in matches],
+        }
+    return matches[0], None
+
+
 def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=False):
     open_titles = {uuid: item["description"] for uuid, item in open_by_uuid.items()}
     details = task_details(row, zone, open_titles, include_uuid=True)
+    if row.get("status") not in {"completed", "deleted"} and (urgency := row.get("urgency")) is not None:
+        details["urgency"] = round(float(urgency), 2)
     for field in ("until", "entry", "end", "modified"):
         if value := row.get(field):
             details[field] = local_timestamp(value, zone).isoformat()
@@ -741,31 +773,16 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
             unlocks_by_uuid.setdefault(dep, []).append(row)
     for dependents in unlocks_by_uuid.values():
         dependents.sort(key=task_sort_key)
-    if target_uuid:
-        if row := open_by_uuid.get(target_uuid):
-            matches = [row]
-        else:
-            matches = export_rows(executable, ["rc.context=none", f"uuid:{target_uuid}"], "export")[:1]
-    else:
-        matches = match_tasks(open_rows, phrase)
-        if not matches and include_closed:
-            closed_rows = export_rows(
-                executable, ["rc.context=none", "(", "status:completed", "or", "status:deleted", ")"], "export",
-            )
-            closed_rows.sort(key=lambda r: (r.get("end") or r.get("modified") or "", r["uuid"]), reverse=True)
-            matches = match_tasks(closed_rows, phrase)
-    if not matches:
-        return {"found": False, "task": None}
-    if len(matches) > 1:
-        return {
-            "found": False,
-            "ambiguous": True,
-            "candidates": [row["description"] for row in matches],
-            "matches": [task_details(row, zone, open_titles, include_records) for row in matches],
-        }
+    row, unresolved = resolve_task_target(
+        executable, open_rows, open_by_uuid, open_titles, zone,
+        target_uuid=target_uuid, title=phrase, include_closed=include_closed,
+        include_records=include_records,
+    )
+    if unresolved is not None:
+        return unresolved
     return {
         "found": True,
-        "task": inspect_details(matches[0], zone, open_by_uuid, unlocks_by_uuid, include_records),
+        "task": inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records),
     }
 
 
@@ -903,24 +920,12 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
     ref = lambda u: {"uuid": u, "description": open_titles[u]}
 
     if target_uuid or phrase:
-        if target_uuid:
-            if row := open_by_uuid.get(target_uuid):
-                matches = [row]
-            else:
-                matches = export_rows(executable, ["rc.context=none", f"uuid:{target_uuid}"], "export")[:1]
-        else:
-            matches = match_tasks(open_rows, phrase)
-        if not matches:
-            return {"mode": "task", "found": False, "task": None}
-        if len(matches) > 1:
-            return {
-                "mode": "task",
-                "found": False,
-                "ambiguous": True,
-                "candidates": [row["description"] for row in matches],
-                "matches": [task_details(row, zone, open_titles, include_records) for row in matches],
-            }
-        row = matches[0]
+        row, unresolved = resolve_task_target(
+            executable, open_rows, open_by_uuid, open_titles, zone,
+            target_uuid=target_uuid, title=phrase, include_records=include_records,
+        )
+        if unresolved is not None:
+            return {"mode": "task", **unresolved}
         u = row["uuid"]
         if u not in open_by_uuid:
             return {
@@ -1176,7 +1181,7 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
 
     due_unscheduled.sort(key=lambda r: (r["due"], r["description"].casefold(), r["uuid"]))
     scheduled_undated.sort(key=lambda r: (r["scheduled"], r["description"].casefold(), r["uuid"]))
-    no_project.sort(key=lambda r: (-float(r.get("urgency", 0)), r["description"].casefold(), r["uuid"]))
+    no_project.sort(key=task_sort_key)
     stale.sort(key=lambda item: (item[0], item[2]["description"].casefold(), item[2]["uuid"]))
     duplicates = [
         {
@@ -1304,6 +1309,8 @@ def read_reports(executable, args):
                 export_rows(executable, filters, *ready, *limit, *command))
         if compact and report == "active":
             rows.sort(key=lambda row: (row["start"], row["uuid"]))
+        elif report in ("due", "scheduled"):
+            rows.sort(key=task_sort_key)
         dependencies = dependency_titles(executable, rows) if args.task_records and report in ("due", "overdue") else {}
         titles = []
         for row in rows:
@@ -1605,7 +1612,7 @@ def render_projects(report, include_details=False):
     return result
 
 
-def render_inspect(report, include_details=False):
+def render_unresolved_task(report, include_details=False):
     if report.get("ambiguous"):
         matches = report["matches"]
         bullets = [task_bullet(row, dates=True, meta=True) for row in matches]
@@ -1616,9 +1623,15 @@ def render_inspect(report, include_details=False):
             "matches": [compact_task(row, include_details) for row in matches],
             "reply_to_user": "Multiple tasks match:\n\n" + "\n".join(bullets),
         }
-    task = report.get("task")
-    if not task:
+    if not report.get("task"):
         return {"found": False, "task": None, "reply_to_user": "No matching task found."}
+    return None
+
+
+def render_inspect(report, include_details=False):
+    if unresolved := render_unresolved_task(report, include_details):
+        return unresolved
+    task = report["task"]
     lines = [f"**{markdown_text(task['description'])}**", ""]
     meta_parts = [f"Status: {task['status']}"]
     if project := task.get("project"):
@@ -1627,6 +1640,8 @@ def render_inspect(report, include_details=False):
         meta_parts.append("tags: " + " ".join(inline_code(f"+{tag}") for tag in tags))
     if priority := task.get("priority"):
         meta_parts.append(f"priority: {priority}")
+    if (urgency := task.get("urgency")) is not None and task["status"] not in {"completed", "deleted"}:
+        meta_parts.append(f"urgency: {urgency:g}")
     lines.append("- " + " · ".join(meta_parts))
     timing_parts = [
         f"{field}: {display_date(value, field)}"
@@ -1666,19 +1681,9 @@ def render_inspect(report, include_details=False):
 
 def render_dependencies(report, include_details=False):
     if report.get("mode") == "task":
-        if report.get("ambiguous"):
-            matches = report["matches"]
-            bullets = [task_bullet(row, dates=True, meta=True) for row in matches]
-            return {
-                "found": False,
-                "ambiguous": True,
-                "candidates": report["candidates"],
-                "matches": [compact_task(row, include_details) for row in matches],
-                "reply_to_user": "Multiple tasks match:\n\n" + "\n".join(bullets),
-            }
-        task = report.get("task")
-        if not task:
-            return {"found": False, "task": None, "reply_to_user": "No matching task found."}
+        if unresolved := render_unresolved_task(report, include_details):
+            return unresolved
+        task = report["task"]
         lines = [f"**{markdown_text(task['description'])}**", ""]
         if not task.get("open", True):
             lines.append(f"- Status: {task['status']} (no open dependency chain).")

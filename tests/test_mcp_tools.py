@@ -1527,3 +1527,22 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(updated["projects"]["personal"]["observed"])
         self.assertFalse(updated["tags"]["obsolete"]["observed"])
         self.assertTrue(updated["tags"]["errand"]["observed"])
+
+    def test_inspect_includes_urgency_for_open_tasks_only(self):
+        self.run_command("task", "add", "priority:H", "--", "Urgent open task")
+        self.run_command("task", "add", "--", "Closed task")
+        rows = json.loads(self.run_command("task", "export"))
+        closed_uuid = next(r["uuid"] for r in rows if r["description"] == "Closed task")
+        self.run_command("task", closed_uuid, "done")
+
+        inspector = (sys.executable, str(SCRIPTS / "task_reports.py"), "inspect", "--render-report")
+        open_res = json.loads(self.run_command(*inspector, "--title", "Urgent open task"))
+        self.assertTrue(open_res["found"])
+        self.assertIn("urgency:", open_res["reply_to_user"])
+        detailed = json.loads(self.run_command(*inspector, "--title", "Urgent open task", "--task-records"))
+        self.assertGreater(detailed["task"]["urgency"], 0)
+
+        closed_res = json.loads(self.run_command(*inspector, "--title", "Closed task", "--include-closed", "--task-records"))
+        self.assertTrue(closed_res["found"])
+        self.assertNotIn("urgency", closed_res["task"])
+        self.assertNotIn("urgency:", closed_res["reply_to_user"])

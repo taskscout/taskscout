@@ -828,3 +828,15 @@ class ReportTests(unittest.TestCase):
             "count": 0, "limit": None, "at_capacity": False, "tasks": [], "suggested_action": None,
         })
         self.assertNotIn("work_in_progress", self.report("next", "--summary"))
+
+    def test_agenda_due_and_scheduled_sort_by_urgency(self):
+        for index in range(4):
+            self.add_task(f"Scheduled low {index}", "scheduled:today", "priority:L")
+        self.add_task("Scheduled high", "scheduled:today", "priority:H")
+        self.add_task("Due low", "due:eod", "priority:L")
+        self.add_task("Due high", "due:eod", "priority:H")
+        agenda = self.report("agenda")
+        self.assertEqual(agenda["Due today"], ["Due high", "Due low"])
+        self.assertEqual(agenda["Scheduled today"][0], "Scheduled high")
+        self.assertEqual(len(agenda["Scheduled today"]), 3)
+        self.assertEqual(agenda["omitted"]["Scheduled today"], 2)
