@@ -58,7 +58,7 @@ For [automatic completion](auto-completion.md), also run `task config uda.autodo
 
 Create a private `labels.json` with `{"preferences": {}, "projects": {}, "tags": {}}`. Use `$XDG_CONFIG_HOME/taskscout/` or `~/.config/taskscout/`, or set `TASKSCOUT_LABELS` to the file path. Use `preferences` only for the user's conventions for naming tasks, projects, and tags and assigning labels. Examples include capitalization, abbreviations, and when to use a project or a tag.
 
-Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `python3 hooks/on-exit-skill-labels --refresh`. The hook refreshes the inventory after sync, or after writes in local-only mode. Your meanings and preferences stay in the private file.
+Link `hooks/on-exit-skill-labels` into the Taskwarrior hooks directory and run `python3 hooks/on-exit-skill-labels --refresh`. The hook refreshes the inventory after sync, or after writes in local-only mode, keeping metadata for active and completed tasks while pruning labels no longer associated with any non-deleted task. Your remaining meanings and preferences stay in the private file.
 
 
 ### Project definitions

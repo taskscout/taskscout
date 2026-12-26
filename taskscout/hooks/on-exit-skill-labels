@@ -32,11 +32,14 @@ def refresh(path, context):
         discovered = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         for group, names in observed.items():
             labels = data.setdefault(group, {})
+            for name in list(labels):
+                if name not in names:
+                    del labels[name]
             for name in names:
                 initial = {"first_observed": discovered} if group == "projects" else {}
-                labels.setdefault(name, initial)
-            for name, entry in labels.items():
-                entry["observed"] = name in names
+                entry = labels.setdefault(name, initial)
+                if isinstance(entry, dict):
+                    entry["observed"] = True
         content = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         if content != previous:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:

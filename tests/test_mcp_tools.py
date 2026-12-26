@@ -1540,15 +1540,21 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         meta_calls = [c.args[0][2:] for c in mocked.call_args_list if Path(c.args[0][1]).name == "project_metadata.py"]
         self.assertEqual(meta_calls, [["pending", "--project", "personal"], ["pending", "--project", "service"]])
 
-    def test_on_exit_skill_labels_ignores_deleted_only_labels(self):
+    def test_on_exit_skill_labels_prunes_deleted_only_labels_and_keeps_completed(self):
+        import project_metadata as PM
+
         glossary = Path(self.env["TASKSCOUT_LABELS"])
         glossary.write_text(json.dumps({
             "auto_labeling": True,
             "projects": {
                 "service": {"meaning": "Service or helping others", "observed": True},
+                "finished": {"meaning": "Completed project", "intention": "finite", "finish_condition": "Shipped", "observed": True},
+                "orphan": {"meaning": "No tasks at all", "observed": True},
             },
             "tags": {
                 "obsolete": {"meaning": "Old tag", "observed": True},
+                "milestone": {"meaning": "Done milestone", "observed": True},
+                "unused": {"meaning": "Never used", "observed": True},
             },
         }), encoding="utf-8")
         subprocess.run(
@@ -1571,6 +1577,15 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                     "status": "pending",
                     "entry": "20261225T150000Z",
                 },
+                {
+                    "uuid": "44444444-4444-4444-8444-444444444443",
+                    "description": "Completed project task",
+                    "project": "finished",
+                    "tags": ["milestone"],
+                    "status": "completed",
+                    "entry": "20261220T150000Z",
+                    "end": "20261224T150000Z",
+                },
             ]),
             env=self.env, text=True, check=True, capture_output=True,
         )
@@ -1578,10 +1593,24 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         hook = str(SCRIPTS.parent / "hooks" / "on-exit-skill-labels")
         self.run_command(sys.executable, hook, "--refresh")
         updated = json.loads(glossary.read_text(encoding="utf-8"))
-        self.assertFalse(updated["projects"]["service"]["observed"])
+        self.assertNotIn("service", updated["projects"])
+        self.assertNotIn("orphan", updated["projects"])
         self.assertTrue(updated["projects"]["personal"]["observed"])
-        self.assertFalse(updated["tags"]["obsolete"]["observed"])
+        self.assertEqual(updated["projects"]["finished"]["meaning"], "Completed project")
+        self.assertTrue(updated["projects"]["finished"]["observed"])
+        self.assertNotIn("obsolete", updated["tags"])
+        self.assertNotIn("unused", updated["tags"])
         self.assertTrue(updated["tags"]["errand"]["observed"])
+        self.assertEqual(updated["tags"]["milestone"]["meaning"], "Done milestone")
+        self.assertTrue(updated["tags"]["milestone"]["observed"])
+
+        with patch.dict(os.environ, self.env, clear=True):
+            with self.assertRaises(ValueError):
+                PM.update("service", meaning="Deleted only", intention="perpetual")
+            with self.assertRaises(ValueError):
+                PM.save_tag_meaning("obsolete", "Deleted only")
+            saved = PM.save_tag_meaning("milestone", "Completed milestone")
+            self.assertEqual(saved["meaning"], "Completed milestone")
 
     def test_inspect_includes_urgency_for_open_tasks_only(self):
         self.run_command("task", "add", "priority:H", "--", "Urgent open task")

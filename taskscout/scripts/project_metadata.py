@@ -103,7 +103,10 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
         raise ValueError("Snooze for at least one day.")
     if snooze_days is None and all(value is None for value in (meaning, intention, finish_condition)):
         raise ValueError("Provide at least one project metadata field to update.")
-    if not any(row.get("project") == name for row in task_rows("project.is:" + name)):
+    if not any(
+        row.get("project") == name and row.get("status") != "deleted"
+        for row in task_rows("project.is:" + name)
+    ):
         raise ValueError(
             f"No task uses project {name!r}. Add or move a task with project={name!r} first, "
             "or look up the exact existing project name."
@@ -138,7 +141,7 @@ def save_tag_meaning(name, meaning, *, inferred=False):
     meaning = meaning.strip()
     if not name.strip() or not meaning:
         raise ValueError("Provide a tag name and a meaning.")
-    if not any(name in row.get("tags", ()) for row in task_rows()):
+    if not any(row.get("status") != "deleted" and name in row.get("tags", ()) for row in task_rows()):
         raise ValueError(f"No task uses tag {name!r}. Look up the exact existing tag name.")
     with edit_glossary() as glossary:
         if inferred and glossary.get("auto_labeling") is not True:
