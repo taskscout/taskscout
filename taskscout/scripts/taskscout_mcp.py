@@ -50,6 +50,11 @@ LabelNames = Annotated[
     )),
 ]
 
+ExplicitProject = Annotated[
+    str,
+    Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels."),
+]
+
 NoteText = Annotated[
     str,
     Field(description="Optional annotation (URL, reference ID, phone number, or extra detail that does not fit cleanly in the concise title)."),
@@ -526,7 +531,7 @@ def add_undated(
     ))],
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
-    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    project: ExplicitProject = "",
     priority: Literal["H", "M", "L", ""] = "",
     note: NoteText = "",
 ) -> dict:
@@ -556,7 +561,7 @@ def ensure_rolling_reminder(
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
-    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    project: ExplicitProject = "",
     reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date to hide/defer the first occurrence until that date.")] = "",
     reminder_time: str = "",
     priority: Literal["H", "M", "L", ""] = "",
@@ -586,7 +591,7 @@ def ensure_recurring_reminder(
     first_due_time: str = "",
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
-    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    project: ExplicitProject = "",
     reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date (hides/defers the first occurrence until this date, e.g. 'every September 1st' with an October deadline).")] = "",
     reminder_time: str = "",
     priority: Literal["H", "M", "L", ""] = "",
@@ -717,7 +722,7 @@ def add_with_details(
     labels: LabelNames | None = None,
     scheduled_date: Annotated[str, Field(description="Taskwarrior scheduled date (planned work date, not wait).")] = "",
     scheduled_time: Annotated[str, Field(description="Planned local start time in 24-hour format.")] = "",
-    project: Annotated[str, Field(description="Explicit project requested by the user (may be new). Otherwise leave empty and use labels.")] = "",
+    project: ExplicitProject = "",
     priority: Literal["H", "M", "L", ""] = "",
     note: NoteText = "",
 ) -> dict:

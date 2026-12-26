@@ -130,6 +130,10 @@ IRREGULAR_LEMMAS = {
 }
 
 
+def task_sort_key(row):
+    return (-float(row.get("urgency", 0)), row.get("due", "9999"), row["description"].casefold(), row["uuid"])
+
+
 def contains(tokens, phrase):
     return any(tokens[i:i + len(phrase)] == phrase for i in range(len(tokens)))
 
@@ -263,6 +267,10 @@ def main():
         timeout=30,
     )
     tasks = json.loads(result.stdout)
+    if args.status:
+        tasks.sort(key=lambda r: (r.get("end") or r.get("modified") or "", r["uuid"]), reverse=True)
+    else:
+        tasks.sort(key=task_sort_key)
     matches = match_tasks(tasks, query)
     fields = (
         "uuid", "description", "status", "project", "tags", "priority",

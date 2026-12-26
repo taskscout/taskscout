@@ -840,3 +840,17 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(agenda["Scheduled today"][0], "Scheduled high")
         self.assertEqual(len(agenda["Scheduled today"]), 3)
         self.assertEqual(agenda["omitted"]["Scheduled today"], 2)
+
+    def test_overdue_tie_breaks_by_urgency(self):
+        from datetime import datetime, time, timezone
+        from zoneinfo import ZoneInfo
+
+        local = ZoneInfo("America/Boise")
+        yesterday = datetime.now(local).date() - timedelta(days=1)
+        due = datetime.combine(yesterday, time(12), local).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        self.add_task("Overdue low", f"due:{due}", "priority:L")
+        self.add_task("Overdue high", f"due:{due}", "priority:H")
+        agenda = self.report("agenda")
+        self.assertEqual([row["description"] for row in agenda["Overdue"]["tasks"]], ["Overdue high", "Overdue low"])
+        overdue = self.report("agenda", "--reports", "overdue")
+        self.assertEqual(overdue["Overdue"], ["Overdue high", "Overdue low"])

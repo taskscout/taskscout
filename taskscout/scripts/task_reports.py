@@ -17,7 +17,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from find_open_tasks import (
-    STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, term_variants,
+    STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, task_sort_key, term_variants,
 )
 from lookup_aliases import glossary_path, read_glossary
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
@@ -250,7 +250,7 @@ def label_inventory(executable, kind, expression):
 
 def overdue_rows(executable, filters):
     rows = export_rows(executable, filters, *REPORTS["overdue"][1])
-    return sorted(rows, key=lambda row: (row["due"], row["uuid"]))
+    return sorted(rows, key=lambda row: (row["due"], *task_sort_key(row)))
 
 
 def local_timestamp(value, zone):
@@ -304,7 +304,8 @@ def overdue_summary(executable, late, zone, today, include_records=False, compac
         due_day = local_timestamp(row["due"], zone).date()
         (recent if due_day >= cutoff else older).append(row)
     cap = ROTATION_SIZE + int(compact and len(late) == ROTATION_SIZE + 1)
-    selected = recent[-cap:][::-1]
+    recent.sort(key=lambda row: (-local_timestamp(row["due"], zone).timestamp(), *task_sort_key(row)))
+    selected = recent[:cap]
     selected.extend(rotating_overdue(older, today, cap - len(selected)))
     dependencies = dependency_titles(executable, selected)
     return {
@@ -389,13 +390,16 @@ def weekly_review(executable, filters, args, zone, today, choice):
     def tagged(row, tag):
         return tag is not None and tag in row.get("tags", ())
 
-    someday = [row for row in rows if tagged(row, args.someday_tag)]
-    waiting_for = [row for row in rows if tagged(row, args.waiting_for_tag)]
+    someday = sorted((row for row in rows if tagged(row, args.someday_tag)), key=task_sort_key)
+    waiting_for = sorted((row for row in rows if tagged(row, args.waiting_for_tag)), key=task_sort_key)
     excluded = {row["uuid"] for row in someday + waiting_for}
     ready = export_rows(executable, filters, "+PENDING", "+READY", "export")
     available_projects = {row.get("project") for row in ready if row["uuid"] not in excluded}
     projects = {row["project"] for row in rows if row.get("project") and not tagged(row, args.someday_tag)}
-    waiting = export_rows(executable, filters, "+WAITING", "export")
+    waiting = sorted(
+        export_rows(executable, filters, "+WAITING", "export"),
+        key=lambda row: (row.get("wait", ""), *task_sort_key(row)),
+    )
     dependencies = dependency_titles(executable, late + upcoming)
     report = {
         "Overdue": [task_details(row, zone, dependencies, args.task_records) for row in late],
@@ -519,10 +523,6 @@ def has_status_filter(tokens):
         or token.partition(":")[0].split(".", 1)[0].casefold() == "status"
         for token in tokens
     )
-
-
-def task_sort_key(row):
-    return (-float(row.get("urgency", 0)), row.get("due", "9999"), row["description"].casefold(), row["uuid"])
 
 
 def filter_rows_by_search(rows, search_text):
@@ -797,6 +797,7 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
     if not target_uuid and not phrase:
         raise ValueError("Provide a task uuid or title.")
     open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
+    open_rows.sort(key=task_sort_key)
     open_by_uuid = {row["uuid"]: row for row in open_rows}
     open_titles = {uuid: row["description"] for uuid, row in open_by_uuid.items()}
     unlocks_by_uuid = {}
@@ -944,6 +945,7 @@ def dependency_graph(executable, open_rows):
 def dependencies_report(executable, zone, target_uuid=None, title="", project="", limit=10, include_records=False):
     phrase = title.strip()
     open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
+    open_rows.sort(key=task_sort_key)
     graph = dependency_graph(executable, open_rows)
     open_by_uuid = graph["open_by_uuid"]
     open_titles = {u: row["description"] for u, row in open_by_uuid.items()}
@@ -1211,8 +1213,8 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
         norm = " ".join(row["description"].casefold().split())
         by_title.setdefault(norm, []).append(row)
 
-    due_unscheduled.sort(key=lambda r: (r["due"], r["description"].casefold(), r["uuid"]))
-    scheduled_undated.sort(key=lambda r: (r["scheduled"], r["description"].casefold(), r["uuid"]))
+    due_unscheduled.sort(key=lambda r: (r["due"], *task_sort_key(r)))
+    scheduled_undated.sort(key=lambda r: (r["scheduled"], *task_sort_key(r)))
     no_project.sort(key=task_sort_key)
     stale.sort(key=lambda item: (item[0], item[2]["description"].casefold(), item[2]["uuid"]))
     duplicates = [
@@ -1428,7 +1430,7 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
             if value := row.get(field):
                 fields.append(f"{field}: {display_date(value, field)}")
     if (dates or age) and row.get("blocked_by"):
-        fields.append("depends on: " + ", ".join(f"*{markdown_text(title)}*" for title in row["blocked_by"]))
+        fields.append("depends on: " + _format_titles(row["blocked_by"]))
     title = markdown_text(row["description"])
     return f"- {title}" + (" — " + " · ".join(fields) if fields else "")
 
@@ -1691,9 +1693,9 @@ def render_inspect(report, include_details=False):
     elif recur := task.get("recur"):
         lines.append(f"- Recurrence: {inline_code(recur)}")
     if blocked := task.get("blocked_by"):
-        lines.append("- Depends on: " + ", ".join(f"*{markdown_text(title)}*" for title in blocked))
+        lines.append("- Depends on: " + _format_titles(blocked))
     if unlocks := task.get("unlocks"):
-        lines.append("- Unlocks: " + ", ".join(f"*{markdown_text(title)}*" for title in unlocks))
+        lines.append("- Unlocks: " + _format_titles(unlocks))
     end_label = "deleted" if task["status"] == "deleted" else "completed"
     timeline_parts = [
         f"{label_text}: {display_date(value, field)}"
@@ -1714,6 +1716,14 @@ def render_inspect(report, include_details=False):
     return {"found": True, "task": compact, "reply_to_user": "\n".join(lines)}
 
 
+def _format_titles(items):
+    """Format task titles or task dicts as comma-separated italicized Markdown."""
+    return ", ".join(
+        f"*{markdown_text(item['description'] if isinstance(item, dict) else item)}*"
+        for item in items
+    )
+
+
 def _format_cycle(nodes):
     return " → ".join(f"*{markdown_text(node['description'])}*" for node in nodes)
 
@@ -1732,7 +1742,7 @@ def render_dependencies(report, include_details=False):
         lines = [f"**{markdown_text(task['description'])}**", ""]
         if not task.get("open", True):
             lines.append(f"- Status: {task['status']} (no open dependency chain).")
-            return {"found": True, "task": task, "reply_to_user": "\n".join(lines)}
+            return {"found": True, "task": compact_task(task, include_details), "reply_to_user": "\n".join(lines)}
         state = (
             "in dependency cycle" if task["in_cycle"]
             else "blocked by dependency cycle" if task["blocked_by_cycle"]
@@ -1751,15 +1761,14 @@ def render_dependencies(report, include_details=False):
             ]
             lines.append("- Start with: " + ", ".join(root_labels))
         if path := task["shortest_path"]:
-            lines.append("- Shortest prerequisite path: " + " → ".join(f"*{markdown_text(n['description'])}*" for n in path))
+            lines.append("- Shortest prerequisite path: " + _format_cycle(path))
         if direct := task["direct_prerequisites"]:
-            lines.append(f"- Direct prerequisites ({len(direct)}): " + ", ".join(f"*{markdown_text(n['description'])}*" for n in direct))
+            lines.append(f"- Direct prerequisites ({len(direct)}): " + _format_titles(direct))
         if task["total_prerequisites"] > len(task["direct_prerequisites"]):
             lines.append(f"- Total open prerequisites: {task['total_prerequisites']}")
         if unlocks := task["direct_unlocks"]:
-            shown = [f"*{markdown_text(n['description'])}*" for n in unlocks[:5]]
             suffix = f", ... and {len(unlocks) - 5} more" if len(unlocks) > 5 else ""
-            lines.append(f"- Unlocks ({task['total_unlocks']} total, {len(unlocks)} direct): " + ", ".join(shown) + suffix)
+            lines.append(f"- Unlocks ({task['total_unlocks']} total, {len(unlocks)} direct): " + _format_titles(unlocks[:5]) + suffix)
         for cyc in report.get("cycles", ()):
             lines.append(f"- Cycle: {_format_cycle(cyc)}")
         for item in report.get("dangling", ()):

@@ -8,6 +8,7 @@ Apply the sync conventions in [TaskScout](../SKILL.md) and [response presentatio
 | --- | --- | --- |
 | Today's overview / agenda | `agenda` | `agenda --render-report` |
 | Specific task details, dependencies, unlocks, timeline | `inspect` | `inspect --uuid UUID` / `--title PHRASE --render-report` |
+| Dependency chains, blockers, cycles, dangling links | `dependencies` | `dependencies [--uuid UUID \| --title PHRASE \| --project NAME] --render-report` |
 | Due today or coming N days | `deadlines` | `deadlines --days N --render-report` |
 | All overdue (or with due today) | `overdue` | `agenda --reports overdue [due] --render-report` |
 | Top next actions / what to finish | `next` / `in_progress` | `next` / `finish --render-report` |

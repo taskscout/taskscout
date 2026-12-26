@@ -1712,3 +1712,25 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             REPORTS._meta_fields({"project": "home", "tags": ["errand", "urgent"], "priority": "H"}),
             ["project: `home`", "tags: `+errand` `+urgent`", "priority: H"],
         )
+
+    def test_find_open_and_inspect_rank_ambiguity_by_urgency_and_compact_closed_deps(self):
+        self.run_command("task", "add", "priority:L", "--", "Review draft A")
+        self.run_command("task", "add", "priority:H", "--", "Review draft B")
+        self.run_command("task", "add", "due:today", "--", "Closed dep check")
+        rows = json.loads(self.run_command("task", "rc.json.array=on", "status:pending", "export"))
+        closed_uuid = next(r["uuid"] for r in rows if r["description"] == "Closed dep check")
+        self.run_command("task", closed_uuid, "done")
+
+        lookup = (sys.executable, str(SCRIPTS / "find_open_tasks.py"))
+        found = json.loads(self.run_command(*lookup, "Review draft"))
+        self.assertEqual([row["description"] for row in found], ["Review draft B", "Review draft A"])
+
+        inspector = (sys.executable, str(SCRIPTS / "task_reports.py"), "inspect", "--render-report")
+        ambiguous = json.loads(self.run_command(*inspector, "--title", "Review draft"))
+        self.assertEqual(ambiguous["candidates"], ["Review draft B", "Review draft A"])
+
+        deps = (sys.executable, str(SCRIPTS / "task_reports.py"), "dependencies", "--render-report", "--uuid", closed_uuid)
+        closed_dep = json.loads(self.run_command(*deps))
+        self.assertTrue(closed_dep["found"])
+        self.assertNotIn("due", closed_dep["task"])
+        self.assertEqual(closed_dep["task"]["uuid"], closed_uuid)
