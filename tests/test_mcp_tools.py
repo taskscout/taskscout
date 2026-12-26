@@ -1627,3 +1627,28 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         for query, expected in cases:
             rows = json.loads(self.run_command(*lookup, query))
             self.assertEqual([row["description"] for row in rows], expected, query)
+
+    def test_query_and_recent_search_match_inflections_lemmas_and_aliases(self):
+        self.run_command("task", "add", "--", "Pay St Luke’s")
+        self.run_command("task", "add", "--", "Play chess")
+        self.run_command("task", "add", "--", "File taxes")
+        self.run_command("task", "add", "--", "Register for workshop")
+        rows = json.loads(self.run_command("task", "export"))
+        by_name = {row["description"]: row["uuid"] for row in rows}
+        self.run_command("task", by_name["Play chess"], "done")
+        self.run_command("task", by_name["Pay St Luke’s"], "done")
+
+        query_rep = (sys.executable, str(SCRIPTS / "task_reports.py"), "query", "--render-report")
+        recent_rep = (sys.executable, str(SCRIPTS / "task_reports.py"), "recent", "--render-report", "--days", "1")
+
+        filed = json.loads(self.run_command(*query_rep, "--search=filed the taxes"))
+        self.assertEqual([t["description"] for t in filed["tasks"]], ["File taxes"])
+        enrolled = json.loads(self.run_command(*query_rep, "--search=enrolled"))
+        self.assertEqual([t["description"] for t in enrolled["tasks"]], ["Register for workshop"])
+
+        paid = json.loads(self.run_command(*recent_rep, "--search=paid St Luke's"))
+        self.assertEqual([t["description"] for t in paid["activity"]["Completed"]], ["Pay St Luke’s"])
+        played = json.loads(self.run_command(*recent_rep, "--search=played chess"))
+        self.assertEqual([t["description"] for t in played["activity"]["Completed"]], ["Play chess"])
+        missed = json.loads(self.run_command(*recent_rep, "--search=dentist"))
+        self.assertEqual(missed["count"], 0)

@@ -129,10 +129,21 @@ def contains(tokens, phrase):
     return any(tokens[i:i + len(phrase)] == phrase for i in range(len(tokens)))
 
 
+def fold_text(text):
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def accent_folded_words(text):
-    stripped = CONTRACTION_SUFFIX.sub("", text).casefold()
-    decomposed = unicodedata.normalize("NFD", stripped)
-    return words("".join(char for char in decomposed if not unicodedata.combining(char)))
+    return words(fold_text(CONTRACTION_SUFFIX.sub("", text)))
+
+
+def load_aliases():
+    try:
+        return alias_map(read_glossary(glossary_path()))
+    except (OSError, ValueError) as error:
+        print(f"Could not read private lookup aliases: {error}", file=sys.stderr)
+        return alias_map({})
 
 
 def _inflection_stems(word):
@@ -213,10 +224,7 @@ def match_tasks(tasks, query):
     matches = [task for task, title in titles if contains(words(title), phrase)]
     aliases = alias_map({})
     if not matches:
-        try:
-            aliases = alias_map(read_glossary(glossary_path()))
-        except (OSError, ValueError) as error:
-            print(f"Could not read private lookup aliases: {error}", file=sys.stderr)
+        aliases = load_aliases()
         if key := alias_key(phrase, aliases):
             matches = [
                 task for task, title in titles
