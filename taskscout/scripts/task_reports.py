@@ -16,7 +16,9 @@ import unicodedata
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from find_open_tasks import match_tasks
+from find_open_tasks import (
+    STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, term_variants,
+)
 from lookup_aliases import glossary_path, read_glossary
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
 from task_dates import TASK_TIMESTAMP, display_iteration_rule, escape_markdown
@@ -523,20 +525,40 @@ def task_sort_key(row):
     return (-float(row.get("urgency", 0)), row.get("due", "9999"), row["description"].casefold(), row["uuid"])
 
 
-def fold_text(text):
-    decomposed = unicodedata.normalize("NFD", text.casefold())
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
-
-
 def filter_rows_by_search(rows, search_text):
-    terms = fold_text(search_text).split()
-    if not terms:
+    raw_terms = fold_text(search_text).split()
+    if not raw_terms:
+        return rows
+    aliases = load_aliases()
+    search_words = accent_folded_words(search_text)
+    has_content = any(word not in STOPWORDS for word in search_words)
+    term_checks = []
+    for raw in raw_terms:
+        subwords = accent_folded_words(raw)
+        if subwords and has_content and all(word in STOPWORDS for word in subwords):
+            continue
+        content = [word for word in subwords if word not in STOPWORDS] or list(subwords)
+        term_checks.append((raw, [(word, term_variants(word, aliases)) for word in content]))
+    if not term_checks:
         return rows
     filtered = []
     for row in rows:
         notes = (a.get("description", "") for a in row.get("annotations", ()) if isinstance(a, dict))
         haystack = fold_text(" ".join([row.get("description", ""), row.get("project", ""), *row.get("tags", ()), *notes]))
-        if all(term in haystack for term in terms):
+        haystack_terms = None
+        matched = True
+        for raw, word_checks in term_checks:
+            if raw in haystack:
+                continue
+            if not word_checks:
+                matched = False
+                break
+            if haystack_terms is None:
+                haystack_terms = expanded_terms(accent_folded_words(haystack), aliases)
+            if not all(word in haystack or (variants & haystack_terms) for word, variants in word_checks):
+                matched = False
+                break
+        if matched:
             filtered.append(row)
     return filtered
 

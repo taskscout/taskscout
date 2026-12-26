@@ -114,6 +114,13 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     return response
 
 
+def _run_with_reply(helper: Path, *args: str, key: str) -> dict:
+    response = run(helper, *args, key=key, expected=dict)
+    if response["status"] == "ok":
+        response["reply_to_user"] = response[key].pop("reply_to_user")
+    return response
+
+
 def rendered_report(mode, *args, include_details=False):
     details = ["--task-records"] if include_details else []
     response = run(SCRIPTS / "task_reports.py", mode, "--render-report", *args, *details,
@@ -158,11 +165,10 @@ def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimit
 @mcp.tool()
 def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
     """Save the user's explicit work-in-progress choice across chats. Pass a positive integer for an advisory limit, or unlimited for no limit. Call only after the user chooses or confirms a value. Render the returned reply_to_user."""
-    result = run(SCRIPTS / "task_reports.py", "set-wip-limit", "--wip-limit", str(limit),
-                 key="preference", expected=dict)
-    if result["status"] == "ok":
-        result["reply_to_user"] = result["preference"].pop("reply_to_user")
-    return result
+    return _run_with_reply(
+        SCRIPTS / "task_reports.py", "set-wip-limit", "--wip-limit", str(limit),
+        key="preference",
+    )
 
 
 @mcp.tool(name="in_progress")
@@ -292,11 +298,10 @@ def save_project_metadata(name: str, meaning: str | None = None,
     if intention is not None:
         args.append(f"--intention={intention}")
     fields = [] if meaning is None else [meaning]
-    response = run(PROJECT_METADATA, "save", *args, "--", name, *fields,
-                   key="definition", expected=dict)
-    if response["status"] == "ok":
-        response["reply_to_user"] = response["definition"].pop("reply_to_user")
-    return response
+    return _run_with_reply(
+        PROJECT_METADATA, "save", *args, "--", name, *fields,
+        key="definition",
+    )
 
 
 @mcp.tool()
@@ -418,11 +423,10 @@ def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str 
     filters, for example +COMPLETED end.after:sow. Copy reply_to_user as Markdown.
     Use this regardless of automatic labeling. Pass projects or tags when requested.
     """
-    response = run(SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={filter}",
-                   key="inventory", expected=dict)
-    if response["status"] == "ok":
-        response["reply_to_user"] = response["inventory"].pop("reply_to_user")
-    return response
+    return _run_with_reply(
+        SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={filter}",
+        key="inventory",
+    )
 
 
 @mcp.tool()
