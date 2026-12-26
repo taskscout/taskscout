@@ -473,7 +473,8 @@ def recent_event(row, zone, start_day):
     return None
 
 
-def recent_report(executable, filters, zone, today, days, limit, include_records=False):
+def recent_report(executable, filters, zone, today, days, limit, include_records=False, search=""):
+    search_text = search.strip()
     start_day = today - timedelta(days=days - 1)
     prefilter_day = (start_day - timedelta(days=1)).isoformat()
     rows = export_rows(
@@ -481,6 +482,7 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
         "(", f"entry.after:{prefilter_day}", "or", f"modified.after:{prefilter_day}",
         "or", f"start.after:{prefilter_day}", "or", f"end.after:{prefilter_day}", ")", "export",
     )
+    rows = filter_rows_by_search(rows, search_text)
     events = []
     for row in rows:
         if matched := recent_event(row, zone, start_day):
@@ -497,7 +499,10 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
             details[field] = local_iso
         details.update(event_label=heading.casefold(), event_field=field, event_time=local_iso)
         grouped[heading].append(details)
-    return {"days": days, "count": len(events), "sections": grouped}
+    result = {"days": days, "count": len(events), "sections": grouped}
+    if search_text:
+        result["search"] = search_text
+    return result
 
 
 STATUS_FILTER_TOKENS = frozenset({
@@ -524,6 +529,19 @@ def fold_text(text):
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
+def filter_rows_by_search(rows, search_text):
+    terms = fold_text(search_text).split()
+    if not terms:
+        return rows
+    filtered = []
+    for row in rows:
+        notes = (a.get("description", "") for a in row.get("annotations", ()) if isinstance(a, dict))
+        haystack = fold_text(" ".join([row.get("description", ""), row.get("project", ""), *row.get("tags", ()), *notes]))
+        if all(term in haystack for term in terms):
+            filtered.append(row)
+    return filtered
+
+
 def query_report(executable, expression, zone, limit, include_records=False, search=""):
     search_text = search.strip()
     if not expression.strip() and search_text:
@@ -531,14 +549,7 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
     filters = label_filter(expression)
     effective_filters = filters if has_status_filter(filters) else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
     rows = export_rows(executable, ["rc.context=none", *effective_filters], "export")
-    if terms := fold_text(search_text).split():
-        filtered = []
-        for row in rows:
-            notes = (a.get("description", "") for a in row.get("annotations", ()) if isinstance(a, dict))
-            haystack = fold_text(" ".join([row.get("description", ""), row.get("project", ""), *row.get("tags", ()), *notes]))
-            if all(term in haystack for term in terms):
-                filtered.append(row)
-        rows = filtered
+    rows = filter_rows_by_search(rows, search_text)
     rows.sort(key=task_sort_key)
     selected = rows[:limit]
     dependencies = dependency_titles(executable, selected)
@@ -1245,7 +1256,9 @@ def read_reports(executable, args):
             project=args.project or "", limit=args.limit, include_records=args.task_records,
         )
     if args.mode == "recent":
-        return recent_report(executable, filters, zone, today, args.days, args.limit, args.task_records)
+        return recent_report(
+            executable, filters, zone, today, args.days, args.limit, args.task_records, args.search,
+        )
     if args.mode == "projects":
         return projects_report(
             executable, filters, zone, today, args.limit,
@@ -1529,12 +1542,15 @@ def render_recent(report, include_details=False):
     if hidden := report["count"] - shown:
         if sections:
             sections[-1] += f"\n- ... and {hidden} more"
-    return {
+    result = {
         "days": report["days"],
         "count": report["count"],
         "activity": records,
         "reply_to_user": report_text(sections, "No recent task activity."),
     }
+    if "search" in report:
+        result["search"] = report["search"]
+    return result
 
 
 def render_projects(report, include_details=False):
