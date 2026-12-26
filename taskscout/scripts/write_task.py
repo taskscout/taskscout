@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
 from task_dates import (
-    DAY_HELP, TASK_TIMESTAMP, confirmation, display_iteration_rule, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
+    DAY_HELP, TASK_TIMESTAMP, confirmation, display_iteration_rule, escape_markdown, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
 )
 from task_titles import validate_write_title
 
@@ -295,10 +295,6 @@ def task_notes(row):
     return [item.get("description", "") for item in row.get("annotations", ()) if isinstance(item, dict)]
 
 
-def escape_note(text):
-    return re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", text)
-
-
 def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, show_tags=False, extra_labels=()):
     timing = verified_timing(row, zone)
     labels = list(extra_labels)
@@ -538,8 +534,11 @@ def main(stack):
                     series_members = set()
                 if all(row["uuid"] in series_members for row in matches):
                     current = min(occurrences, key=lambda row: row.get("due", ""), default=series)
+                    if annotate_note is not None and annotate_note not in task_notes(current):
+                        raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
+                    extra = [f"note: {escape_markdown(annotate_note)}"] if annotate_note is not None else ()
                     print_verified({**current, "created": False},
-                                   "Found existing recurring reminder", zone)
+                                   "Found existing recurring reminder", zone, extra_labels=extra)
                     return
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
         if args.labels and args.no_auto_labels:
@@ -574,7 +573,7 @@ def main(stack):
                 and (not args.start or existing[0].get("start"))
                 and (annotate_note is None or annotate_note in existing_notes)
             ):
-                extra = [f"note: {escape_note(annotate_note)}"] if annotate_note is not None else ()
+                extra = [f"note: {escape_markdown(annotate_note)}"] if annotate_note is not None else ()
                 print_verified({**existing[0], "created": False}, "Found existing task", zone, date_only=date_only, extra_labels=extra)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
@@ -834,9 +833,9 @@ def main(stack):
     action = "Added" if args.operation == "add" else "Updated"
     extra_labels = []
     if annotate_note is not None:
-        extra_labels.append(f"note: {escape_note(annotate_note)}")
+        extra_labels.append(f"note: {escape_markdown(annotate_note)}")
     elif removed_note is not None:
-        escaped_note = escape_note(removed_note)
+        escaped_note = escape_markdown(removed_note)
         if not expected and not has_tag_change and not args.start and not args.stop:
             extra_labels.append(escaped_note)
         else:

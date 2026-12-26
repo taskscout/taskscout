@@ -427,6 +427,7 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             )
             MCP.ensure_rolling_reminder(
                 "Review budget", "P1M", no_auto_labels=True, reminder_date="2027-02-01",
+                note="https://budget.example.com",
             )
         self.assertEqual(mocked.call_args_list[0].args, (
             MCP.WRITE, "add", "--iter=P1Y", "--repeat-type", "fixed",
@@ -436,10 +437,15 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         self.assertEqual(mocked.call_args_list[1].args, (
             MCP.WRITE, "add", "--iter=P1M", "--repeat-type", "chained",
             "--due", "2027-02-01", "--timezone", "America/Boise",
-            "--wait", "2027-02-01", "--no-auto-labels", "--", "Review budget",
+            "--wait", "2027-02-01", "--no-auto-labels", "--annotate", "https://budget.example.com",
+            "--", "Review budget",
         ))
         self.assertEqual(
             MCP.ensure_recurring_reminder("Get flu shot", "P1Y", "fixed", reminder_time="08:30")["status"],
+            "error",
+        )
+        self.assertEqual(
+            MCP.ensure_recurring_reminder("Get flu shot", "P1Y", "fixed", note="   ")["status"],
             "error",
         )
 
@@ -1443,6 +1449,34 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             [*writer, "add", "--project", "church", "--timezone", "America/Boise",
              "--due", "2027-01-10", "--annotate", "https://other.example.com",
              "--", "Check billing portal"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(different_note.returncode, 0)
+
+    def test_recurring_add_with_annotate_persists_and_verifies_idempotency(self):
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        added = json.loads(self.run_command(
+            *writer, "add", "--iter=P1M", "--repeat-type", "fixed",
+            "--due", "2027-02-01", "--timezone", "America/Boise",
+            "--annotate", "https://portal.example.com", "--", "Review budget",
+        ))
+        self.assertTrue(added["created"])
+        self.assertEqual([n["description"] for n in added["annotations"]], ["https://portal.example.com"])
+        self.assertIn("note: https://portal.example.com", added["confirmation"])
+
+        repeat = json.loads(self.run_command(
+            *writer, "add", "--iter=P1M", "--repeat-type", "fixed",
+            "--due", "2027-02-01", "--timezone", "America/Boise",
+            "--annotate", "https://portal.example.com", "--", "Review budget",
+        ))
+        self.assertFalse(repeat["created"])
+        self.assertIn("Found existing recurring reminder *Review budget*", repeat["confirmation"])
+        self.assertIn("note: https://portal.example.com", repeat["confirmation"])
+
+        different_note = subprocess.run(
+            [*writer, "add", "--iter=P1M", "--repeat-type", "fixed",
+             "--due", "2027-02-01", "--timezone", "America/Boise",
+             "--annotate", "https://other.example.com", "--", "Review budget"],
             env=self.env, capture_output=True, text=True,
         )
         self.assertNotEqual(different_note.returncode, 0)

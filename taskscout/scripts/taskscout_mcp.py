@@ -24,7 +24,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first, using ISO 8601 durations for ordinary intervals and a native bounded rule for an end date; reserve Taskwarrior recurring reminders for task occurrences. "
     "Scheduled daily agenda reports use the client's automation scheduler at the user's chosen local time; offer a completion notification even if unrequested, enable their chosen method, and follow references/scheduled-agenda.md. "
-    "To update an existing open task, use update_timing (verified UUID and title; reminder_date sets wait, 'clear' removes a date), update_project ('clear' removes; to drop an unwanted project from open tasks, list them with query and clear each), update_priority (H, M, L, or 'clear'), update_tags, or annotate/denotate. Put extra details that do not fit a concise title (URL, reference ID, context note) in note on add/add_with_details or annotate on an existing task; display annotations only when specifically inspecting a task. "
+    "To update an existing open task, use update_timing (verified UUID and title; reminder_date sets wait, 'clear' removes a date), update_project ('clear' removes; to drop an unwanted project from open tasks, list them with query and clear each), update_priority (H, M, L, or 'clear'), update_tags, or annotate/denotate. Put extra details that do not fit a concise title (URL, reference ID, context note) in note on add/add_with_details/ensure_recurring_reminder or annotate on an existing task; display annotations only when specifically inspecting a task. "
     "Check every clause and coordinated verb in the request: create every distinct new task (e.g., 'plan X and buy Y' adds both tasks, linking a prerequisite with prerequisite_uuid when one prepares for or enables the other), and handle all completions or updates before replying. "
     "Use find_open then complete (pass completed_date as YYYY-MM-DD or yesterday for a past completion), start, stop, or explicit delete with the verified UUID and exact stored title; do not treat starting or deletion as completion. Use find_closed for undo only. "
     "Route questions to the narrowest read-only report: inspect for one specific task (due date, status, tags, recurrence, dependencies/unlocks, annotations, timeline) instead of deadlines or agenda; query for filtered or topic task lists; recent (with days and optional search) for recent activity or whether/when a task was done recently instead of guessing from history aggregates; projects for per-project counts, health flags, next actions, and single-project metadata, origin dates, or completed count; dependencies for chains, blockers, cycles, or dangling links; hygiene for missing-field, stale, or duplicate audits. "
@@ -556,6 +556,7 @@ def ensure_rolling_reminder(
     reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date to hide/defer the first occurrence until that date.")] = "",
     reminder_time: str = "",
     priority: Literal["H", "M", "L", ""] = "",
+    note: NoteText = "",
 ) -> dict:
     """Ensure a reminder with a maximum gap measured from completion.
 
@@ -568,7 +569,7 @@ def ensure_rolling_reminder(
     """
     return ensure_recurring_reminder(
         title, iter, "chained", first_due_date, first_due_time, no_auto_labels, labels, project,
-        reminder_date, reminder_time, priority,
+        reminder_date, reminder_time, priority, note,
     )
 
 
@@ -585,6 +586,7 @@ def ensure_recurring_reminder(
     reminder_date: Annotated[str, Field(description="Optional Taskwarrior wait date (hides/defers the first occurrence until this date, e.g. 'every September 1st' with an October deadline).")] = "",
     reminder_time: str = "",
     priority: Literal["H", "M", "L", ""] = "",
+    note: NoteText = "",
 ) -> dict:
     """Check for an active recurring reminder, then create and verify it if missing.
 
@@ -604,11 +606,12 @@ def ensure_recurring_reminder(
     an explicit clock time. For a bounded series, state the requested end date
     after the verified confirmation. Pass project only when the user explicitly
     names one; otherwise if needs_labels is returned, retry with fitting labels or [].
+    Store extra details (such as a URL or reference note) in note rather than bloating title.
     """
     if reminder_time and not reminder_date:
         return {"status": "error", "message": "A clock time needs a corresponding date."}
     common_args, error = _build_add_args(
-        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
     if error is not None:
         return error
@@ -638,8 +641,6 @@ def ensure_recurring_reminder(
         suffix = f" Repeats {cadence[recurrence_type]} (`{display_iteration_rule(rule, ZoneInfo(zone))}`)."
         response["reply_to_user"] += suffix
         response["reply_to_user_bullet"] += suffix
-        if not response["task"]["created"]:
-            response["project_definition_prompt"] = None
     return response
 
 

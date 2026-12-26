@@ -52,9 +52,12 @@ def verified_timing(row, zone):
     }
 
 
+def escape_markdown(text):
+    return re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", text)
+
+
 def task_title_in_prose(title):
-    escaped = re.sub(r"([\\*_`\[\]<>~&])", r"\\\1", title)
-    return f"*{escaped}*"
+    return f"*{escape_markdown(title)}*"
 
 
 def confirmation(action, title, timing, *, date_only=(), labels=(), today=None):
