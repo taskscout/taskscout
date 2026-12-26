@@ -1392,27 +1392,32 @@ def display_date(value, field):
     return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
 
 
+def _meta_fields(row):
+    """Format compact project, tag, and priority labels for a task."""
+    fields = []
+    if project := row.get("project"):
+        fields.append(f"project: {inline_code(project)}")
+    if tags := row.get("tags"):
+        fields.append("tags: " + " ".join(inline_code(f"+{tag}") for tag in tags))
+    if priority := row.get("priority"):
+        fields.append(f"priority: {priority}")
+    return fields
+
+
 def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=False):
     fields = []
     if meta:
         if (status := row.get("status")) == "waiting" or (not event and status in {"completed", "deleted"}):
             fields.append(f"status: {status}")
-        if project := row.get("project"):
-            fields.append(f"project: {inline_code(project)}")
-        if tags := row.get("tags"):
-            fields.append("tags: " + " ".join(inline_code(f"+{tag}") for tag in tags))
-        if priority := row.get("priority"):
-            fields.append(f"priority: {priority}")
+        fields.extend(_meta_fields(row))
     if age:
         days = row["days_in_progress"]
         fields.append(f"in progress: {days} {'day' if days == 1 else 'days'}")
     if stale and "days_stale" in row:
         days = row["days_stale"]
         fields.append(f"untouched: {days} {'day' if days == 1 else 'days'}")
-    if suggested := row.get("suggested_project"):
-        reason = f" ({markdown_text(row['suggestion_reason'])})" if row.get("suggestion_reason") else ""
-        fields.append(f"suggested: {inline_code(suggested)}{reason}")
-    elif candidates := row.get("suggested_projects"):
+    candidates = [suggested] if (suggested := row.get("suggested_project")) else row.get("suggested_projects")
+    if candidates:
         joined = " or ".join(inline_code(name) for name in candidates)
         reason = f" ({markdown_text(row['suggestion_reason'])})" if row.get("suggestion_reason") else ""
         fields.append(f"suggested: {joined}{reason}")
@@ -1669,13 +1674,7 @@ def render_inspect(report, include_details=False):
         return unresolved
     task = report["task"]
     lines = [f"**{markdown_text(task['description'])}**", ""]
-    meta_parts = [f"Status: {task['status']}"]
-    if project := task.get("project"):
-        meta_parts.append(f"project: {inline_code(project)}")
-    if tags := task.get("tags"):
-        meta_parts.append("tags: " + " ".join(inline_code(f"+{tag}") for tag in tags))
-    if priority := task.get("priority"):
-        meta_parts.append(f"priority: {priority}")
+    meta_parts = [f"Status: {task['status']}", *_meta_fields(task)]
     if (urgency := task.get("urgency")) is not None and task["status"] not in {"completed", "deleted"}:
         meta_parts.append(f"urgency: {urgency:g}")
     lines.append("- " + " · ".join(meta_parts))
@@ -1715,6 +1714,16 @@ def render_inspect(report, include_details=False):
     return {"found": True, "task": compact, "reply_to_user": "\n".join(lines)}
 
 
+def _format_cycle(nodes):
+    return " → ".join(f"*{markdown_text(node['description'])}*" for node in nodes)
+
+
+def _dangling_target(item):
+    if desc := item["prerequisite_description"]:
+        return f"*{markdown_text(desc)}*"
+    return inline_code(item["prerequisite_uuid"])
+
+
 def render_dependencies(report, include_details=False):
     if report.get("mode") == "task":
         if unresolved := render_unresolved_task(report, include_details):
@@ -1752,13 +1761,12 @@ def render_dependencies(report, include_details=False):
             suffix = f", ... and {len(unlocks) - 5} more" if len(unlocks) > 5 else ""
             lines.append(f"- Unlocks ({task['total_unlocks']} total, {len(unlocks)} direct): " + ", ".join(shown) + suffix)
         for cyc in report.get("cycles", ()):
-            lines.append("- Cycle: " + " → ".join(f"*{markdown_text(n['description'])}*" for n in cyc))
+            lines.append(f"- Cycle: {_format_cycle(cyc)}")
         for item in report.get("dangling", ()):
-            dep_label = (
-                f"*{markdown_text(item['prerequisite_description'])}*"
-                if item["prerequisite_description"] else inline_code(item["prerequisite_uuid"])
+            lines.append(
+                f"- Dangling link on *{markdown_text(item['task_description'])}*: "
+                f"{_dangling_target(item)} ({item['reason']})"
             )
-            lines.append(f"- Dangling link on *{markdown_text(item['task_description'])}*: {dep_label} ({item['reason']})")
         if len(lines) == 3 and not report.get("cycles") and not report.get("dangling"):
             lines.append("- No open prerequisites, dependents, cycles, or dangling links.")
         return {
@@ -1790,19 +1798,15 @@ def render_dependencies(report, include_details=False):
             bullets.append(f"- ... and {hidden} more")
         sections.append(section("Biggest blockers", bullets))
     if cycles := report["cycles"]:
-        cyc_bullets = ["- " + " → ".join(f"*{markdown_text(n['description'])}*" for n in cyc) for cyc in cycles]
+        cyc_bullets = [f"- {_format_cycle(cyc)}" for cyc in cycles]
         if blocked_count := report["cycle_blocked_count"]:
             cyc_bullets.append(f"- {blocked_count} open {'task cannot' if blocked_count == 1 else 'tasks cannot'} become actionable until cycles are broken")
         sections.append(section("Dependency cycles", cyc_bullets))
     if dangling := report["dangling"]:
-        dang_bullets = []
-        for item in dangling:
-            dep_label = (
-                f"*{markdown_text(item['prerequisite_description'])}* ({item['reason']})"
-                if item["prerequisite_description"]
-                else f"{inline_code(item['prerequisite_uuid'])} ({item['reason']})"
-            )
-            dang_bullets.append(f"- *{markdown_text(item['task_description'])}* — {dep_label}")
+        dang_bullets = [
+            f"- *{markdown_text(item['task_description'])}* — {_dangling_target(item)} ({item['reason']})"
+            for item in dangling
+        ]
         sections.append(section("Dangling links", dang_bullets))
     scope_note = f" in {inline_code(report['project'])}" if report.get("project") else ""
     empty = f"No open dependencies, cycles, or dangling links{scope_note}."

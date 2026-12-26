@@ -18,6 +18,14 @@ BUILTIN = {
     ),
 }
 CONNECTORS = {"for", "in", "into", "the", "that", "this"}
+LABEL_PATTERN = re.compile(r"[\w][\w.-]*")
+CLEAR_VALUES = frozenset({"clear", "none"})
+
+
+def is_clear_value(value, *, allow_empty=False):
+    """Return True when a user-supplied field value requests clearing."""
+    cleaned = value.strip().casefold()
+    return cleaned in CLEAR_VALUES or (allow_empty and not cleaned)
 
 
 def words(text):

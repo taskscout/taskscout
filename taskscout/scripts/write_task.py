@@ -16,7 +16,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
+from lookup_aliases import (
+    LABEL_PATTERN, alias_key, alias_map, glossary_path, is_clear_value, read_glossary, words,
+)
 from task_dates import (
     DAY_HELP, TASK_TIMESTAMP, confirmation, display_iteration_rule, escape_markdown, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
 )
@@ -245,7 +247,7 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
 
 def selected_labels(rows, requested):
     """Split judge-selected labels into existing projects, tags, and never-seen names."""
-    invalid = [tag for tag in requested if not re.fullmatch(r"[\w][\w.-]*", tag)]
+    invalid = [tag for tag in requested if not LABEL_PATTERN.fullmatch(tag)]
     if invalid:
         raise ValueError("Invalid label name(s): " + ", ".join(invalid) + ".")
     projects_known = {row.get("project") for row in rows} - {None, ""}
@@ -298,31 +300,17 @@ def task_notes(row):
 def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, show_tags=False, extra_labels=()):
     timing = verified_timing(row, zone)
     labels = list(extra_labels)
-    if action in {"Added", "Found existing task"}:
-        if project := row.get("project"):
-            labels.append(f"project: `{project}`")
-        if tags := row.get("tags"):
-            formatted_tags = " ".join(f"`+{tag}`" for tag in tags)
-            labels.append(f"tags: {formatted_tags}")
-        if priority := row.get("priority"):
-            labels.append(f"priority: {priority}")
-    else:
-        if show_project:
-            if project := row.get("project"):
-                labels.append(f"project: `{project}`")
-            else:
-                labels.append("project: cleared")
-        if show_tags:
-            if tags := row.get("tags"):
-                formatted_tags = " ".join(f"`+{tag}`" for tag in tags)
-                labels.append(f"tags: {formatted_tags}")
-            else:
-                labels.append("tags: cleared")
-        if show_priority:
-            if priority := row.get("priority"):
-                labels.append(f"priority: {priority}")
-            else:
-                labels.append("priority: cleared")
+    include_present = action in {"Added", "Found existing task"}
+    for show, key, formatter in (
+        (show_project, "project", lambda value: f"`{value}`"),
+        (show_tags, "tags", lambda tags: " ".join(f"`+{tag}`" for tag in tags)),
+        (show_priority, "priority", str),
+    ):
+        if value := row.get(key):
+            if include_present or show:
+                labels.append(f"{key}: {formatter(value)}")
+        elif show:
+            labels.append(f"{key}: cleared")
     message = confirmation(action, row["description"], timing, date_only=date_only, labels=labels)
     if row.get("unblocked"):
         unblocked = ", ".join(task_title_in_prose(title) for title in row["unblocked"])
@@ -332,6 +320,11 @@ def print_verified(row, action, zone=None, *, date_only=(), show_project=False, 
         **timing,
         "confirmation": message,
     }, ensure_ascii=False))
+
+
+def _print_existing_match(row, action, zone, *, annotate_note=None, date_only=()):
+    extra = [f"note: {escape_markdown(annotate_note)}"] if annotate_note is not None else ()
+    print_verified({**row, "created": False}, action, zone, date_only=date_only, extra_labels=extra)
 
 
 def main(stack):
@@ -403,15 +396,15 @@ def main(stack):
             validate_write_title(args.title)
             expected["description"] = args.title
         if args.project is not None:
-            if args.operation == "modify" and args.project.strip().casefold() in {"", "clear", "none"}:
+            if args.operation == "modify" and is_clear_value(args.project, allow_empty=True):
                 expected["project"] = ""
-            elif not re.fullmatch(r"[\w][\w.-]*", args.project):
+            elif not LABEL_PATTERN.fullmatch(args.project):
                 parser.error("invalid project")
             else:
                 expected["project"] = args.project
         if args.priority is not None:
             cleaned_priority = args.priority.strip()
-            if args.operation == "modify" and cleaned_priority.casefold() in {"", "clear", "none"}:
+            if args.operation == "modify" and is_clear_value(cleaned_priority, allow_empty=True):
                 expected["priority"] = ""
             elif cleaned_priority.upper() in {"H", "M", "L"}:
                 expected["priority"] = cleaned_priority.upper()
@@ -429,7 +422,7 @@ def main(stack):
     if args.operation == "modify":
         add_tags = list(dict.fromkeys(tag.strip() for tag in args.add_tag))
         remove_tags = list(dict.fromkeys(tag.strip() for tag in args.remove_tag))
-        invalid_tags = [tag for tag in (*add_tags, *remove_tags) if not re.fullmatch(r"[\w][\w.-]*", tag)]
+        invalid_tags = [tag for tag in (*add_tags, *remove_tags) if not LABEL_PATTERN.fullmatch(tag)]
         if invalid_tags:
             parser.error("invalid tag name(s): " + ", ".join(invalid_tags))
         if args.clear_tags and remove_tags:
@@ -460,7 +453,7 @@ def main(stack):
             zone = ZoneInfo(args.timezone)
         now = datetime.now(zone) if zone else None
         for field, day, clock, default in date_fields:
-            clear = args.operation == "modify" and day is not None and day.strip().casefold() in {"", "clear", "none"}
+            clear = args.operation == "modify" and day is not None and is_clear_value(day, allow_empty=True)
             if clock is not None and (not day or clear):
                 parser.error(f"--{field}-time requires a non-clear --{field}")
             if clear:
@@ -536,9 +529,7 @@ def main(stack):
                     current = min(occurrences, key=lambda row: row.get("due", ""), default=series)
                     if annotate_note is not None and annotate_note not in task_notes(current):
                         raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
-                    extra = [f"note: {escape_markdown(annotate_note)}"] if annotate_note is not None else ()
-                    print_verified({**current, "created": False},
-                                   "Found existing recurring reminder", zone, extra_labels=extra)
+                    _print_existing_match(current, "Found existing recurring reminder", zone, annotate_note=annotate_note)
                     return
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
         if args.labels and args.no_auto_labels:
@@ -573,8 +564,7 @@ def main(stack):
                 and (not args.start or existing[0].get("start"))
                 and (annotate_note is None or annotate_note in existing_notes)
             ):
-                extra = [f"note: {escape_markdown(annotate_note)}"] if annotate_note is not None else ()
-                print_verified({**existing[0], "created": False}, "Found existing task", zone, date_only=date_only, extra_labels=extra)
+                _print_existing_match(existing[0], "Found existing task", zone, annotate_note=annotate_note, date_only=date_only)
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
         if cadence:

@@ -17,7 +17,7 @@ from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
-from lookup_aliases import glossary_path, read_glossary
+from lookup_aliases import CLEAR_VALUES, LABEL_PATTERN, glossary_path, is_clear_value, read_glossary
 from task_dates import display_iteration_rule, display_task_dates
 
 mcp = FastMCP("taskscout", instructions=(
@@ -767,7 +767,7 @@ def add_with_details(
     return run(WRITE, *args, "--", title, key="task", expected=dict)
 
 
-CLEAR_DATES = {"clear", "none"}
+CLEAR_DATES = CLEAR_VALUES
 
 
 @mcp.tool()
@@ -785,19 +785,19 @@ def update_timing(
     dates = (("--due", deadline_date, deadline_time), ("--wait", reminder_date, reminder_time),
              ("--scheduled", scheduled_date, scheduled_time))
     if not any(day for _, day, _ in dates) or any(
-        clock and (not day or day.strip().casefold() in CLEAR_DATES)
+        clock and (not day or is_clear_value(day))
         for _, day, clock in dates
     ):
         return {"status": "error", "message": "Provide at least one changed date; a clock time needs a non-clear date."}
     args = ["modify", str(uuid), "--expect-title", expected_title]
-    if any(day and day.strip().casefold() not in CLEAR_DATES for _, day, _ in dates):
+    if any(day and not is_clear_value(day) for _, day, _ in dates):
         zone, error = _require_timezone("TaskScout's local server time zone is not configured.")
         if error is not None:
             return error
         args.extend(["--timezone", zone])
     for flag, day, clock in dates:
         if day:
-            args.extend([flag, "clear" if day.strip().casefold() in CLEAR_DATES else day])
+            args.extend([flag, "clear" if is_clear_value(day) else day])
         if clock:
             args.extend([flag + "-time", clock])
     return run(WRITE, *args, key="task", expected=dict)
@@ -818,7 +818,7 @@ def update_project(
     target = project.strip()
     if not target:
         return {"status": "error", "message": "Provide a project name or 'clear'."}
-    value = "clear" if target.casefold() in CLEAR_DATES else target
+    value = "clear" if is_clear_value(target) else target
     return _modify_task(uuid, expected_title, f"--project={value}")
 
 
@@ -850,7 +850,7 @@ def update_tags(
         return {"status": "error", "message": "clear_tags cannot be combined with remove_tags."}
     if overlap := sorted(set(cleaned_add) & set(cleaned_remove)):
         return {"status": "error", "message": "Cannot both add and remove the same tag(s): " + ", ".join(overlap) + "."}
-    invalid = [tag for tag in (*cleaned_add, *cleaned_remove) if not re.fullmatch(r"[\w][\w.-]*", tag)]
+    invalid = [tag for tag in (*cleaned_add, *cleaned_remove) if not LABEL_PATTERN.fullmatch(tag)]
     if invalid:
         return {"status": "error", "message": "Invalid tag name(s) (omit '+' or '-'): " + ", ".join(invalid) + "."}
     args = ["--clear-tags"] if clear_tags else []

@@ -1678,3 +1678,37 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             [row["description"] for row in json.loads(self.run_command(*lookup, "sped up build"))],
             ["Speed up build"],
         )
+
+    def test_shared_label_clear_and_metadata_formatting_helpers(self):
+        import io
+        from contextlib import redirect_stdout
+        import lookup_aliases as ALIASES
+        import task_reports as REPORTS
+        import write_task as WRITE
+
+        self.assertTrue(ALIASES.LABEL_PATTERN.fullmatch("home.2026-a_b"))
+        self.assertIsNone(ALIASES.LABEL_PATTERN.fullmatch("-bad"))
+        self.assertTrue(ALIASES.is_clear_value(" CLEAR "))
+        self.assertTrue(ALIASES.is_clear_value("none"))
+        self.assertFalse(ALIASES.is_clear_value(""))
+        self.assertTrue(ALIASES.is_clear_value("  ", allow_empty=True))
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            WRITE.print_verified(
+                {"uuid": "11111111-1111-4111-8111-111111111111", "description": "Pay bill", "project": "home"},
+                "Updated",
+                show_project=True,
+                show_priority=True,
+                show_tags=True,
+            )
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(
+            payload["confirmation"],
+            "Updated *Pay bill* — project: `home`; tags: cleared; priority: cleared.",
+        )
+
+        self.assertEqual(
+            REPORTS._meta_fields({"project": "home", "tags": ["errand", "urgent"], "priority": "H"}),
+            ["project: `home`", "tags: `+errand` `+urgent`", "priority: H"],
+        )
