@@ -36,3 +36,9 @@ The long-term goal is for the MCP server, together with minimal agent instructio
 The **Documentation** workflow builds pull requests and deploys `main` to GitHub Pages.
 
 To preview, install `docs/requirements.txt` in a virtual environment, run `python docs/build.py`, and serve `.pages-site`.
+
+## License
+
+TaskScout is licensed under the GNU Affero General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+
+Third-party assets retain their respective licenses, including the attribution and license in [you-silhouette.svg](docs/assets/you-silhouette.svg).

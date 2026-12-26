@@ -339,7 +339,7 @@ stage_mcp() {
   mkdir -p "$payload"
   # Include the common implementation and client guidance without adding a
   # discoverable skill or registering skill hooks.
-  cp -R "$source/scripts" "$source/references" "$source/SKILL.md" "$payload/"
+  cp -R "$source/scripts" "$source/references" "$source/SKILL.md" "$source/LICENSE" "$payload/"
   if [[ -f "$source/REVISION" ]]; then
     cp "$source/REVISION" "$payload/"
   fi
@@ -439,7 +439,8 @@ install_taskscout() {
   fi
 
   local staged_source="$staging/taskscout-$revision/taskscout"
-  tar -xf "$staging/taskscout.tar" -C "$staging" "taskscout-$revision/taskscout"
+  tar -xf "$staging/taskscout.tar" -C "$staging" "taskscout-$revision/taskscout" "taskscout-$revision/LICENSE"
+  cp "$staging/taskscout-$revision/LICENSE" "$staged_source/LICENSE"
   test -f "$staged_source/SKILL.md"
   printf '%s\n' "$revision" > "$staged_source/REVISION"
 
