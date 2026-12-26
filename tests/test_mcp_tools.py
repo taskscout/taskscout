@@ -1487,6 +1487,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({
             "projects": {
                 "personal": {"meaning": "Personal errands", "intention": "perpetual", "observed": True},
+                "snoozed": {"meaning": "Paused", "prompt_after": 9999999999, "observed": True},
                 "service": {"meaning": "Service or helping others", "observed": True},
             },
         }), encoding="utf-8")
@@ -1494,7 +1495,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.run_command("task", "add", "project:personal", "--", "Shop for Alice’s recipes")
 
         with patch.dict(os.environ, self.env):
-            self.assertEqual(PM.pending(project="personal")["projects"], [])
+            with patch.object(PM, "task_rows", side_effect=AssertionError("unexpected export")):
+                self.assertEqual(PM.pending(project="personal"), {"projects": [], "remaining": 0})
+                self.assertEqual(PM.pending(project="snoozed"), {"projects": [], "remaining": 0})
             scoped_service = PM.pending(project="service")["projects"]
             self.assertEqual([item["name"] for item in scoped_service], ["service"])
             self.assertEqual([item["name"] for item in PM.pending()["projects"]], ["service"])
@@ -1791,7 +1794,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertIs(MCP.add_with_details.__annotations__[field], MCP.LocalTime)
             self.assertIs(MCP.update_timing.__annotations__[field], MCP.LocalTime)
         inst = (MCP.mcp.instructions or "").casefold()
-        for phrase in ("reply_to_user", "project_definition_prompt", "find_open", "find_closed", "inspect", "recent", "hygiene"):
+        for phrase in ("reply_to_user", "project_definition_prompt", "find_open", "find_closed", "inspect", "recent", "hygiene", "listed distinct item"):
             self.assertIn(phrase, inst)
 
     def test_conversational_completion_stopwords_and_irregular_lemmas(self):
