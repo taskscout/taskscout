@@ -1734,3 +1734,21 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(closed_dep["found"])
         self.assertNotIn("due", closed_dep["task"])
         self.assertEqual(closed_dep["task"]["uuid"], closed_uuid)
+
+    def test_clock_pair_validation_and_shared_mcp_schema_guards(self):
+        self.assertEqual(
+            MCP.add_with_details("Call dentist", deadline_time="09:00")["status"],
+            "error",
+        )
+        self.assertEqual(
+            MCP.ensure_recurring_reminder("Water plant", "P2D", "chained", reminder_time="08:00")["status"],
+            "error",
+        )
+        save_doc = " ".join((MCP.save_project_metadata.__doc__ or "").casefold().split())
+        self.assertIn("never preemptively", save_doc)
+        self.assertIn("only when intention is finite", save_doc)
+        for tool in (MCP.agenda, MCP.query, MCP.inspect_task, MCP.hygiene):
+            self.assertIs(tool.__annotations__["include_details"], MCP.IncludeDetails)
+            meta = tool.__annotations__["include_details"].__metadata__[0]
+            if meta is not None:
+                self.assertIn("custom task metadata", meta.description)

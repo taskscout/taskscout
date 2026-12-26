@@ -33,7 +33,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Keep UUIDs and closeout events in context (keep closeout event tokens out of user-facing text), and request include_details only for custom metadata. Present any returned project_definition_prompt as one short separate paragraph without an Optional prefix, grounded in example tasks, asking only about missing scope and/or completion criteria (if an endpoint is unclear, ask what would count as completion, if anything). "
     "Use plain, unitalicized descriptions in ordinary lists (including agenda and next), italicize task titles in prose and dependency references, omit empty fields, separate inline-code tags with spaces, use inline code for project names in metadata replies, label blocked_by as depends on with open prerequisite titles, use report headings without counts, and copy supplied overflow_bullets at section end. "
     "Separate any appended report aside with a Markdown horizontal rule (--- with blank lines on both sides) and end the response after the rendered output and its first aside (offer or follow-up question), never two asides. After a successful nonempty agenda, append one short, specific question offering substantive help with doing one listed task (e.g., drafting, researching, or outlining steps — never merely marking it done or changing its status), without alternatives; omit it for an empty agenda, and omit unsolicited offers or closing questions on all other reports and writes. "
-    "Call set_wip_limit only after the user chooses a number or unlimited. Call metadata tools only when the user chooses to act; resolve corrections via the prior exchange and list_labels when needed, applying a short correction to the preceding unique match while preserving other confirmed fields. "
+    "Call set_wip_limit only after the user chooses a number or unlimited. Call metadata tools only after the user supplies or confirms details (never preemptively or in the same turn as asking a definition question); resolve corrections via the prior exchange and list_labels when needed, applying a short correction to the preceding unique match while preserving other confirmed fields. "
     "Use exact intention terms finite (observable finish condition) and perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive intention from completion criteria. When automatic labeling is enabled, save a missing tag meaning with save_tag_meaning(inferred=true) after a successful write if observed usage supports a useful definition, skipping guesses, redundant definitions, and prompts."
 ))
 SCRIPTS = Path(__file__).resolve().parent
@@ -63,6 +63,11 @@ NoteText = Annotated[
 SearchText = Annotated[
     str,
     Field(description="Case-insensitive keywords matched across description, project, tags, and annotations."),
+]
+
+IncludeDetails = Annotated[
+    bool,
+    Field(description="Set true only when custom task metadata is needed."),
 ]
 
 IterationRule = Annotated[
@@ -140,29 +145,29 @@ def rendered_report(mode, *args, include_details=False):
 
 
 @mcp.tool()
-def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, include_details: bool = False) -> dict:
-    """General agenda; call once without arguments and copy reply_to_user. When successful and tasks are listed, end with exactly one concrete offer of substantive help with doing one listed task (e.g., drafting, researching, or outlining steps — never merely marking it done or changing its status), without alternatives, phrased as a short question after a Markdown horizontal rule (--- with blank lines on both sides). Only the explicit section names scheduled or active select full sections. A boolean uses the ordinary agenda. Set include_details for custom task metadata. Use overdue for all overdue tasks."""
+def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, include_details: IncludeDetails = False) -> dict:
+    """General agenda; call once without arguments and copy reply_to_user. When successful and tasks are listed, end with exactly one concrete offer of substantive help with doing one listed task (e.g., drafting, researching, or outlining steps — never merely marking it done or changing its status), without alternatives, phrased as a short question after a Markdown horizontal rule (--- with blank lines on both sides). Only the explicit section names scheduled or active select full sections. A boolean uses the ordinary agenda. Use overdue for all overdue tasks."""
     args = ["--reports", full_section] if isinstance(full_section, str) else []
     return rendered_report("agenda", *args, include_details=include_details)
 
 
 @mcp.tool()
-def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0, include_details: bool = False) -> dict:
-    """For due today (0) or coming due soon (7), including a rotating overdue sample. Copy reply_to_user and stop. For a full overdue list use overdue. Set include_details for custom task metadata."""
+def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0, include_details: IncludeDetails = False) -> dict:
+    """For due today (0) or coming due soon (7), including a rotating overdue sample. Copy reply_to_user and stop. For a full overdue list use overdue."""
     return rendered_report("deadlines", "--days", str(days_ahead), include_details=include_details)
 
 
 @mcp.tool()
-def overdue(include_due_today: bool = False, include_details: bool = False) -> dict:
-    """List all overdue tasks, oldest deadline first. For “due today or overdue” or both groups, set include_due_today=true. Copy reply_to_user. Set include_details for custom task metadata."""
+def overdue(include_due_today: bool = False, include_details: IncludeDetails = False) -> dict:
+    """List all overdue tasks, oldest deadline first. For “due today or overdue” or both groups, set include_due_today=true. Copy reply_to_user."""
     reports = ["overdue", "due"] if include_due_today else ["overdue"]
     return rendered_report("agenda", "--reports", *reports, include_details=include_details)
 
 
 @mcp.tool(name="next")
 def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None,
-               include_details: bool = False) -> dict:
-    """Available next actions with overdue count and any WIP recommendation or question. Copy reply_to_user. Pass a one-off WIP limit only if requested. Set include_details for custom task metadata."""
+               include_details: IncludeDetails = False) -> dict:
+    """Available next actions with overdue count and any WIP recommendation or question. Copy reply_to_user. Pass a one-off WIP limit only if requested."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
     return rendered_report("next", "--limit", str(limit), *capacity, include_details=include_details)
 
@@ -178,16 +183,16 @@ def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
 
 @mcp.tool(name="in_progress")
 def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None,
-                 include_details: bool = False) -> dict:
-    """For “What should I finish?”, show started tasks, age, blockers and the supplied recommendation. Copy reply_to_user. Pass a one-off limit only if requested. Set include_details for custom task metadata."""
+                 include_details: IncludeDetails = False) -> dict:
+    """For “What should I finish?”, show started tasks, age, blockers and the supplied recommendation. Copy reply_to_user. Pass a one-off limit only if requested."""
     capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
     return rendered_report("finish", *capacity, include_details=include_details)
 
 
 @mcp.tool(name="review")
 def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None,
-                  include_details: bool = False) -> dict:
-    """Weekly review, including deadlines, deferred work, next-action gaps and finite-project closeouts. Copy reply_to_user including any questions. Pass existing Waiting For and Someday/Maybe tags when known. Set include_details for custom task metadata."""
+                  include_details: IncludeDetails = False) -> dict:
+    """Weekly review, including deadlines, deferred work, next-action gaps and finite-project closeouts. Copy reply_to_user including any questions. Pass existing Waiting For and Someday/Maybe tags when known."""
     args = []
     if waiting_for_tag:
         args.extend(["--waiting-for-tag", waiting_for_tag])
@@ -288,9 +293,12 @@ def save_project_metadata(name: str, meaning: str | None = None,
                           finish_condition: str | None = None) -> dict:
     """Save metadata for an exact existing Taskwarrior project.
 
-    For a brand-new project, add or move a task with project=<name> first.
-    Use finite or perpetual as the intention label in replies. Clarify whether
-    a project described as ongoing has an intended finish condition.
+    Only call after the user supplies or confirms metadata — never preemptively
+    or in the same turn as asking a definition question. For a brand-new project,
+    add or move a task with project=<name> first. Use finite or perpetual as the
+    intention label in replies, and supply finish_condition only when intention
+    is finite (omit it for perpetual). Clarify whether a project described as
+    ongoing has an intended finish condition.
 
     For corrections, pass only the changed fields. If the user corrects the project
     name from the previous turn, pass the verified existing name and carry forward
@@ -320,10 +328,10 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
 def query(
     filter: str = "( +PENDING or +WAITING )",
     limit: PositiveInt = 20,
-    include_details: bool = False,
+    include_details: IncludeDetails = False,
     search: SearchText = "",
 ) -> dict:
-    """List tasks matching a Taskwarrior filter (such as project:home, +fun, +WAITING, +BLOCKED, project:, priority:H, or status:completed) and/or case-insensitive search keywords. Defaults to open tasks ( +PENDING or +WAITING ) sorted by urgency unless filter specifies a status. Copy reply_to_user. Set include_details for extra task metadata."""
+    """List tasks matching a Taskwarrior filter (such as project:home, +fun, +WAITING, +BLOCKED, project:, priority:H, or status:completed) and/or case-insensitive search keywords. Defaults to open tasks ( +PENDING or +WAITING ) sorted by urgency unless filter specifies a status. Copy reply_to_user."""
     args = [f"--filter={filter}", "--limit", str(limit)]
     if phrase := search.strip():
         args.append(f"--search={phrase}")
@@ -336,10 +344,10 @@ def recent(
     project: str = "",
     tags: tuple[str, ...] = (),
     limit: PositiveInt = 20,
-    include_details: bool = False,
+    include_details: IncludeDetails = False,
     search: SearchText = "",
 ) -> dict:
-    """List tasks recently completed, started, added, updated, or deleted in the last N local days (default 7, use 1 for today) with optional project, tags, or keyword search, without generating a chart. Use this (not history aggregates or find_open) to check whether or when a task was done recently (e.g. 'Did I play chess today?'). Copy reply_to_user. Set include_details for extra task metadata."""
+    """List tasks recently completed, started, added, updated, or deleted in the last N local days (default 7, use 1 for today) with optional project, tags, or keyword search, without generating a chart. Use this (not history aggregates or find_open) to check whether or when a task was done recently (e.g. 'Did I play chess today?'). Copy reply_to_user."""
     args = ["--days", str(days), "--limit", str(limit)]
     if project:
         args.extend(["--project", project])
@@ -356,9 +364,9 @@ def projects(
     limit: PositiveInt = 20,
     stale_days: Annotated[int, Field(ge=1, le=365)] = 30,
     flagged_only: bool = False,
-    include_details: bool = False,
+    include_details: IncludeDetails = False,
 ) -> dict:
-    """Summarize open projects by workload and health flags (no ready action, blocked, overdue, stale, missing metadata) plus each project's top next action. Pass project for one project (also shows saved meaning/intention, earliest task entry, first-observed date, and completed count, even if no tasks remain open), or flagged_only to focus on projects needing attention. Copy reply_to_user. Set include_details for extra task metadata."""
+    """Summarize open projects by workload and health flags (no ready action, blocked, overdue, stale, missing metadata) plus each project's top next action. Pass project for one project (also shows saved meaning/intention, earliest task entry, first-observed date, and completed count, even if no tasks remain open), or flagged_only to focus on projects needing attention. Copy reply_to_user."""
     args = ["--limit", str(limit)]
     if project:
         args.extend(["--project", project])
@@ -374,9 +382,9 @@ def inspect_task(
     uuid: UUID | None = None,
     title: str = "",
     include_closed: bool = False,
-    include_details: bool = False,
+    include_details: IncludeDetails = False,
 ) -> dict:
-    """Inspect one task's status, project, tags, priority, urgency, timing, recurrence, open prerequisites (depends on), dependents it unlocks, timeline, and annotations. Pass uuid when known, or title. Set include_closed to search completed or deleted tasks when no open task matches. Copy reply_to_user. Set include_details for extra task metadata."""
+    """Inspect one task's status, project, tags, priority, urgency, timing, recurrence, open prerequisites (depends on), dependents it unlocks, timeline, and annotations. Pass uuid when known, or title. Set include_closed to search completed or deleted tasks when no open task matches. Copy reply_to_user."""
     phrase = title.strip()
     if uuid is None and not phrase:
         return {"status": "error", "message": "Provide a task uuid or title."}
@@ -392,9 +400,9 @@ def dependencies(
     title: str = "",
     project: str = "",
     limit: PositiveInt = 10,
-    include_details: bool = False,
+    include_details: IncludeDetails = False,
 ) -> dict:
-    """Analyze open dependency chains: biggest blockers, shortest prerequisite paths, cycles, and dangling links. Pass uuid or title for one task's chain, or project to scope overview. Copy reply_to_user. Set include_details for extra task metadata."""
+    """Analyze open dependency chains: biggest blockers, shortest prerequisite paths, cycles, and dangling links. Pass uuid or title for one task's chain, or project to scope overview. Copy reply_to_user."""
     args = ["--limit", str(limit)]
     if uuid is not None:
         args.extend(["--uuid", str(uuid)])
@@ -411,9 +419,9 @@ def hygiene(
     due_days: Annotated[int, Field(ge=0, le=90)] = 7,
     stale_days: Annotated[int, Field(ge=1, le=365)] = 30,
     limit: PositiveInt = 10,
-    include_details: bool = False,
+    include_details: IncludeDetails = False,
 ) -> dict:
-    """Audit open tasks for hygiene issues without modifying anything: due soon without scheduled work, scheduled without a deadline, missing project (with read-only project suggestions), stale untouched tasks, and exact duplicate titles. Pass project to scope. Copy reply_to_user. Set include_details for extra task metadata."""
+    """Audit open tasks for hygiene issues without modifying anything: due soon without scheduled work, scheduled without a deadline, missing project (with read-only project suggestions), stale untouched tasks, and exact duplicate titles. Pass project to scope. Copy reply_to_user."""
     args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit)]
     if proj := project.strip():
         args.extend(["--project", proj])
@@ -493,6 +501,12 @@ def pending_label_selection(labels, no_auto_labels, project=""):
             "and any fitting tags. Pass labels: [] if none fit."
         ),
     }
+
+
+def _validate_clock_pairs(*pairs: tuple[str, str]) -> dict | None:
+    if any(clock and not day for day, clock in pairs):
+        return {"status": "error", "message": "A clock time needs a corresponding date."}
+    return None
 
 
 def _require_timezone(message: str) -> tuple[str, dict | None]:
@@ -617,8 +631,8 @@ def ensure_recurring_reminder(
     names one; otherwise if needs_labels is returned, retry with fitting labels or [].
     Store extra details (such as a URL or reference note) in note rather than bloating title.
     """
-    if reminder_time and not reminder_date:
-        return {"status": "error", "message": "A clock time needs a corresponding date."}
+    if error := _validate_clock_pairs((reminder_date, reminder_time)):
+        return error
     common_args, error = _build_add_args(
         no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
@@ -741,10 +755,10 @@ def add_with_details(
     On error, report that the timed write failed
     and stop. A prerequisite UUID must come from a verified result.
     """
-    if any(clock and not day for day, clock in (
+    if error := _validate_clock_pairs(
         (deadline_date, deadline_time), (reminder_date, reminder_time), (scheduled_date, scheduled_time),
-    )):
-        return {"status": "error", "message": "A clock time needs a corresponding date."}
+    ):
+        return error
     args = ["add"]
     if deadline_date or reminder_date or scheduled_date:
         zone, error = _require_timezone(
@@ -866,6 +880,13 @@ def update_tags(
     return _modify_task(uuid, expected_title, *args)
 
 
+def _modify_note(uuid: UUID, expected_title: str, flag: str, note: str, empty_message: str) -> dict:
+    cleaned = note.strip()
+    if not cleaned:
+        return {"status": "error", "message": empty_message}
+    return _modify_task(uuid, expected_title, flag, cleaned)
+
+
 @mcp.tool()
 def annotate(
     uuid: UUID,
@@ -873,10 +894,7 @@ def annotate(
     note: Annotated[str, Field(min_length=1, description="Note text to attach to the task.")],
 ) -> dict:
     """Add an annotation (note) to one verified open task using its UUID and exact stored title. Preserves all other fields and existing notes; identical notes are idempotent. On success copy reply_to_user."""
-    cleaned = note.strip()
-    if not cleaned:
-        return {"status": "error", "message": "Provide non-empty note text."}
-    return _modify_task(uuid, expected_title, "--annotate", cleaned)
+    return _modify_note(uuid, expected_title, "--annotate", note, "Provide non-empty note text.")
 
 
 @mcp.tool()
@@ -886,10 +904,7 @@ def denotate(
     note: Annotated[str, Field(min_length=1, description="Exact note text or a unique substring identifying the annotation to remove.")],
 ) -> dict:
     """Remove one matching annotation (note) from a verified open task using its UUID and exact stored title. Preserves all other fields and remaining notes. On success copy reply_to_user."""
-    cleaned = note.strip()
-    if not cleaned:
-        return {"status": "error", "message": "Provide non-empty note text to remove."}
-    return _modify_task(uuid, expected_title, "--denotate", cleaned)
+    return _modify_note(uuid, expected_title, "--denotate", note, "Provide non-empty note text to remove.")
 
 
 @mcp.tool()
