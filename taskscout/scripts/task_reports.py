@@ -316,18 +316,23 @@ def task_details(row, zone, dependencies, include_uuid=False):
     return details
 
 
-def dependency_titles(executable, rows):
+def dependency_titles(executable, rows, open_titles_cache=None):
     if not any(row.get("depends") for row in rows):
         return {}
+    if open_titles_cache is not None and "titles" in open_titles_cache:
+        return open_titles_cache["titles"]
     open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
-    return {row["uuid"]: row["description"] for row in open_rows}
+    titles = {row["uuid"]: row["description"] for row in open_rows}
+    if open_titles_cache is not None:
+        open_titles_cache["titles"] = titles
+    return titles
 
 
 def agenda_record(row, zone, dependencies=None):
     return task_details(row, zone, dependencies or {}, include_uuid=True)
 
 
-def overdue_summary(executable, late, zone, today, include_records=False, compact=False):
+def overdue_summary(executable, late, zone, today, include_records=False, compact=False, open_titles_cache=None):
     cutoff = today - timedelta(days=1)
     recent, older = [], []
     for row in late:
@@ -337,7 +342,7 @@ def overdue_summary(executable, late, zone, today, include_records=False, compac
     recent.sort(key=lambda row: (-local_timestamp(row["due"], zone).timestamp(), *task_sort_key(row)))
     selected = recent[:cap]
     selected.extend(rotating_overdue(older, today, cap - len(selected)))
-    dependencies = dependency_titles(executable, selected)
+    dependencies = dependency_titles(executable, selected, open_titles_cache)
     return {
         "count": len(late),
         "tasks": [agenda_record(row, zone, dependencies) if include_records else
@@ -359,8 +364,12 @@ def deadline_report(executable, filters, zone, today, days, include_records=Fals
     rows = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
     late = overdue_rows(executable, filters)
     upcoming = upcoming_deadlines(rows, late, zone, today, days)
-    dependencies = dependency_titles(executable, upcoming)
-    report = {"Due today": [], "Overdue": overdue_summary(executable, late, zone, today, include_records)}
+    open_titles_cache = {}
+    dependencies = dependency_titles(executable, upcoming, open_titles_cache)
+    report = {
+        "Due today": [],
+        "Overdue": overdue_summary(executable, late, zone, today, include_records, open_titles_cache=open_titles_cache),
+    }
     if days:
         report["Upcoming deadlines"] = []
     for row in upcoming:
@@ -431,7 +440,8 @@ def weekly_review(executable, filters, args, zone, today, choice):
         (row for row in rows if is_waiting(row, now)),
         key=lambda row: (row.get("wait", ""), *task_sort_key(row)),
     )
-    dependencies = dependency_titles(executable, late + upcoming)
+    open_titles_cache = None if filters else {"titles": {row["uuid"]: row["description"] for row in rows}}
+    dependencies = dependency_titles(executable, late + upcoming, open_titles_cache)
     report = {
         "Overdue": [task_details(row, zone, dependencies, args.task_records) for row in late],
         "Upcoming deadlines": [
@@ -792,11 +802,14 @@ def resolve_task_target(
     return matches[0], None
 
 
-def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=False):
+def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=False, now=None):
     open_titles = {uuid: item["description"] for uuid, item in open_by_uuid.items()}
     details = task_details(row, zone, open_titles, include_uuid=True)
-    if row.get("status") not in {"completed", "deleted"} and (urgency := row.get("urgency")) is not None:
-        details["urgency"] = round(float(urgency), 2)
+    if row.get("status") not in {"completed", "deleted"}:
+        if is_waiting(row, now):
+            details["waiting"] = True
+        if (urgency := row.get("urgency")) is not None:
+            details["urgency"] = round(float(urgency), 2)
     for field in ("until", "entry", "end", "modified"):
         if value := row.get(field):
             details[field] = local_timestamp(value, zone).isoformat()
@@ -849,9 +862,10 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
     )
     if unresolved is not None:
         return unresolved
+    now = datetime.now(timezone.utc)
     return {
         "found": True,
-        "task": inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records),
+        "task": inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records, now=now),
     }
 
 
@@ -1369,11 +1383,14 @@ def read_reports(executable, args):
     agenda = {}
     omitted = {}
     seen = set()
+    open_titles_cache = {}
     compact = args.reports is None
     if compact:
         late = overdue_rows(executable, filters)
         seen.update(row["uuid"] for row in late)
-        agenda["Overdue"] = overdue_summary(executable, late, zone, today, args.task_records, compact=True)
+        agenda["Overdue"] = overdue_summary(
+            executable, late, zone, today, args.task_records, compact=True, open_titles_cache=open_titles_cache,
+        )
         if hidden := len(late) - len(agenda["Overdue"]["tasks"]):
             omitted["Overdue"] = hidden
         selected = {"due", "scheduled", "active", "next"}
@@ -1392,7 +1409,11 @@ def read_reports(executable, args):
             rows.sort(key=lambda row: (row["start"], row["uuid"]))
         elif report in ("due", "scheduled"):
             rows.sort(key=task_sort_key)
-        dependencies = dependency_titles(executable, rows) if args.task_records and report in ("due", "overdue") else {}
+        dependencies = (
+            dependency_titles(executable, rows, open_titles_cache)
+            if args.task_records and report in ("due", "overdue")
+            else {}
+        )
         titles = []
         for row in rows:
             if row["uuid"] not in seen:
@@ -1728,7 +1749,12 @@ def render_inspect(report, include_details=False):
         return unresolved
     task = report["task"]
     lines = [f"**{markdown_text(task['description'])}**", ""]
-    meta_parts = [f"Status: {task['status']}", *_meta_fields(task)]
+    status_text = (
+        "waiting" if task.get("waiting") and task["status"] == "pending"
+        else f"{task['status']} (waiting)" if task.get("waiting") and task["status"] != "waiting"
+        else task["status"]
+    )
+    meta_parts = [f"Status: {status_text}", *_meta_fields(task)]
     if (urgency := task.get("urgency")) is not None and task["status"] not in {"completed", "deleted"}:
         meta_parts.append(f"urgency: {urgency:g}")
     lines.append("- " + " · ".join(meta_parts))
@@ -1756,7 +1782,7 @@ def render_inspect(report, include_details=False):
         lines.append(f"- {prefix}: {markdown_text(note.get('description', ''))}")
     compact = task if include_details else {
         key: task[key]
-        for key in ("uuid", "description", "status", "blocked_by", "blocked_by_refs", "unlocks", "unlocks_refs")
+        for key in ("uuid", "description", "status", "waiting", "blocked_by", "blocked_by_refs", "unlocks", "unlocks_refs")
         if key in task
     }
     return {"found": True, "task": compact, "reply_to_user": "\n".join(lines)}

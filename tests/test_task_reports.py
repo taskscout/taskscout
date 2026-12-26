@@ -930,3 +930,39 @@ class ReportTests(unittest.TestCase):
         self.assertIn("blocked", home["flags"])
         self.assertNotIn("no_next_action", home["flags"])
         self.assertIn("1 blocked · next: *Paint trim*", report["reply_to_user"])
+
+    def test_deadline_report_reuses_dependency_titles_export(self):
+        from unittest import mock
+        import task_reports
+
+        open_calls = []
+        prereq_uuid = "11111111-1111-4111-8111-111111111111"
+        late_row = {
+            "uuid": "22222222-2222-4222-8222-222222222222",
+            "description": "Late task",
+            "due": "20261225T235959Z",
+            "depends": [prereq_uuid],
+        }
+        due_row = {
+            "uuid": "33333333-3333-4333-8333-333333333333",
+            "description": "Today task",
+            "due": "20261226T235959Z",
+            "depends": [prereq_uuid],
+        }
+        prereq_row = {"uuid": prereq_uuid, "description": "Prerequisite task"}
+
+        def fake_export(executable, filters, *command):
+            if command == (task_reports.OPEN_FILTER, "export"):
+                open_calls.append(command)
+                return [prereq_row, late_row, due_row]
+            if "+OVERDUE" in command:
+                return [late_row]
+            return [late_row, due_row]
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            report = task_reports.deadline_report(
+                "task", [], ZoneInfo("America/Boise"), date(2026, 12, 26), 1,
+            )
+        self.assertEqual(len(open_calls), 1)
+        self.assertEqual(report["Overdue"]["tasks"][0]["blocked_by"], ["Prerequisite task"])
+        self.assertEqual(report["Due today"][0]["blocked_by"], ["Prerequisite task"])

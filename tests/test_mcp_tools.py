@@ -1870,3 +1870,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         dependent = json.loads(self.run_command(*deps_cmd, "--title", "Plant seedlings"))
         self.assertIn("- Start with: *Deferred spring task* (waiting)", dependent["reply_to_user"])
+
+        inspect_cmd = (sys.executable, str(SCRIPTS / "task_reports.py"), "inspect", "--render-report")
+        inspected = json.loads(self.run_command(*inspect_cmd, "--title", "Deferred spring task"))
+        self.assertTrue(inspected["task"]["waiting"])
+        self.assertIn("- Status: waiting · project: `garden`", inspected["reply_to_user"])
