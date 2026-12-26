@@ -195,10 +195,10 @@ class McpUpdateTimingToolTests(unittest.TestCase):
 
     def test_recent_forwards_scope_days_limit_and_details(self):
         with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
-            result = MCP.recent(days=3, project="home", tags=("errand",), limit=5, include_details=True)
+            result = MCP.recent(days=3, project="home", tags=("errand",), limit=5, include_details=True, search="milk")
         self.assertEqual(result, {"status": "ok"})
         mocked.assert_called_once_with(
-            "recent", "--days", "3", "--limit", "5", "--project", "home", "--tag", "errand",
+            "recent", "--days", "3", "--limit", "5", "--project", "home", "--tag", "errand", "--search=milk",
             include_details=True,
         )
 
@@ -630,6 +630,27 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         empty = json.loads(self.run_command(*reporter, "--project", "nonexistent"))
         self.assertEqual(empty["count"], 0)
         self.assertEqual(empty["reply_to_user"], "No recent task activity.")
+
+    def test_recent_activity_supports_case_insensitive_search(self):
+        self.run_command("task", "add", "project:rec", "--", "Play chess")
+        self.run_command("task", "add", "project:home", "--", "Pick up café beans")
+        rows = json.loads(self.run_command("task", "export"))
+        chess_uuid = next(row["uuid"] for row in rows if row["description"] == "Play chess")
+        self.run_command("task", chess_uuid, "done")
+
+        reporter = (sys.executable, str(SCRIPTS / "task_reports.py"), "recent", "--render-report")
+        matched = json.loads(self.run_command(*reporter, "--days", "1", "--search", "CHESS", "--limit", "1"))
+        self.assertEqual(matched["count"], 1)
+        self.assertEqual(matched["search"], "CHESS")
+        self.assertEqual([t["description"] for t in matched["activity"]["Completed"]], ["Play chess"])
+
+        accented = json.loads(self.run_command(*reporter, "--days", "1", "--search", "cafe"))
+        self.assertEqual(accented["count"], 1)
+        self.assertEqual([t["description"] for t in accented["activity"]["Added"]], ["Pick up café beans"])
+
+        missed = json.loads(self.run_command(*reporter, "--days", "1", "--search", "dentist"))
+        self.assertEqual(missed["count"], 0)
+        self.assertEqual(missed["reply_to_user"], "No recent task activity.")
 
     def test_projects_report_summarizes_counts_next_action_blocked_and_unassigned(self):
         self.run_command("task", "add", "project:home", "due:2020-01-01", "--", "Fix leaky faucet")

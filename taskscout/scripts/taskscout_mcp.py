@@ -24,9 +24,9 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
     "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
     "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task, update_priority to set, change, or clear priority (H, M, L, or 'clear'), update_tags to add, remove, or clear tags, and annotate or denotate to add or remove task notes. When a user includes extra details that do not fit cleanly in a concise title (such as a URL, reference ID, or context note), store them in note on add/add_with_details or annotate on an existing task; display annotations only when specifically inspecting a task. Handle all requested task actions before replying. Use find_open then complete with "
+    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task (to drop an unwanted project, list its open tasks with query and clear each), update_priority to set, change, or clear priority (H, M, L, or 'clear'), update_tags to add, remove, or clear tags, and annotate or denotate to add or remove task notes. When a user includes extra details that do not fit cleanly in a concise title (such as a URL, reference ID, or context note), store them in note on add/add_with_details or annotate on an existing task; display annotations only when specifically inspecting a task. Handle all requested task actions before replying. Use find_open then complete with "
     "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting, stopping, or explicitly deleting an existing task, use find_open and then start, stop, or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
-    "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity (completed, deleted, started, added, or updated without a chart), call recent. For per-project open counts, health flags (no next action, blocked, overdue, stale, missing metadata), next actions, and single-project metadata or origin dates (meaning, intention, earliest task, first observed, completed count), call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
+    "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity or checking whether or when a task was completed or changed recently (e.g. 'Did I play chess today?'), call recent with days and optional search instead of guessing from history aggregates. For per-project open counts, health flags (no next action, blocked, overdue, stale, missing metadata), next actions, and single-project metadata or origin dates (meaning, intention, earliest task, first observed, completed count), call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
     "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
     "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
     "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
@@ -73,6 +73,11 @@ LabelNames = Annotated[
 NoteText = Annotated[
     str,
     Field(description="Optional annotation (URL, reference ID, phone number, or extra detail that does not fit cleanly in the concise title)."),
+]
+
+SearchText = Annotated[
+    str,
+    Field(description="Case-insensitive keywords matched across description, project, tags, and annotations."),
 ]
 
 IterationRule = Annotated[
@@ -326,12 +331,12 @@ def query(
     filter: str = "( +PENDING or +WAITING )",
     limit: PositiveInt = 20,
     include_details: bool = False,
-    search: Annotated[str, Field(description="Case-insensitive keywords matched across description, project, tags, and annotations.")] = "",
+    search: SearchText = "",
 ) -> dict:
     """List tasks matching a Taskwarrior filter (such as project:home, +fun, +WAITING, +BLOCKED, project:, priority:H, or status:completed) and/or case-insensitive search keywords. Defaults to open tasks ( +PENDING or +WAITING ) sorted by urgency unless filter specifies a status. Copy reply_to_user. Set include_details for extra task metadata."""
     args = [f"--filter={filter}", "--limit", str(limit)]
-    if search:
-        args.append(f"--search={search}")
+    if phrase := search.strip():
+        args.append(f"--search={phrase}")
     return rendered_report("query", *args, include_details=include_details)
 
 
@@ -342,13 +347,16 @@ def recent(
     tags: tuple[str, ...] = (),
     limit: PositiveInt = 20,
     include_details: bool = False,
+    search: SearchText = "",
 ) -> dict:
-    """List tasks recently completed, started, added, updated, or deleted in the last N local days (default 7, use 1 for today) without generating a chart. Copy reply_to_user. Set include_details for extra task metadata."""
+    """List tasks recently completed, started, added, updated, or deleted in the last N local days (default 7, use 1 for today) with optional project, tags, or keyword search, without generating a chart. Use this (not history aggregates or find_open) to check whether or when a task was done recently (e.g. 'Did I play chess today?'). Copy reply_to_user. Set include_details for extra task metadata."""
     args = ["--days", str(days), "--limit", str(limit)]
     if project:
         args.extend(["--project", project])
     for tag in tags:
         args.extend(["--tag", tag])
+    if phrase := search.strip():
+        args.append(f"--search={phrase}")
     return rendered_report("recent", *args, include_details=include_details)
 
 
@@ -816,7 +824,7 @@ def update_project(
     expected_title: str,
     project: Annotated[str, Field(description="Exact existing or user-requested new project name, or 'clear' to remove it.")],
 ) -> dict:
-    """Set, change, or clear the project on one verified open task (ordinary or iterative) using its UUID and exact stored title. Preserves all other fields. On success copy reply_to_user."""
+    """Set, change, or clear the project on one verified open task (ordinary or iterative) using its UUID and exact stored title. Preserves all other fields. To drop an unwanted project from open tasks, list them with query(filter='project:<name>') and clear each with project='clear'. On success copy reply_to_user."""
     target = project.strip()
     if not target:
         return {"status": "error", "message": "Provide a project name or 'clear'."}
