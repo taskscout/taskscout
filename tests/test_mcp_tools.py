@@ -1764,3 +1764,36 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         inst = (MCP.mcp.instructions or "").casefold()
         for phrase in ("reply_to_user", "project_definition_prompt", "find_open", "find_closed", "inspect", "recent", "hygiene"):
             self.assertIn(phrase, inst)
+
+    def test_conversational_completion_stopwords_and_irregular_lemmas(self):
+        import find_open_tasks as FIND
+        import task_reports as REPORTS
+
+        tasks = [
+            {"uuid": "1", "description": "Play chess"},
+            {"uuid": "2", "description": "Tie shoes"},
+            {"uuid": "3", "description": "Mow lawn"},
+            {"uuid": "4", "description": "Weave basket"},
+            {"uuid": "5", "description": "Swear off sugar"},
+            {"uuid": "6", "description": "Pay St Luke’s"},
+            {"uuid": "7", "description": "Be kind"},
+        ]
+        for query, expected in (
+            ("already played", ["Play chess"]),
+            ("we've just paid", ["Pay St Luke’s"]),
+            ("I've tied my shoes", ["Tie shoes"]),
+            ("mown lawn", ["Mow lawn"]),
+            ("wove the basket", ["Weave basket"]),
+            ("swore off sugar", ["Swear off sugar"]),
+            ("be", ["Be kind"]),
+        ):
+            self.assertEqual([t["description"] for t in FIND.match_tasks(tasks, query)], expected, query)
+
+        self.assertEqual(
+            [t["description"] for t in REPORTS.filter_rows_by_search(tasks, "already played")],
+            ["Play chess"],
+        )
+        self.assertEqual(
+            [t["description"] for t in REPORTS.filter_rows_by_search(tasks, "just tied")],
+            ["Tie shoes"],
+        )
