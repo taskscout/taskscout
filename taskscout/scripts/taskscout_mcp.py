@@ -22,39 +22,19 @@ from task_dates import display_iteration_rule, display_task_dates
 
 mcp = FastMCP("taskscout", instructions=(
     "Display local dates and times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]; omit zero seconds and Z. Omit the time portion only for dated midnight; display time-only midnight as 00:00. Native Taskwarrior rules retain required syntax. "
-    "For recurring reminders, call ensure_recurring_reminder first. Pass ISO 8601 durations for ordinary intervals and a native bounded rule for an end date. "
-    "Scheduled daily agenda reports use the client's automation scheduler, with the user's chosen local time. Offer a completion notification even if the user did not request one, and enable the notification method they choose. Follow the installed references/scheduled-agenda.md workflow. Reserve Taskwarrior recurring reminders for task occurrences. "
-    "To set, change, or clear timing on an existing ordinary task (including wait/defer dates via reminder_date, or 'clear' to remove a date), use update_timing with its verified UUID and title. Use update_project to assign, change, or clear the project on an existing open task (to drop an unwanted project, list its open tasks with query and clear each), update_priority to set, change, or clear priority (H, M, L, or 'clear'), update_tags to add, remove, or clear tags, and annotate or denotate to add or remove task notes. When a user includes extra details that do not fit cleanly in a concise title (such as a URL, reference ID, or context note), store them in note on add/add_with_details or annotate on an existing task; display annotations only when specifically inspecting a task. Handle all requested task actions before replying. Use find_open then complete with "
-    "the returned UUID when the user reports finishing an existing task (pass completed_date as YYYY-MM-DD or yesterday when they report completing it on a past date). For starting, stopping, or explicitly deleting an existing task, use find_open and then start, stop, or delete with its verified UUID and exact stored title. Do not treat starting or deletion as completion. Use find_closed for undo only. "
-    "For questions about one specific task (such as when it is due, its status, tags, recurrence, dependencies/unlocks, annotations, or timeline), call inspect instead of a full report like deadlines or agenda. For filtered or topic task lists (by project, tag, waiting, blocked, priority, missing project, or case-insensitive keyword search), call query. For recent task activity or checking whether or when a task was completed or changed recently (e.g. 'Did I play chess today?'), call recent with days and optional search instead of guessing from history aggregates. For per-project open counts, health flags (no next action, blocked, overdue, stale, missing metadata), next actions, and single-project metadata or origin dates (meaning, intention, earliest task, first observed, completed count), call projects. For dependency chains, biggest blockers, cycles, or dangling links, call dependencies. For missing-field, stale-task, or duplicate hygiene checks, call hygiene. "
-    "Every agent must copy reply_to_user verbatim after a standalone report or successful write. Successful confirmations imply synchronization and verification; mention either only when an error prevents it. Never recalculate or reinterpret its verified local weekday and date. After a successful agenda with listed tasks, append the single standing offer described below. "
-    "For multiple successful writes, copy each reply_to_user_bullet in action order on consecutive lines. "
-    "Put any requested draft after the confirmations. End after the confirmations, requested content and any returned project question. "
-    "When a new action is needed for a known existing task, create the new action first, then "
-    "link the existing task to it using link_dependency. For stamps for a card that is already "
-    "on the agenda, Buy stamps is the new action and Mail thank-you card depends on it. Link dependencies only when one task is clearly required to do the other; a shared topic alone is insufficient. Use unlink_dependency to remove a prerequisite. "
-    "After the verified task confirmation, present any project_definition_prompt as one short "
-    "question in a separate paragraph without an Optional prefix. Ask only about the missing scope and/or completion criteria, "
-    "grounding scope in the example tasks. If an endpoint is unclear, ask what would count as completion, if anything. "
-    "Use only plain, unitalicized task descriptions in ordinary lists, including agenda and next. Italicize task titles in prose and dependency references. "
-    "Reports are read-only. Never act without the user’s request. "
-    "Copy the entire report, including its first closing question when supplied. Separate any appended report aside with a Markdown horizontal rule (--- with blank lines on both sides). Never include two asides in one response; stop after the first offer or follow-up question. Request details only for custom reports. Keep task UUIDs and closeout events in context. "
-    "Omit fields without applicable values. Separate inline-code tags with spaces. "
-    "Label blocked_by as depends on and show its open prerequisite titles. "
-    "Use report headings without counts and copy any supplied overflow_bullets at the end of the section. "
-    "End the response after the rendered report or verified confirmations. For a successful agenda report with listed tasks, append exactly one short, specific offer of substantive help with doing one listed task (e.g., drafting, researching, or outlining steps — never merely marking it done or changing its status), without alternatives, as a natural closing question after the Markdown horizontal rule. Omit it for an empty agenda. Other reports and writes omit unsolicited offers and closing questions. "
-    "Call set_wip_limit only after the user chooses a number or unlimited. "
-    "Call the metadata tools only if the user chooses to act. "
-    "For a metadata correction, resolve the exact existing project or tag using the prior exchange "
-    "and list_labels when needed. Apply a short correction to the preceding label or field when "
-    "the match is unique, and preserve the other confirmed fields. "
-    "Use the exact project intention terms finite and perpetual in classifications, reports, and confirmations. "
-    "A perpetual project has no intended finish condition. A finite project has an observable finish condition. "
-    "Ongoing describes activity and does not establish a project’s intention. Derive the intention from the user’s answer about completion criteria. "
-    "When automatic labeling is enabled, save a missing tag meaning with save_tag_meaning and inferred=true "
-    "if observed usage already available supports a useful definition. For an add, wait for a successful task write. "
-    "Skip guesses, redundant definitions, and prompts for tag meanings. "
-    "Use inline code for project names in metadata replies. Keep closeout event tokens out of user-facing text."
+    "For recurring reminders, call ensure_recurring_reminder first, using ISO 8601 durations for ordinary intervals and a native bounded rule for an end date; reserve Taskwarrior recurring reminders for task occurrences. "
+    "Scheduled daily agenda reports use the client's automation scheduler at the user's chosen local time; offer a completion notification even if unrequested, enable their chosen method, and follow references/scheduled-agenda.md. "
+    "To update an existing open task, use update_timing (verified UUID and title; reminder_date sets wait, 'clear' removes a date), update_project ('clear' removes; to drop an unwanted project from open tasks, list them with query and clear each), update_priority (H, M, L, or 'clear'), update_tags, or annotate/denotate. Put extra details that do not fit a concise title (URL, reference ID, context note) in note on add/add_with_details or annotate on an existing task; display annotations only when specifically inspecting a task. "
+    "Check every clause and coordinated verb in the request: create every distinct new task (e.g., 'plan X and buy Y' adds both tasks, linking a prerequisite with prerequisite_uuid when one prepares for or enables the other), and handle all completions or updates before replying. "
+    "Use find_open then complete (pass completed_date as YYYY-MM-DD or yesterday for a past completion), start, stop, or explicit delete with the verified UUID and exact stored title; do not treat starting or deletion as completion. Use find_closed for undo only. "
+    "Route questions to the narrowest read-only report: inspect for one specific task (due date, status, tags, recurrence, dependencies/unlocks, annotations, timeline) instead of deadlines or agenda; query for filtered or topic task lists; recent (with days and optional search) for recent activity or whether/when a task was done recently instead of guessing from history aggregates; projects for per-project counts, health flags, next actions, and single-project metadata, origin dates, or completed count; dependencies for chains, blockers, cycles, or dangling links; hygiene for missing-field, stale, or duplicate audits. "
+    "When a new action is needed for a known existing task, create the new action first (omitting a purpose phrase that merely names that task, e.g. Buy stamps for Mail thank-you card), then link_dependency; link only when one task clearly requires the other (a shared topic alone is insufficient). Use unlink_dependency to remove a prerequisite. "
+    "Copy reply_to_user verbatim for a standalone report (including errors) or single write; for multiple writes, copy each reply_to_user_bullet in action order on consecutive lines, followed by any requested draft. Successful confirmations imply synchronization and verification (mention either only on error); never recalculate verified local weekdays or dates. "
+    "Keep UUIDs and closeout events in context (keep closeout event tokens out of user-facing text), and request include_details only for custom metadata. Present any returned project_definition_prompt as one short separate paragraph without an Optional prefix, grounded in example tasks, asking only about missing scope and/or completion criteria (if an endpoint is unclear, ask what would count as completion, if anything). "
+    "Use plain, unitalicized descriptions in ordinary lists (including agenda and next), italicize task titles in prose and dependency references, omit empty fields, separate inline-code tags with spaces, use inline code for project names in metadata replies, label blocked_by as depends on with open prerequisite titles, use report headings without counts, and copy supplied overflow_bullets at section end. "
+    "Separate any appended report aside with a Markdown horizontal rule (--- with blank lines on both sides) and end the response after the rendered output and its first aside (offer or follow-up question), never two asides. After a successful nonempty agenda, append one short, specific question offering substantive help with doing one listed task (e.g., drafting, researching, or outlining steps — never merely marking it done or changing its status), without alternatives; omit it for an empty agenda, and omit unsolicited offers or closing questions on all other reports and writes. "
+    "Call set_wip_limit only after the user chooses a number or unlimited. Call metadata tools only when the user chooses to act; resolve corrections via the prior exchange and list_labels when needed, applying a short correction to the preceding unique match while preserving other confirmed fields. "
+    "Use exact intention terms finite (observable finish condition) and perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive intention from completion criteria. When automatic labeling is enabled, save a missing tag meaning with save_tag_meaning(inferred=true) after a successful write if observed usage supports a useful definition, skipping guesses, redundant definitions, and prompts."
 ))
 SCRIPTS = Path(__file__).resolve().parent
 WRITE = SCRIPTS / "write_task.py"
@@ -818,6 +798,11 @@ def update_timing(
     return run(WRITE, *args, key="task", expected=dict)
 
 
+def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
+    """Run a title-checked Taskwarrior modify operation for one verified open task."""
+    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", *args, key="task", expected=dict)
+
+
 @mcp.tool()
 def update_project(
     uuid: UUID,
@@ -829,8 +814,7 @@ def update_project(
     if not target:
         return {"status": "error", "message": "Provide a project name or 'clear'."}
     value = "clear" if target.casefold() in CLEAR_DATES else target
-    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", f"--project={value}",
-               key="task", expected=dict)
+    return _modify_task(uuid, expected_title, f"--project={value}")
 
 
 @mcp.tool()
@@ -841,8 +825,7 @@ def update_priority(
 ) -> dict:
     """Set, change, or clear the priority on one verified open task (ordinary or iterative) using its UUID and exact stored title. Preserves all other fields. On success copy reply_to_user."""
     value = "clear" if priority == "clear" else priority
-    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", f"--priority={value}",
-               key="task", expected=dict)
+    return _modify_task(uuid, expected_title, f"--priority={value}")
 
 
 @mcp.tool()
@@ -865,14 +848,12 @@ def update_tags(
     invalid = [tag for tag in (*cleaned_add, *cleaned_remove) if not re.fullmatch(r"[\w][\w.-]*", tag)]
     if invalid:
         return {"status": "error", "message": "Invalid tag name(s) (omit '+' or '-'): " + ", ".join(invalid) + "."}
-    args = ["modify", str(uuid), f"--expect-title={expected_title}"]
-    if clear_tags:
-        args.append("--clear-tags")
+    args = ["--clear-tags"] if clear_tags else []
     for tag in dict.fromkeys(cleaned_add):
         args.extend(["--add-tag", tag])
     for tag in dict.fromkeys(cleaned_remove):
         args.extend(["--remove-tag", tag])
-    return run(WRITE, *args, key="task", expected=dict)
+    return _modify_task(uuid, expected_title, *args)
 
 
 @mcp.tool()
@@ -885,8 +866,7 @@ def annotate(
     cleaned = note.strip()
     if not cleaned:
         return {"status": "error", "message": "Provide non-empty note text."}
-    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}",
-               "--annotate", cleaned, key="task", expected=dict)
+    return _modify_task(uuid, expected_title, "--annotate", cleaned)
 
 
 @mcp.tool()
@@ -899,8 +879,7 @@ def denotate(
     cleaned = note.strip()
     if not cleaned:
         return {"status": "error", "message": "Provide non-empty note text to remove."}
-    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}",
-               "--denotate", cleaned, key="task", expected=dict)
+    return _modify_task(uuid, expected_title, "--denotate", cleaned)
 
 
 @mcp.tool()
@@ -965,15 +944,13 @@ def complete_task(
 @mcp.tool(name="start")
 def start_task(uuid: UUID, expected_title: str) -> dict:
     """Mark the verified open task as started (in progress). Use the UUID and exact stored title from find_open or a verified report. Sync and verify its start timestamp; starting an already started task preserves its original timestamp. Call when the user asks to start or mark a task in progress."""
-    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", "--start",
-               key="task", expected=dict)
+    return _modify_task(uuid, expected_title, "--start")
 
 
 @mcp.tool(name="stop")
 def stop_task(uuid: UUID, expected_title: str) -> dict:
     """Clear the start timestamp on a verified open task (remove from in-progress). Use the UUID and exact stored title from find_open or a verified report. Sync and verify that start is cleared; stopping an unstarted task preserves its state."""
-    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", "--stop",
-               key="task", expected=dict)
+    return _modify_task(uuid, expected_title, "--stop")
 
 
 @mcp.tool(name="delete")

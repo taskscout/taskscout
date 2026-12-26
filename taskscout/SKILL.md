@@ -60,7 +60,7 @@ For undo, restore the same ordinary task to Pending. Use the verified UUID/title
 
 ### Dependencies and mixed actions
 
-Identify all actions in a mixed request before calling tools. Perform writes in order, waiting for verified results before using their UUIDs. Link tasks when the user clearly indicates one is necessary to do another, even without explicit dependency wording. A shared topic alone is insufficient. Omit a purpose clause from a new title when it merely names the task being linked.
+Identify every clause and coordinated action in a request before calling tools: create a distinct task for every requested action (for example, “plan for X and buy Y” creates both tasks rather than collapsing them into one), and handle any completions or updates as well. Perform writes in order, waiting for verified results before using their UUIDs. Link tasks when the user clearly indicates one is necessary to do another, even without explicit dependency wording. A shared topic alone is insufficient. Omit a purpose clause from a new title when it merely names the task being linked.
 
 For a chain, resolve existing records first. If its first task is missing and undated, create it with `add`. Create each missing successor directly with `add_with_details`, setting `prerequisite_uuid` to the immediately preceding verified UUID in that same creation call. Do not create a successor as an independent task and link it later. If the successor already exists, use `link_dependency` with its verified UUID as `uuid` and the prerequisite's verified UUID as `prerequisite_uuid` (and `unlink_dependency` to remove a prerequisite). Verify the links and preserve existing relationships. Never use placeholder UUIDs.
 
