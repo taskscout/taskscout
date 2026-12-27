@@ -151,6 +151,12 @@ def _run_with_reply(helper: Path, *args: str, key: str) -> dict:
     return response
 
 
+def _append_reply_suffix(response: dict, suffix: str) -> None:
+    if suffix:
+        response["reply_to_user"] += suffix
+        response["reply_to_user_bullet"] += suffix
+
+
 def rendered_report(mode, *args, include_details=False):
     details = ["--task-records"] if include_details else []
     response = run(SCRIPTS / "task_reports.py", mode, "--render-report", *args, *details,
@@ -660,9 +666,10 @@ def ensure_recurring_reminder(
             "fixed+": "on the original schedule, skipping past slots",
         }
         rule = response["task"].get("iter") or response["task"]["recur"]
-        suffix = f" Repeats {cadence[recurrence_type]} (`{display_iteration_rule(rule, ZoneInfo(zone))}`)."
-        response["reply_to_user"] += suffix
-        response["reply_to_user_bullet"] += suffix
+        _append_reply_suffix(
+            response,
+            f" Repeats {cadence[recurrence_type]} (`{display_iteration_rule(rule, ZoneInfo(zone))}`).",
+        )
     return response
 
 
@@ -920,9 +927,7 @@ def complete_task(
                 suffix = " Next occurrence scheduled."
         elif task.get("series_ended"):
             suffix = " Series complete (no further occurrences)."
-        if suffix:
-            response["reply_to_user"] += suffix
-            response["reply_to_user_bullet"] += suffix
+        _append_reply_suffix(response, suffix)
     return response
 
 

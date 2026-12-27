@@ -133,6 +133,11 @@ def fields(row, expected):
     return True
 
 
+def _preserved_fields(before, exclude):
+    """Return the subset of task fields that should remain unchanged after a write."""
+    return {key: value for key, value in before.items() if key not in exclude}
+
+
 def legacy_day_count(interval):
     """Recognize the day intervals written by older TaskScout versions."""
     if interval in {"daily", "weekly", "biweekly", "fortnight"}:
@@ -691,8 +696,7 @@ def main(stack):
                 if not fields(before, changes):
                     write(task_uuid, "modify", *(f"{key}:{value}" for key, value in changes.items())).check_returncode()
                 row = record(task_uuid)
-                preserved = {key: value for key, value in before.items()
-                             if key not in {"id", "urgency", "modified", *changes}}
+                preserved = _preserved_fields(before, {"id", "urgency", "modified", *changes})
                 if not fields(row, changes) or not fields(row, preserved):
                     raise ValueError("Could not verify the recurrence change and preserved task details.")
             rule_zone = os.environ.get("TASKSCOUT_TIMEZONE")
@@ -892,9 +896,18 @@ def main(stack):
         after_notes = task_notes(row)
         if Counter(after_notes) != expected_notes:
             raise ValueError(f"Could not verify the requested state of {task_uuid}.")
+    preserved = {}
+    if args.operation == "modify":
+        exclude = {"id", "urgency", "modified", "status", *expected}
+        if args.start or getattr(args, "stop", False):
+            exclude.add("start")
+        if has_annotation_change:
+            exclude.add("annotations")
+        preserved = _preserved_fields(before, exclude)
     if (
         row["status"] not in OPEN
         or not fields(row, expected)
+        or (args.operation == "modify" and not fields(row, preserved))
         or (args.start and not row.get("start"))
         or (getattr(args, "stop", False) and row.get("start"))
     ):

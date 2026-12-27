@@ -582,6 +582,16 @@ def _parse_recent_date(value, label_text):
     raise ValueError(f"{label_text} must be YYYY-MM-DD.")
 
 
+def _in_recent_window(raw, zone, start_day, end_day):
+    if not raw:
+        return None
+    local = local_timestamp(raw, zone)
+    day = local.date()
+    if day >= start_day and (end_day is None or day <= end_day):
+        return local
+    return None
+
+
 def recent_event(row, zone, start_day, end_day=None):
     status = row.get("status")
     if status == "recurring":
@@ -592,11 +602,8 @@ def recent_event(row, zone, start_day, end_day=None):
         else [("Started", "start"), ("Added", "entry"), ("Updated", "modified")]
     )
     for heading, field in candidates:
-        if raw := row.get(field):
-            local = local_timestamp(raw, zone)
-            day = local.date()
-            if day >= start_day and (end_day is None or day <= end_day):
-                return heading, field, local
+        if local := _in_recent_window(row.get(field), zone, start_day, end_day):
+            return heading, field, local
     return None
 
 
@@ -619,6 +626,8 @@ def recent_report(
     prefilter_day = (start_day - timedelta(days=1)).isoformat()
     if event_filter in {"completed", "deleted"}:
         time_filters = [f"status:{event_filter}", f"end.after:{prefilter_day}"]
+    elif event_filter == "updated":
+        time_filters = ["(", "+PENDING", "or", "+WAITING", ")", f"modified.after:{prefilter_day}"]
     else:
         time_filters = [
             "(", f"entry.after:{prefilter_day}", "or", f"modified.after:{prefilter_day}",
@@ -628,8 +637,16 @@ def recent_report(
     known_titles = {row["uuid"]: row["description"] for row in rows if row.get("status") in OPEN_STATUSES}
     rows = filter_rows_by_search(rows, search_text)
     events = []
+    window_end = end_day if has_range else None
     for row in rows:
-        if matched := recent_event(row, zone, start_day, end_day if has_range else None):
+        if event_filter == "updated":
+            if row.get("status") in {"recurring", *CLOSED_STATUSES}:
+                continue
+            if (raw_mod := row.get("modified")) and raw_mod != row.get("entry"):
+                if local := _in_recent_window(raw_mod, zone, start_day, window_end):
+                    events.append(("Updated", "modified", local, row))
+            continue
+        if matched := recent_event(row, zone, start_day, window_end):
             heading, field, local = matched
             if not event_filter or heading.casefold() == event_filter:
                 events.append((heading, field, local, row))

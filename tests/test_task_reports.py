@@ -1539,3 +1539,50 @@ class ReportTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 5, event="bogus")
+
+    def test_recent_report_event_updated_finds_tasks_added_and_edited_in_window(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        rows = [
+            {
+                "uuid": "21000000-0000-4000-8000-000000000011",
+                "description": "Added only today",
+                "status": "pending",
+                "entry": "20261226T170000Z",
+                "modified": "20261226T170000Z",
+            },
+            {
+                "uuid": "21000000-0000-4000-8000-000000000012",
+                "description": "Added then updated in window",
+                "status": "pending",
+                "entry": "20261222T170000Z",
+                "modified": "20261226T180000Z",
+            },
+            {
+                "uuid": "21000000-0000-4000-8000-000000000013",
+                "description": "Completed after edit",
+                "status": "completed",
+                "entry": "20261221T170000Z",
+                "modified": "20261226T190000Z",
+                "end": "20261226T190000Z",
+            },
+        ]
+        seen = []
+
+        def fake_export(executable, filters, *command):
+            seen.append(command)
+            return [r for r in rows if r["status"] in ("pending", "waiting")]
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            updated = task_reports.render_recent(
+                task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 10, event="updated")
+            )
+
+        self.assertIn("+PENDING", seen[0])
+        self.assertEqual(updated["event"], "updated")
+        self.assertEqual(
+            [t["description"] for t in updated["activity"]["Updated"]],
+            ["Added then updated in window"],
+        )

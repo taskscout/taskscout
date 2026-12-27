@@ -2163,3 +2163,40 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(MCP._wip_args(None), [])
         self.assertEqual(MCP._wip_args(3), ["--wip-limit", "3"])
         self.assertEqual(MCP._wip_args("unlimited"), ["--wip-limit", "unlimited"])
+
+    def test_modify_verifies_preserved_fields_and_reply_suffix_helper(self):
+        import write_task as WRITE
+        from contextlib import ExitStack
+
+        resp = {"reply_to_user": "Done.", "reply_to_user_bullet": "- Done."}
+        MCP._append_reply_suffix(resp, "")
+        self.assertEqual(resp, {"reply_to_user": "Done.", "reply_to_user_bullet": "- Done."})
+        MCP._append_reply_suffix(resp, " Next.")
+        self.assertEqual(resp, {"reply_to_user": "Done. Next.", "reply_to_user_bullet": "- Done. Next."})
+
+        uid = "33333333-3333-4333-8333-333333333301"
+        before = {
+            "uuid": uid,
+            "description": "Mail card",
+            "status": "pending",
+            "project": "personal",
+            "due": "20261231T065959Z",
+            "annotations": [{"entry": "20261226T170000Z", "description": "Keep note"}],
+            "id": 1,
+            "urgency": 2.0,
+            "modified": "20261226T170000Z",
+        }
+        drifted = {**before, "priority": "M", "annotations": []}
+        self.assertEqual(
+            set(WRITE._preserved_fields(before, {"id", "urgency", "modified", "status", "priority"})),
+            {"uuid", "description", "project", "due", "annotations"},
+        )
+        with (
+            patch.object(sys, "argv", ["write_task.py", "modify", uid, "--expect-title", "Mail card", "--priority", "M"]),
+            patch.object(WRITE, "run_checked"),
+            patch.object(WRITE, "write"),
+            patch.object(WRITE, "record", side_effect=[before, drifted, drifted]),
+        ):
+            with self.assertRaisesRegex(ValueError, "Could not verify the requested state"):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
