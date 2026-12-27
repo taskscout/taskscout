@@ -813,18 +813,25 @@ def denotate(
     return _modify_note(uuid, expected_title, "--denotate", note, "Provide non-empty note text to remove.")
 
 
-@mcp.tool()
-def find_open(title: str) -> dict:
-    """Look up an open task (including active recurring occurrences) to get its UUID and fields before writing. For questions about one task use inspect; for topic lists use query. Verify action and dates before acting; ask if ambiguous; a missing match never triggers add."""
-    result = run(SCRIPTS / "find_open_tasks.py", "--", title, key="tasks", expected=list)
+def _lookup_tasks(title: str, *extra_args: str, ambiguous_message: str) -> dict:
+    result = run(SCRIPTS / "find_open_tasks.py", *extra_args, "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {
             "status": "ambiguous",
             "candidates": [task["description"] for task in result["tasks"]],
             "matches": result["tasks"],
-            "message": "Use the action and any supplied date to narrow the lookup. Ask if the intended record remains unclear.",
+            "message": ambiguous_message,
         }
     return result
+
+
+@mcp.tool()
+def find_open(title: str) -> dict:
+    """Look up an open task (including active recurring occurrences) to get its UUID and fields before writing. For questions about one task use inspect; for topic lists use query. Verify action and dates before acting; ask if ambiguous; a missing match never triggers add."""
+    return _lookup_tasks(
+        title,
+        ambiguous_message="Use the action and any supplied date to narrow the lookup. Ask if the intended record remains unclear.",
+    )
 
 
 @mcp.tool(name="rename")
@@ -886,8 +893,13 @@ def delete_task(uuid: UUID, expected_title: str) -> dict:
 
 @mcp.tool()
 def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
-    """Look up a completed or deleted task only when undoing that change (use find_open for new completion reports)."""
-    return run(SCRIPTS / "find_open_tasks.py", "--status", status, "--", title, key="tasks", expected=list)
+    """Look up a completed or deleted task only when undoing that change (use find_open for new completion reports); ask if multiple matches remain."""
+    return _lookup_tasks(
+        title,
+        "--status",
+        status,
+        ambiguous_message="Use the action and closed date (`end`) to narrow the lookup. Ask if the intended record remains unclear.",
+    )
 
 
 @mcp.tool(name="reopen")

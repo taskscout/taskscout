@@ -132,6 +132,30 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             MCP.WRITE, "unlink-dependency", str(uid), str(prereq),
         ))
 
+    def test_find_open_and_find_closed_handle_single_and_ambiguous_matches(self):
+        single = {"status": "ok", "tasks": [{"uuid": "1", "description": "Buy stamps"}]}
+        multiple = {
+            "status": "ok",
+            "tasks": [
+                {"uuid": "1", "description": "Buy stamps", "end": "2026-12-20"},
+                {"uuid": "2", "description": "Buy stamps", "end": "2026-12-10"},
+            ],
+        }
+        with patch.object(MCP, "run", side_effect=[single, multiple, multiple]) as mocked:
+            self.assertEqual(MCP.find_open("Buy stamps"), single)
+            open_ambig = MCP.find_open("Buy stamps")
+            closed_ambig = MCP.find_closed("Buy stamps", "completed")
+        self.assertEqual(open_ambig["status"], "ambiguous")
+        self.assertEqual(open_ambig["candidates"], ["Buy stamps", "Buy stamps"])
+        self.assertEqual(closed_ambig["status"], "ambiguous")
+        self.assertEqual(closed_ambig["matches"], multiple["tasks"])
+        self.assertIn("`end`", closed_ambig["message"])
+        self.assertEqual(mocked.call_args_list[0].args, (MCP.SCRIPTS / "find_open_tasks.py", "--", "Buy stamps"))
+        self.assertEqual(
+            mocked.call_args_list[2].args,
+            (MCP.SCRIPTS / "find_open_tasks.py", "--status", "completed", "--", "Buy stamps"),
+        )
+
     def test_annotate_and_denotate_forward_and_validate(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
         with patch.object(MCP, "run", return_value={"status": "ok"}) as mocked:
