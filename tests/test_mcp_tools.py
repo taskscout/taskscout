@@ -2612,14 +2612,34 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                     WRITE.main(stack)
 
     def test_configured_timezone_and_normalized_query_filter(self):
+        from datetime import date, datetime
+        from unittest.mock import call
+        import project_metadata
         import task_dates
 
         with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "", "TZ": "America/New_York"}, clear=False):
             self.assertIsNone(task_dates.configured_timezone())
             self.assertEqual(task_dates.configured_timezone("TASKSCOUT_TIMEZONE", "TZ").key, "America/New_York")
+        self.assertEqual(task_dates.validate_date_range(" 2026-12-20 ", "2026-12-26"), (
+            date(2026, 12, 20), date(2026, 12, 26),
+        ))
+        with self.assertRaisesRegex(ValueError, "Provide until_date as YYYY-MM-DD."):
+            task_dates.parse_iso_date(datetime(2026, 12, 20), "until_date")
+        with self.assertRaisesRegex(ValueError, "Provide until_date as YYYY-MM-DD."):
+            project_metadata.update_closeout("home", "ev", snooze=True, until="")
         with patch.object(MCP, "rendered_report", return_value={"status": "ok", "reply_to_user": "ok"}) as mocked:
             MCP.query(filter="   ")
         mocked.assert_called_once_with("query", "--filter=( +PENDING or +WAITING )", "--limit", "20", include_details=False)
+        with patch.object(MCP, "_run_with_reply", return_value={"status": "ok", "reply_to_user": "ok"}) as mocked_labels:
+            MCP.list_labels(filter="   ")
+            MCP.list_labels(kind="tags", filter="  +PENDING  ")
+        self.assertEqual(
+            mocked_labels.call_args_list,
+            [
+                call(SCRIPTS / "task_reports.py", "labels", "--kind", "both", "--filter=-DELETED", key="inventory"),
+                call(SCRIPTS / "task_reports.py", "labels", "--kind", "tags", "--filter=+PENDING", key="inventory"),
+            ],
+        )
 
 
 

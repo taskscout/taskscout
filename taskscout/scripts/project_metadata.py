@@ -14,7 +14,7 @@ from lookup_aliases import (
     edit_glossary, glossary_path, has_complete_metadata, read_glossary,
     validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
-from task_dates import configured_timezone
+from task_dates import configured_timezone, parse_iso_date
 
 
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
@@ -192,7 +192,12 @@ def update_closeout(name, event, *, snooze=False, days=None, until=None):
         if days is not None and until is not None:
             raise ValueError("Choose either a number of days or a date.")
         today = datetime.now(configured_timezone()).date()
-        resume = date.fromisoformat(until) if until else today + timedelta(days=7 if days is None else days)
+        if until is not None:
+            resume = parse_iso_date(until, "until_date")
+            if resume is None:
+                raise ValueError("Provide until_date as YYYY-MM-DD.")
+        else:
+            resume = today + timedelta(days=7 if days is None else days)
         if resume <= today:
             raise ValueError("Choose a future snooze date.")
 

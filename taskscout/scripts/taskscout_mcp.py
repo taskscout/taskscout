@@ -24,7 +24,8 @@ from lookup_aliases import (
 )
 from task_dates import (
     configured_timezone, display_iteration_rule, display_task_dates, local_datetime,
-    resolve_completion_date, resolve_history_window, validate_iteration_rule,
+    parse_iso_date, resolve_completion_date, resolve_history_window, validate_date_range,
+    validate_iteration_rule,
 )
 from task_titles import validate_write_title
 
@@ -323,16 +324,6 @@ def confirm_project_closeout(name: str, event: str) -> dict:
     return run(PROJECT_METADATA, "closeout", "--", cleaned_name, cleaned_event, key="closeout", expected=dict)
 
 
-def _parse_iso_date(value: str, field_name: str) -> tuple[date | None, str | None]:
-    cleaned = value.strip()
-    if not cleaned:
-        return None, None
-    try:
-        return date.fromisoformat(cleaned), None
-    except ValueError:
-        return None, f"Provide {field_name} as YYYY-MM-DD."
-
-
 def _local_today() -> tuple[date | None, str | None]:
     try:
         zone = configured_timezone()
@@ -342,14 +333,10 @@ def _local_today() -> tuple[date | None, str | None]:
 
 
 def _validate_date_range(start_date: str, end_date: str) -> tuple[date | None, date | None, dict | None]:
-    start_bound, start_error = _parse_iso_date(start_date, "start_date")
-    if start_error:
-        return None, None, {"status": "error", "message": start_error}
-    end_bound, end_error = _parse_iso_date(end_date, "end_date")
-    if end_error:
-        return None, None, {"status": "error", "message": end_error}
-    if start_bound is not None and end_bound is not None and start_bound > end_bound:
-        return None, None, {"status": "error", "message": "start_date must be on or before end_date."}
+    try:
+        start_bound, end_bound = validate_date_range(start_date, end_date)
+    except ValueError as error:
+        return None, None, {"status": "error", "message": str(error)}
     return start_bound, end_bound, None
 
 
@@ -379,9 +366,12 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
         return {"status": "error", "message": "Choose either a number of days or a date."}
     args = [f"--days={days}"] if days is not None else []
     if until_date is not None:
-        parsed_until, date_error = _parse_iso_date(until_date, "until_date")
+        try:
+            parsed_until = parse_iso_date(until_date, "until_date")
+        except ValueError as error:
+            return {"status": "error", "message": str(error)}
         if parsed_until is None:
-            return {"status": "error", "message": date_error or "Provide until_date as YYYY-MM-DD."}
+            return {"status": "error", "message": "Provide until_date as YYYY-MM-DD."}
         today, tz_error = _local_today()
         if tz_error is not None:
             return {"status": "error", "message": tz_error}
@@ -618,7 +608,7 @@ def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str 
     if error := _validate_filter(expression):
         return error
     return _run_with_reply(
-        SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={filter}",
+        SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={expression}",
         key="inventory",
     )
 

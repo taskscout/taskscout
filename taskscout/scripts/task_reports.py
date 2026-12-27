@@ -20,7 +20,7 @@ from lookup_aliases import (
     LABEL_PATTERN, glossary_path, is_predefined_project, label_filter, read_glossary, task_error_detail,
 )
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
-from task_dates import configured_timezone, display_iteration_rule, escape_markdown, parse_task_timestamp
+from task_dates import configured_timezone, display_iteration_rule, escape_markdown, parse_task_timestamp, validate_date_range
 
 
 REPORTS = {
@@ -499,20 +499,6 @@ RECENT_EVENT_SPECS = {
 }
 
 
-def _parse_recent_date(value, label_text):
-    if value is None or isinstance(value, date):
-        return value
-    if isinstance(value, str):
-        cleaned = value.strip()
-        if not cleaned:
-            return None
-        try:
-            return date.fromisoformat(cleaned)
-        except ValueError as error:
-            raise ValueError(f"{label_text} must be YYYY-MM-DD.") from error
-    raise ValueError(f"{label_text} must be YYYY-MM-DD.")
-
-
 def _in_recent_window(raw, zone, start_day, end_day):
     if not raw:
         return None
@@ -542,8 +528,7 @@ def _validate_recent_window(today, days, start_date, end_date, event):
     event_filter = (event or "").strip().casefold()
     if event_filter and event_filter not in RECENT_EVENTS:
         raise ValueError(f"event must be one of: {', '.join(RECENT_EVENTS)}.")
-    start_bound = _parse_recent_date(start_date, "start_date")
-    end_bound = _parse_recent_date(end_date, "end_date")
+    start_bound, end_bound = validate_date_range(start_date, end_date)
     has_range = start_bound is not None or end_bound is not None
     end_day = end_bound or today
     start_day = start_bound or (end_day - timedelta(days=days - 1))

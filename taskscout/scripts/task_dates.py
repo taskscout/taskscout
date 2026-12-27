@@ -83,6 +83,30 @@ def resolve_completion_date(day_text, timezone_name):
     return zone, target, end_ts
 
 
+def parse_iso_date(value, field_name):
+    """Parse an optional YYYY-MM-DD string (or existing date) into a date or None."""
+    if value is None or (isinstance(value, date) and not isinstance(value, datetime)):
+        return value
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            return date.fromisoformat(cleaned)
+        except ValueError as error:
+            raise ValueError(f"Provide {field_name} as YYYY-MM-DD.") from error
+    raise ValueError(f"Provide {field_name} as YYYY-MM-DD.")
+
+
+def validate_date_range(start_date, end_date):
+    """Parse optional YYYY-MM-DD bounds and ensure start_date <= end_date."""
+    start_bound = parse_iso_date(start_date, "start_date")
+    end_bound = parse_iso_date(end_date, "end_date")
+    if start_bound is not None and end_bound is not None and start_bound > end_bound:
+        raise ValueError("start_date must be on or before end_date.")
+    return start_bound, end_bound
+
+
 def week_start(day):
     """Return the Sunday starting the calendar week containing day."""
     return day - timedelta(days=(day.weekday() + 1) % 7)
