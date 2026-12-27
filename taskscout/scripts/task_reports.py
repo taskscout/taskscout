@@ -330,7 +330,7 @@ def _closed_sort_key(row):
     return (row.get("end") or row.get("modified") or "", row["uuid"])
 
 
-def task_details(row, zone, dependencies, include_uuid=False):
+def task_details(row, zone, dependencies, include_uuid=False, *, include_recurrence=False):
     details = {"description": row["description"]}
     closed = row.get("status") in CLOSED_STATUSES
     if include_uuid:
@@ -344,6 +344,12 @@ def task_details(row, zone, dependencies, include_uuid=False):
     for field in fields:
         if value := row.get(field):
             details[field] = local_timestamp(value, zone).isoformat()
+    if include_recurrence:
+        if iter_rule := row.get("iter"):
+            details["iter"] = display_iteration_rule(iter_rule, zone)
+        for field in ("iter_type", "recur"):
+            if value := row.get(field):
+                details[field] = value
     blockers = [dependencies[uuid] for uuid in row.get("depends", ()) if uuid in dependencies]
     if blockers:
         details["blocked_by"] = blockers
@@ -708,7 +714,7 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
     result = {
         "filter": expression,
         "count": len(rows),
-        "tasks": [task_details(row, zone, dependencies, include_records) for row in selected],
+        "tasks": [task_details(row, zone, dependencies, include_records, include_recurrence=True) for row in selected],
     }
     if search_text:
         result["search"] = search_text
@@ -894,7 +900,7 @@ def resolve_task_target(
 
 def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=False, now=None):
     open_titles = {uuid: item["description"] for uuid, item in open_by_uuid.items()}
-    details = task_details(row, zone, open_titles, include_uuid=True)
+    details = task_details(row, zone, open_titles, include_uuid=True, include_recurrence=True)
     if row.get("status") not in CLOSED_STATUSES:
         if is_waiting(row, now):
             details["waiting"] = True
@@ -903,11 +909,8 @@ def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=Fa
     for field in ("until", "entry", "end", "modified"):
         if value := row.get(field):
             details[field] = local_timestamp(value, zone).isoformat()
-    if iter_rule := row.get("iter"):
-        details["iter"] = display_iteration_rule(iter_rule, zone)
-    for field in ("iter_type", "recur", "parent"):
-        if value := row.get(field):
-            details[field] = value
+    if parent := row.get("parent"):
+        details["parent"] = parent
     if unlocks_rows := unlocks_by_uuid.get(row["uuid"]):
         details["unlocks"] = [item["description"] for item in unlocks_rows]
         details["unlocks_refs"] = [
@@ -1577,13 +1580,24 @@ def _meta_fields(row):
     return fields
 
 
-def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=False):
+def _format_recurrence(task):
+    """Format iterative or classic recurrence metadata for Markdown replies."""
+    if iter_rule := task.get("iter"):
+        return f"{task['iter_type']} {inline_code(iter_rule)}" if task.get("iter_type") else inline_code(iter_rule)
+    if recur := task.get("recur"):
+        return inline_code(recur)
+    return None
+
+
+def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=False, recur=False):
     fields = []
     status = row.get("status")
     if meta:
         if status == "waiting" or (not event and status in CLOSED_STATUSES):
             fields.append(f"status: {status}")
         fields.extend(_meta_fields(row))
+    if recur and (rec_text := _format_recurrence(row)):
+        fields.append(f"repeats: {rec_text}")
     if age:
         days = row["days_in_progress"]
         fields.append(f"in progress: {days} {'day' if days == 1 else 'days'}")
@@ -1718,7 +1732,7 @@ def render_weekly(report, include_details=False):
 
 def render_query(report, include_details=False):
     rows = report["tasks"]
-    bullets = [task_bullet(row, dates=True, meta=True) for row in rows]
+    bullets = [task_bullet(row, dates=True, meta=True, recur=True) for row in rows]
     _append_more(bullets, report["count"] - len(rows))
     return {
         **report,
@@ -1863,11 +1877,8 @@ def render_inspect(report, include_details=False):
     timing_parts = _timing_fields(task, ("wait", "scheduled", "due", "until"))
     if timing_parts:
         lines.append("- Timing: " + " · ".join(timing_parts))
-    if iter_rule := task.get("iter"):
-        rec_text = f"{task['iter_type']} {inline_code(iter_rule)}" if task.get("iter_type") else inline_code(iter_rule)
+    if rec_text := _format_recurrence(task):
         lines.append(f"- Recurrence: {rec_text}")
-    elif recur := task.get("recur"):
-        lines.append(f"- Recurrence: {inline_code(recur)}")
     if blocked := task.get("blocked_by"):
         lines.append("- Depends on: " + _format_titles(blocked))
     if unlocks := task.get("unlocks"):

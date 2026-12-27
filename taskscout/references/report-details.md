@@ -31,6 +31,8 @@ Use `field:value` for equality, `field.modifier:value` for comparisons, `+tag`/`
 | Scheduled today | `+PENDING -WAITING scheduled:today` |
 | In progress | `+PENDING -WAITING +ACTIVE` |
 | Waiting | `+WAITING` |
+| Recurring (iterative or classic) | `( +PENDING or +WAITING ) ( iter.any: or recur.any: )` |
+| Annotated | `( +PENDING or +WAITING ) +ANNOTATED` |
 | Blocked | `+PENDING -WAITING +BLOCKED` |
 | Started, including waiting | `( +PENDING or +WAITING ) +ACTIVE` |
 | Open study tasks | `+PENDING project:study` |

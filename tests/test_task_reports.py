@@ -1315,3 +1315,52 @@ class ReportTests(unittest.TestCase):
             [item["description"] for item in mixed["tasks"]],
             ["Open item", "Zeta completed later", "Alpha completed earlier"],
         )
+
+    def test_query_report_renders_iterative_and_classic_recurrence(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        iterative_row = {
+            "uuid": "40000000-0000-4000-8000-000000000001",
+            "description": "Water Christmas tree",
+            "status": "iterative",
+            "project": "home",
+            "iter": "FREQ=DAILY;UNTIL=20270104T065959Z",
+            "iter_type": "chained",
+            "due": "20261228T065959Z",
+            "urgency": 8.0,
+        }
+        classic_row = {
+            "uuid": "40000000-0000-4000-8000-000000000002",
+            "description": "Pay rent",
+            "status": "pending",
+            "recur": "1mo",
+            "due": "20270101T065959Z",
+            "urgency": 6.0,
+        }
+        exported = []
+
+        def fake_export(executable, filters, *command):
+            exported.append(filters)
+            return [iterative_row, classic_row]
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            report = task_reports.query_report("task", "iter.any: or recur.any:", zone, 10, include_records=True)
+            rendered_compact = task_reports.render_query(report, include_details=False)
+            rendered_full = task_reports.render_query(report, include_details=True)
+
+        self.assertEqual(
+            exported[0],
+            ["rc.context=none", "(", "+PENDING", "or", "+WAITING", ")", "(", "iter.any:", "or", "recur.any:", ")"],
+        )
+        self.assertEqual(
+            rendered_compact["reply_to_user"],
+            "\n".join([
+                "- Water Christmas tree — project: `home` · repeats: chained `FREQ=DAILY;UNTIL=2027-01-03T23:59:59` · due: 2026-12-27",
+                "- Pay rent — repeats: `1mo` · due: 2026-12-31",
+            ]),
+        )
+        self.assertNotIn("iter", rendered_compact["tasks"][0])
+        self.assertEqual(rendered_full["tasks"][0]["iter"], "FREQ=DAILY;UNTIL=2027-01-03T23:59:59")
+        self.assertEqual(rendered_full["tasks"][1]["recur"], "1mo")
