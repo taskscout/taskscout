@@ -244,8 +244,11 @@ def _project_meta(entry):
 
 
 def label_inventory(executable, kind, expression):
+    if not expression.strip():
+        expression = "-DELETED"
     filters = label_filter(expression)
     pending = filters == ["+PENDING"]
+    include_predefined = filters in (["+PENDING"], ["-DELETED"])
     glossary = read_glossary(glossary_path())
     rows = export_rows(executable, ["rc.context=none", *filters], "export")
     counts = {"projects": Counter(), "tags": Counter()}
@@ -262,7 +265,7 @@ def label_inventory(executable, kind, expression):
         if not isinstance(entries, dict):
             entries = {}
         names = set(counts[group])
-        if pending and group == "projects":
+        if include_predefined and group == "projects":
             names.update(name for name, entry in entries.items() if is_predefined_project(entry))
         labels = []
         bullets = []

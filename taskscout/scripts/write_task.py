@@ -28,10 +28,20 @@ TASK = "task"
 OPEN = {"pending", "waiting", "iterative"}
 
 
+def _task_detail(result, fallback="Taskwarrior command failed."):
+    """Extract clean Taskwarrior error text without config-override chatter."""
+    lines = [
+        line for line in result.stderr.splitlines()
+        if line.strip() and not line.startswith("Configuration override rc.")
+    ]
+    return "\n".join(lines).strip() or result.stdout.strip() or fallback
+
+
 def task(*args, capture=False, input_data=None):
     result = subprocess.run(
         [TASK, "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
-        stdout=subprocess.PIPE if capture else sys.stderr,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         input=input_data,
         timeout=30,
@@ -39,9 +49,15 @@ def task(*args, capture=False, input_data=None):
     return result
 
 
+def run_checked(*args, fallback="Taskwarrior command failed."):
+    result = task(*args, capture=True)
+    if result.returncode:
+        raise ValueError(_task_detail(result, fallback))
+    return result
+
+
 def export(*filters):
-    result = task(*filters, "export", capture=True)
-    result.check_returncode()
+    result = run_checked(*filters, "export", fallback="Taskwarrior export failed.")
     return json.loads(result.stdout)
 
 
@@ -53,11 +69,18 @@ def record(task_uuid):
 
 
 def write(*args, input_data=None):
+    write_error = None
     try:
         result = task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", *args, capture=True, input_data=input_data)
-        print(result.stdout, file=sys.stderr, end="")
+        if result.returncode:
+            write_error = _task_detail(result)
     finally:
-        task("sync").check_returncode()
+        sync = task("sync", capture=True)
+        if sync.returncode:
+            sync_error = _task_detail(sync, "Taskwarrior sync failed.")
+            raise ValueError(f"{write_error}\n{sync_error}" if write_error else sync_error)
+    if write_error:
+        raise ValueError(write_error)
     return result
 
 
@@ -511,7 +534,7 @@ def main(stack):
         lock = stack.enter_context(lock_path.open("a"))
         fcntl.flock(lock, fcntl.LOCK_EX)
 
-    task("sync").check_returncode()
+    run_checked("sync", fallback="Taskwarrior sync failed.")
     for uuid in expected.get("depends", ()):
         if record(uuid)["status"] not in OPEN:
             raise ValueError(f"Prerequisite {uuid} is not open.")
@@ -725,7 +748,7 @@ def main(stack):
                 write(task_uuid, "done")
             else:
                 try:
-                    task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "done").check_returncode()
+                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "done")
                     if chained_backdate:
                         actual_end = datetime.strptime(record(task_uuid)["end"], TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
                         target_end = datetime.strptime(backdated_end, TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
@@ -738,11 +761,11 @@ def main(stack):
                                         shifted = datetime.strptime(raw, TASK_TIMESTAMP).replace(tzinfo=timezone.utc) + delta
                                         shifts.append(f"{field}:{task_timestamp(shifted)}")
                                 if shifts:
-                                    task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor["uuid"], "modify", *shifts).check_returncode()
+                                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor["uuid"], "modify", *shifts)
                                 break
-                    task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "modify", f"end:{backdated_end}").check_returncode()
+                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "modify", f"end:{backdated_end}")
                 finally:
-                    task("sync").check_returncode()
+                    run_checked("sync", fallback="Taskwarrior sync failed.")
             row = record(task_uuid)
             if row["status"] != "completed" or (backdated_end is not None and row.get("end") != backdated_end):
                 raise ValueError("Completion could not be verified after sync.")

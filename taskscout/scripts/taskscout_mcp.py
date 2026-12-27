@@ -452,7 +452,7 @@ def hygiene(
 
 @mcp.tool()
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
-    """List project/tag names (use query for tasks) matching a Taskwarrior filter (default +PENDING; e.g. +COMPLETED end.after:sow). Works regardless of auto-labeling."""
+    """List project/tag names (use query for tasks) matching a Taskwarrior filter (default +PENDING; e.g. +COMPLETED end.after:sow, or "" / -DELETED for all non-deleted). Works regardless of auto-labeling."""
     return _run_with_reply(
         SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={filter}",
         key="inventory",

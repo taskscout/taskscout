@@ -2031,3 +2031,28 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(removed["status"], "ok")
         self.assertEqual(removed["reply_to_user"], "Deleted saved metadata for `sec.locksoprt`.")
         self.assertNotIn("sec.locksoprt", json.loads(glossary_path.read_text(encoding="utf-8"))["projects"])
+
+    def test_list_labels_empty_filter_and_clean_write_errors(self):
+        self.run_command("task", "add", "project:activeproj", "--", "Active task")
+        self.run_command("task", "add", "project:doneproj", "--", "Completed task")
+        self.run_command("task", "project:doneproj", "done")
+        meta = (sys.executable, str(SCRIPTS / "project_metadata.py"))
+        self.run_command(*meta, "save", "sec.locksport", "Locksport practice", "perpetual")
+        glossary_path = Path(self.env["TASKSCOUT_LABELS"])
+        glossary = json.loads(glossary_path.read_text(encoding="utf-8"))
+        glossary["auto_labeling"] = True
+        glossary_path.write_text(json.dumps(glossary), encoding="utf-8")
+
+        with patch.dict(os.environ, self.env):
+            all_labels = MCP.list_labels(kind="projects", filter="")
+            unseen_err = MCP.add_undated("Build Altoids locksmith kit", labels=["sec.unseen"])
+        self.assertEqual(all_labels["status"], "ok")
+        self.assertEqual(all_labels["inventory"]["filter"], "-DELETED")
+        self.assertEqual(
+            [item["name"] for item in all_labels["inventory"]["projects"]],
+            ["activeproj", "doneproj", "sec.locksport"],
+        )
+        self.assertEqual(unseen_err["status"], "error")
+        self.assertTrue(unseen_err["message"].startswith("Label(s) never seen before: sec.unseen."))
+        self.assertNotIn("Configuration override", unseen_err["message"])
+        self.assertNotIn("Syncing with", unseen_err["message"])
