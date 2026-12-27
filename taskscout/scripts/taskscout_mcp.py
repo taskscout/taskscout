@@ -350,7 +350,10 @@ def delete_project_metadata(
 @mcp.tool()
 def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
     """Defer a definition prompt for the user-requested interval."""
-    return run(PROJECT_METADATA, "snooze", f"--days={days}", "--", name,
+    cleaned_name, error = validate_project_name(name)
+    if error:
+        return {"status": "error", "message": error}
+    return run(PROJECT_METADATA, "snooze", f"--days={days}", "--", cleaned_name,
                key="definition", expected=dict)
 
 

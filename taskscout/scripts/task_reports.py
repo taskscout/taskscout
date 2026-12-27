@@ -778,7 +778,7 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     """Summarize open projects with workload counts, next actions, and health flags."""
     scoped_project = _scoped_project(filters)
     if scoped_project:
-        all_rows = export_rows(executable, ["rc.context=none", *filters], "export")
+        all_rows = export_rows(executable, ["rc.context=none", *filters, "-DELETED"], "export")
         open_rows = [row for row in all_rows if row.get("status") in OPEN_STATUSES]
     else:
         all_rows = []
@@ -1288,7 +1288,7 @@ def build_project_suggestion_index(open_rows, glossary):
     candidates = {row["project"] for row in open_rows if row.get("project")}
     candidates.update(
         name for name, entry in glossary_projects.items()
-        if isinstance(entry, dict) and entry.get("observed") is True
+        if isinstance(entry, dict) and (entry.get("observed") is True or has_complete_metadata(entry))
     )
     name_tokens = {}
     meta_tokens = {}

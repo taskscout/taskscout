@@ -2306,3 +2306,50 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             ("-DELETED",),
         ])
 
+    def test_metadata_pending_scoped_snooze_validation_and_predefined_hygiene(self):
+        from datetime import date
+        from zoneinfo import ZoneInfo
+        import project_metadata as PM
+        import task_reports
+
+        glossary_path = Path(self.env["TASKSCOUT_LABELS"])
+        glossary_path.write_text(json.dumps({
+            "projects": {
+                "sec.locksport": {
+                    "meaning": "Locksport practice and lockpicking kits",
+                    "intention": "perpetual",
+                },
+            },
+        }), encoding="utf-8")
+        self.run_command("task", "add", "project:gone", "--", "Deleted task")
+        self.run_command("task", "project:gone", "delete")
+        self.run_command("task", "add", "project:active", "--", "Active task")
+        self.run_command("task", "add", "--", "Buy lockpicking practice kit")
+
+        calls = []
+        real_task_rows = PM.task_rows
+
+        def traced_rows(*filters):
+            calls.append(filters)
+            return real_task_rows(*filters)
+
+        with patch.dict(os.environ, self.env), patch.object(PM, "task_rows", side_effect=traced_rows):
+            unscoped = PM.pending()
+            scoped = PM.pending(project="active")
+        self.assertEqual([item["name"] for item in unscoped["projects"]], ["active"])
+        self.assertEqual([item["name"] for item in scoped["projects"]], ["active"])
+        self.assertEqual(calls, [("-DELETED", "project.any:"), ("project.is:active", "-DELETED")])
+
+        with patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")):
+            bad_snooze = MCP.snooze_project_metadata("bad name!")
+        self.assertEqual(bad_snooze["status"], "error")
+        self.assertIn("Invalid project name", bad_snooze["message"])
+
+        with patch.dict(os.environ, self.env):
+            gone_proj = task_reports.projects_report("task", ["project:gone"], ZoneInfo("America/Boise"), date(2026, 12, 26))
+            hygiene = task_reports.hygiene_report("task", [], ZoneInfo("America/Boise"), date(2026, 12, 26))
+        self.assertEqual(gone_proj["count"], 0)
+        unassigned = [item for item in hygiene["no_project"] if item["description"] == "Buy lockpicking practice kit"]
+        self.assertEqual(unassigned[0]["suggested_project"], "sec.locksport")
+
+

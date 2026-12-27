@@ -34,7 +34,7 @@ def pending(review=False, project=None):
         entry = projects.get(project, {})
         if has_complete_metadata(entry) or entry.get("prompt_after", 0) > now:
             return {"projects": [], "remaining": 0}
-    rows = task_rows("project.is:" + project) if project else task_rows()
+    rows = task_rows("project.is:" + project, "-DELETED") if project else task_rows("-DELETED", "project.any:")
     first_entries = {}
     for row in rows:
         name = row.get("project")
