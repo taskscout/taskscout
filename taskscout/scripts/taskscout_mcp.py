@@ -766,7 +766,7 @@ def pending_label_selection(labels, no_auto_labels, project=""):
         return None
     choices = label_choices()
     if choices.get("status") == "error":
-        return choices if labels else None
+        return choices if (labels or project) else None
     if not choices.get("enabled"):
         return (
             _error_response("Judgment-based labeling is disabled in the private glossary.")
@@ -1155,6 +1155,11 @@ def update_project(
         value, error = validate_project_name(target)
         if error:
             return _error_response(error)
+        if error := _require_expected_title(expected_title):
+            return error
+        _, glossary_error = _read_glossary_or_error()
+        if glossary_error is not None:
+            return glossary_error
     return _modify_task(uuid, expected_title, f"--project={value}")
 
 

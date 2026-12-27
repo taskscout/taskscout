@@ -3487,7 +3487,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             corrupt_pending = MCP.pending_project_metadata()
             corrupt_tag = MCP.save_tag_meaning("home", "Household tasks", inferred=False)
             corrupt_alias = MCP.remember_lookup_alias("Buy stamps", "pick up stamps")
-        for response in (corrupt_delete, corrupt_snooze, corrupt_pending, corrupt_tag, corrupt_alias):
+            corrupt_add_project = MCP.add_undated("Buy stamps", project="home")
+            corrupt_update_project = MCP.update_project(uid, dash_title, "home")
+        for response in (
+            corrupt_delete, corrupt_snooze, corrupt_pending, corrupt_tag,
+            corrupt_alias, corrupt_add_project, corrupt_update_project,
+        ):
             self.assertEqual(response["status"], "error")
             self.assertIn("Could not read the private label glossary", response["message"])
 
