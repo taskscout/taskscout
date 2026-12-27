@@ -3649,4 +3649,40 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 1)
         self.assertEqual([row["description"] for row in json.loads(out.getvalue())], ["Buy milk"])
 
+    def test_project_metadata_and_report_clean_task_errors(self):
+        import project_metadata as PM
+        import task_reports as TR
+
+        failed = subprocess.CompletedProcess(
+            ["task"], 1, stdout="",
+            stderr="Configuration override rc.data.location=/tmp\nExport refused.\n",
+        )
+        chatter_only = subprocess.CompletedProcess(
+            ["task"], 1, stdout="",
+            stderr="Configuration override rc.data.location=/tmp\n",
+        )
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(PM.subprocess, "run", return_value=failed),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                PM.task_rows("-DELETED")
+        self.assertEqual(str(ctx.exception), "Export refused.")
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(PM.subprocess, "run", return_value=chatter_only),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                PM.task_rows("-DELETED")
+        self.assertEqual(str(ctx.exception), "Taskwarrior export failed.")
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(TR.subprocess, "run", return_value=chatter_only),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                TR.run_task("task", "sync")
+        self.assertEqual(str(ctx.exception), "Taskwarrior sync failed (1).")
+
 

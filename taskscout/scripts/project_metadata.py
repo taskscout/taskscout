@@ -10,7 +10,7 @@ import subprocess
 from zoneinfo import ZoneInfoNotFoundError
 
 from lookup_aliases import (
-    edit_glossary, glossary_path, project_prompt_suppressed, read_glossary,
+    edit_glossary, glossary_path, project_prompt_suppressed, read_glossary, task_error_detail,
     validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 from task_dates import configured_timezone, resolve_snooze_until
@@ -20,10 +20,13 @@ OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
 
 
 def task_rows(*filters):
-    return json.loads(subprocess.check_output(
+    result = subprocess.run(
         ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", *filters, "export"],
-        text=True, stderr=subprocess.PIPE, timeout=30,
-    ))
+        capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode:
+        raise ValueError(task_error_detail(result.stderr, result.stdout, "Taskwarrior export failed."))
+    return json.loads(result.stdout)
 
 
 def pending(review=False, project=None):

@@ -102,7 +102,7 @@ def run_task(executable, *args):
     )
     if result.returncode:
         detail = task_error_detail(result.stderr, result.stdout, "")
-        raise RuntimeError(f"Taskwarrior {args[-1]} failed ({result.returncode}). {detail}")
+        raise RuntimeError(f"Taskwarrior {args[-1]} failed ({result.returncode})." + (f" {detail}" if detail else ""))
     return result.stdout
 
 
