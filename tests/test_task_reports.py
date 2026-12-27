@@ -1586,3 +1586,25 @@ class ReportTests(unittest.TestCase):
             [t["description"] for t in updated["activity"]["Updated"]],
             ["Added then updated in window"],
         )
+
+    def test_run_task_strips_rc_chatter_and_exports_open_rows_sorted(self):
+        import subprocess
+        from unittest import mock
+        import task_reports
+
+        failed = subprocess.CompletedProcess(
+            ["task", "export"],
+            2,
+            stdout="",
+            stderr="Configuration override rc.json.array=on\nConfiguration override rc.context=none\nInvalid filter syntax.\n",
+        )
+        with mock.patch.object(task_reports.subprocess, "run", return_value=failed):
+            with self.assertRaisesRegex(RuntimeError, r"^Taskwarrior export failed \(2\)\. Invalid filter syntax\.$"):
+                task_reports.run_task("task", "rc.json.array=on", "rc.context=none", "export")
+
+        low = {"uuid": "21000000-0000-4000-8000-000000000021", "description": "Later", "urgency": 1.0}
+        high = {"uuid": "21000000-0000-4000-8000-000000000022", "description": "First", "urgency": 5.0}
+        with mock.patch.object(task_reports, "export_rows", return_value=[low, high]) as mocked_export:
+            ordered = task_reports._export_open_rows_sorted("task")
+        mocked_export.assert_called_once_with("task", ["rc.context=none"], task_reports.OPEN_FILTER, "export")
+        self.assertEqual([r["description"] for r in ordered], ["First", "Later"])

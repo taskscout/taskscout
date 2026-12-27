@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +17,7 @@ from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
-    CLEAR_VALUES, LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary,
+    LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary,
     validate_project_metadata_fields, validate_project_name,
 )
 from task_dates import display_iteration_rule, display_task_dates

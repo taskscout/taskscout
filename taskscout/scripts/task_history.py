@@ -8,7 +8,7 @@
 import argparse
 from calendar import month_name
 from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import json
 import os
 from pathlib import Path

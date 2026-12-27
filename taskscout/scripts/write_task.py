@@ -3,7 +3,7 @@
 
 import argparse
 from collections import Counter
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from contextlib import ExitStack
 import fcntl
 import json
@@ -136,6 +136,12 @@ def fields(row, expected):
 def _preserved_fields(before, exclude):
     """Return the subset of task fields that should remain unchanged after a write."""
     return {key: value for key, value in before.items() if key not in exclude}
+
+
+def _verify_preserved(before, row, *exclude):
+    """Verify that fields outside expected mutation scope survived sync intact."""
+    preserved = _preserved_fields(before, {"id", "urgency", "modified", *exclude})
+    return fields(row, preserved)
 
 
 def legacy_day_count(interval):
@@ -382,6 +388,11 @@ def print_verified(row, action, zone=None, *, date_only=(), show_project=False, 
 def _print_existing_match(row, action, zone, *, annotate_note=None, date_only=()):
     extra = [f"note: {escape_markdown(annotate_note)}"] if annotate_note is not None else ()
     print_verified({**row, "created": False}, action, zone, date_only=date_only, extra_labels=extra)
+
+
+def _print_row_confirmation(row, message):
+    """Print verified task fields with a custom Markdown confirmation sentence."""
+    print(json.dumps({**row, "confirmation": message}, ensure_ascii=False))
 
 
 def main(stack):
@@ -696,16 +707,12 @@ def main(stack):
                 if not fields(before, changes):
                     write(task_uuid, "modify", *(f"{key}:{value}" for key, value in changes.items())).check_returncode()
                 row = record(task_uuid)
-                preserved = _preserved_fields(before, {"id", "urgency", "modified", *changes})
-                if not fields(row, changes) or not fields(row, preserved):
+                if not fields(row, changes) or not _verify_preserved(before, row, *changes):
                     raise ValueError("Could not verify the recurrence change and preserved task details.")
             rule_zone = os.environ.get("TASKSCOUT_TIMEZONE")
             display_rule = display_iteration_rule(args.iter, ZoneInfo(rule_zone) if rule_zone else None) if not change_type else None
             setting = f"`{args.recurrence_type}` recurrence" if change_type else f"iteration rule `{display_rule}`"
-            print(json.dumps({
-                **row,
-                "confirmation": f'{task_title_in_prose(row["description"])} now uses {setting}.',
-            }, ensure_ascii=False))
+            _print_row_confirmation(row, f'{task_title_in_prose(row["description"])} now uses {setting}.')
             return
         if args.operation in {"link-dependency", "unlink-dependency"}:
             prerequisite_uuid = str(args.prerequisite_uuid)
@@ -722,7 +729,7 @@ def main(stack):
                 if prerequisite_uuid not in existing:
                     write(task_uuid, "modify", "depends:" + prerequisite_uuid).check_returncode()
                 row = record(task_uuid)
-                if not existing | {prerequisite_uuid} <= set(row.get("depends", ())):
+                if not existing | {prerequisite_uuid} <= set(row.get("depends", ())) or not _verify_preserved(before, row, "depends"):
                     raise ValueError("The prerequisite link could not be verified after sync.")
                 relation = "depends on"
             else:
@@ -730,16 +737,13 @@ def main(stack):
                     write(task_uuid, "modify", "depends:-" + prerequisite_uuid).check_returncode()
                 row = record(task_uuid)
                 deps = set(row.get("depends", ()))
-                if prerequisite_uuid in deps or not (existing - {prerequisite_uuid}) <= deps:
+                if prerequisite_uuid in deps or not (existing - {prerequisite_uuid}) <= deps or not _verify_preserved(before, row, "depends"):
                     raise ValueError("The prerequisite removal could not be verified after sync.")
                 relation = "no longer depends on"
-            print(json.dumps({
-                **row,
-                "confirmation": (
-                    f'{task_title_in_prose(row["description"])} — '
-                    f'{relation}: {task_title_in_prose(prerequisite["description"])}.'
-                ),
-            }, ensure_ascii=False))
+            _print_row_confirmation(
+                row,
+                f'{task_title_in_prose(row["description"])} — {relation}: {task_title_in_prose(prerequisite["description"])}.',
+            )
             return
         if args.operation == "done":
             if before["status"] == "completed":
@@ -896,18 +900,18 @@ def main(stack):
         after_notes = task_notes(row)
         if Counter(after_notes) != expected_notes:
             raise ValueError(f"Could not verify the requested state of {task_uuid}.")
-    preserved = {}
+    preserved_ok = True
     if args.operation == "modify":
-        exclude = {"id", "urgency", "modified", "status", *expected}
+        excluded = {"status", *expected}
         if args.start or getattr(args, "stop", False):
-            exclude.add("start")
+            excluded.add("start")
         if has_annotation_change:
-            exclude.add("annotations")
-        preserved = _preserved_fields(before, exclude)
+            excluded.add("annotations")
+        preserved_ok = _verify_preserved(before, row, *excluded)
     if (
         row["status"] not in OPEN
         or not fields(row, expected)
-        or (args.operation == "modify" and not fields(row, preserved))
+        or not preserved_ok
         or (args.start and not row.get("start"))
         or (getattr(args, "stop", False) and row.get("start"))
     ):

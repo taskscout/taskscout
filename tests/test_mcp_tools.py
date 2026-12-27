@@ -2200,3 +2200,28 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Could not verify the requested state"):
                 with ExitStack() as stack:
                     WRITE.main(stack)
+
+        prereq_uid = "33333333-3333-4333-8333-333333333302"
+        prereq = {"uuid": prereq_uid, "description": "Buy stamps", "status": "pending"}
+        linked_drifted = {**before, "depends": [prereq_uid], "due": ""}
+        with (
+            patch.object(sys, "argv", ["write_task.py", "link-dependency", uid, prereq_uid]),
+            patch.object(WRITE, "run_checked"),
+            patch.object(WRITE, "write"),
+            patch.object(WRITE, "record", side_effect=[before, prereq, linked_drifted]),
+        ):
+            with self.assertRaisesRegex(ValueError, "prerequisite link could not be verified"):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
+
+        before_linked = {**before, "depends": [prereq_uid]}
+        unlinked_drifted = {**before, "project": ""}
+        with (
+            patch.object(sys, "argv", ["write_task.py", "unlink-dependency", uid, prereq_uid]),
+            patch.object(WRITE, "run_checked"),
+            patch.object(WRITE, "write"),
+            patch.object(WRITE, "record", side_effect=[before_linked, prereq, unlinked_drifted]),
+        ):
+            with self.assertRaisesRegex(ValueError, "prerequisite removal could not be verified"):
+                with ExitStack() as stack:
+                    WRITE.main(stack)

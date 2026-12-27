@@ -8,11 +8,8 @@ from hashlib import sha256
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
-import sys
-import unicodedata
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -100,7 +97,11 @@ def run_task(executable, *args):
         [executable, *args], capture_output=True, text=True, timeout=45, env=env,
     )
     if result.returncode:
-        detail = result.stderr.strip() or result.stdout.strip()
+        lines = [
+            line for line in result.stderr.splitlines()
+            if line.strip() and not line.startswith("Configuration override rc.")
+        ]
+        detail = "\n".join(lines).strip() or result.stdout.strip()
         raise RuntimeError(f"Taskwarrior {args[-1]} failed ({result.returncode}). {detail}")
     return result.stdout
 
@@ -975,12 +976,18 @@ def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=Fa
     return details
 
 
+def _export_open_rows_sorted(executable):
+    """Export all open tasks without context filtering, ordered by Taskwarrior urgency."""
+    rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
+    rows.sort(key=task_sort_key)
+    return rows
+
+
 def inspect_report(executable, zone, target_uuid=None, title="", include_closed=False, include_records=False):
     phrase = title.strip()
     if not target_uuid and not phrase:
         raise ValueError("Provide a task uuid or title.")
-    open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
-    open_rows.sort(key=task_sort_key)
+    open_rows = _export_open_rows_sorted(executable)
     open_by_uuid = {row["uuid"]: row for row in open_rows}
     open_titles = {uuid: row["description"] for uuid, row in open_by_uuid.items()}
     unlocks_by_uuid = {}
@@ -1118,8 +1125,7 @@ def dependency_graph(executable, open_rows):
 
 def dependencies_report(executable, zone, target_uuid=None, title="", project="", limit=10, include_records=False):
     phrase = title.strip()
-    open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
-    open_rows.sort(key=task_sort_key)
+    open_rows = _export_open_rows_sorted(executable)
     graph = dependency_graph(executable, open_rows)
     open_by_uuid = graph["open_by_uuid"]
     open_titles = {u: row["description"] for u, row in open_by_uuid.items()}
