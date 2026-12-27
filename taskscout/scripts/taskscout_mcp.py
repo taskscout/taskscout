@@ -17,14 +17,14 @@ from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
-from lookup_aliases import CLEAR_VALUES, LABEL_PATTERN, glossary_path, is_clear_value, read_glossary
+from lookup_aliases import CLEAR_VALUES, LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary
 from task_dates import display_iteration_rule, display_task_dates
 
 mcp = FastMCP("taskscout", instructions=(
     "Display local dates/times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] (omit zero seconds and Z; omit time only for dated midnight; time-only midnight is 00:00). Preserve native Taskwarrior syntax in rules/filters. "
     "For recurring reminders, call ensure_recurring_reminder (or ensure_rolling_reminder) first, using ISO 8601 durations or native bounded rules for end dates. "
     "Scheduled daily agendas use the client's automation scheduler at the user's local time; offer a completion notification even if unrequested, enable their chosen method, and follow references/scheduled-agenda.md. "
-    "Update open tasks with verified UUID and exact title via update_timing, update_project, update_priority, update_tags, rename, start, stop, or annotate/denotate (to drop a project from open tasks, query project:<name> and clear each). Pass project on adds only when the user names a project (including a new one); otherwise use labels. Put extra details (URL, ref ID, note) in note on adds or annotate on existing tasks; display annotations only when inspecting one task. "
+    "Update open tasks with verified UUID and exact title via update_timing, update_project, update_priority, update_tags, rename, start, stop, or annotate/denotate (to drop a project from open tasks, query project:<name> and clear each). Pass project on adds only when the user names a project; otherwise use labels. Put extra details (URL, ref ID, note) in note on adds or annotate on existing tasks; display annotations only when inspecting one task. "
     "Handle every clause, coordinated verb, and listed distinct item before replying (e.g. 'plan X and buy Y' or 'play A, B, and C' adds each, setting prerequisite_uuid when one enables another). When a new action prepares for a known existing task, add it first (omitting a purpose phrase naming that task, e.g. 'Buy stamps' for 'Mail thank-you card'), then link_dependency only when one clearly requires the other (shared topic alone is insufficient); use unlink_dependency to remove a link. "
     "Use find_open then complete (pass completed_date for past completions), start, stop, rename, or explicit delete with verified UUID and exact title; never treat start or delete as completion. Use find_closed for undo only. "
     "Route read-only questions to the narrowest report: agenda (day overview), deadlines, overdue, next, in_progress, review, inspect (one task: timing, status, tags, recurrence, dependencies/unlocks, timeline, annotations—not deadlines/agenda), query (filtered/topic lists), recent (activity or whether/when done recently—not history aggregates), projects (workload, health flags, next actions, single-project metadata/history), dependencies (chains, blockers, cycles, dangling links), hygiene (planning gaps, unassigned, stale, duplicates), list_labels. "
@@ -32,7 +32,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Keep UUIDs and closeout events in context (never print closeout event tokens); request include_details only for custom metadata. Present any returned project_definition_prompt as one short paragraph without 'Optional', grounded in example tasks, asking only about missing scope and/or completion criteria (if endpoint is unclear, ask what would count as completion, if anything). "
     "In custom lists, use plain titles, italicize titles in prose/dependencies, omit empty fields, space-separate inline-code tags, inline-code project names in metadata replies, label blocked_by as 'depends on', omit counts from headings, and copy overflow_bullets. "
     "Separate any appended aside with '---' (blank lines both sides) and stop after the first aside. After a nonempty agenda, append one short question offering substantive help doing one listed task (drafting, researching, or outlining steps—never merely marking it done), without alternatives; omit unsolicited offers/questions on empty agendas and all other reports/writes. "
-    "Call set_wip_limit only after user choice. Call project metadata tools only after user supply/confirmation (never preemptively or in the same turn as asking); resolve short corrections via prior turn and list_labels, preserving other confirmed fields. Use finite (observable finish condition) vs perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive from completion criteria. "
+    "Call set_wip_limit only after user choice. Call project metadata tools only after user supply/confirmation (never preemptively or in the same turn as asking); for an unseen new project when auto-labeling is enabled, ask for and save metadata for that exact full project name (not its parent) before adding/moving a task. Resolve short corrections via prior turn and list_labels, preserving other confirmed fields. Use finite (observable finish condition) vs perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive from completion criteria. "
     "When auto-labeling is enabled, save a missing tag meaning via save_tag_meaning(inferred=true) after a write only when observed usage supports a useful definition (no guesses or prompts)."
 ))
 SCRIPTS = Path(__file__).resolve().parent
@@ -51,12 +51,12 @@ AddTitle = Annotated[
 
 LabelNames = Annotated[
     list[str],
-    Field(description="Exact name of at most one fitting observed project and any fitting tags; [] if none fit (use project for a new project)."),
+    Field(description="Exact name of at most one fitting project and any fitting tags; [] if none fit."),
 ]
 
 ExplicitProject = Annotated[
     str,
-    Field(description="User-requested project (may be new); otherwise empty (use labels)."),
+    Field(description="User-requested project (define new projects via save_project_metadata first when auto-labeling is enabled); otherwise empty (use labels)."),
 ]
 
 PriorityChoice = Annotated[
@@ -299,9 +299,9 @@ def pending_project_metadata(review: bool = False) -> dict:
 def save_project_metadata(name: str, meaning: str | None = None,
                           intention: Literal["finite", "perpetual"] | None = None,
                           finish_condition: str | None = None) -> dict:
-    """Save metadata for an exact existing project after user supply/confirmation—never preemptively or in the same turn as asking.
+    """Save metadata for an exact project after user supply/confirmation—never preemptively or in the same turn as asking.
 
-    Create or move a task with project=<name> before defining a brand-new project. Supply finish_condition only when intention is finite (omit for perpetual); clarify whether 'ongoing' has an endpoint. For short corrections, pass changed fields (and resolve project name via prior turn). Render reply_to_user as Markdown.
+    May define a brand-new full project name (no parent metadata needed) before adding its first task. Supply finish_condition only when intention is finite (omit for perpetual); clarify whether 'ongoing' has an endpoint. For short corrections, pass changed fields (and resolve project name via prior turn). Render reply_to_user as Markdown.
     """
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
     if intention is not None:
@@ -466,7 +466,10 @@ def label_choices() -> dict:
             choices[group] = [
                 {"name": label, "meaning": entry.get("meaning", "")}
                 for label, entry in entries.items()
-                if isinstance(entry, dict) and entry.get("observed") is True
+                if isinstance(entry, dict) and (
+                    entry.get("observed") is True
+                    or (group == "projects" and has_complete_metadata(entry))
+                )
             ] if isinstance(entries, dict) else []
     return choices
 
@@ -488,8 +491,8 @@ def pending_label_selection(labels, no_auto_labels, project=""):
         "status": "needs_labels",
         "message": (
             "No task was written. Call the same add tool again with the same task "
-            "details. In labels, copy the exact name of at most one fitting observed project "
-            "and any fitting tags (or [] if none fit); pass a user-requested new project in project."
+            "details. In labels, copy the exact name of at most one fitting project "
+            "and any fitting tags (or [] if none fit); define a brand-new project via save_project_metadata first."
         ),
     }
 

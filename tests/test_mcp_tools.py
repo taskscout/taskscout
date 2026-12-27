@@ -310,10 +310,18 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         self.assertEqual(mocked.call_args_list[1].kwargs, {"include_details": True})
 
         import project_metadata as PM
-        with patch.object(PM, "task_rows", return_value=[]):
+        with tempfile.TemporaryDirectory() as tmpdir, \
+             patch.dict(os.environ, {"TASKSCOUT_LABELS": str(Path(tmpdir) / "labels.json")}), \
+             patch.object(PM, "task_rows", return_value=[]):
             with self.assertRaises(ValueError) as ctx:
-                PM.update("gridscout", meaning="Open-source software products", intention="perpetual")
-        self.assertIn("Add or move a task with project='gridscout' first", str(ctx.exception))
+                PM.update("gridscout", snooze_days=7)
+            self.assertIn("No task uses project 'gridscout'", str(ctx.exception))
+            with self.assertRaises(ValueError) as ctx:
+                PM.update("gridscout", finish_condition="2027-01-01")
+            self.assertIn("Provide a purpose and a finite or perpetual intention", str(ctx.exception))
+            saved = PM.update("gridscout", meaning="Open-source software products", intention="perpetual")
+            self.assertEqual(saved["meaning"], "Open-source software products")
+            self.assertNotIn("observed", saved)
 
     def test_update_project_and_explicit_new_project_adds_forward_project(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
@@ -354,7 +362,7 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         with patch.object(MCP, "label_choices", return_value=glossary):
             prompt = MCP.pending_label_selection(None, False)
             self.assertEqual(prompt["status"], "needs_labels")
-            self.assertIn("new project in project", prompt["message"])
+            self.assertIn("save_project_metadata", prompt["message"])
             self.assertIsNone(MCP.pending_label_selection(None, False, project="sec.locksport"))
             self.assertIsNone(MCP.pending_label_selection(["urgent"], False, project="sec.locksport"))
 
@@ -1575,6 +1583,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 "service": {"meaning": "Service or helping others", "observed": True},
                 "finished": {"meaning": "Completed project", "intention": "finite", "finish_condition": "Shipped", "observed": True},
                 "orphan": {"meaning": "No tasks at all", "observed": True},
+                "planned": {"meaning": "Planned project", "intention": "perpetual"},
             },
             "tags": {
                 "obsolete": {"meaning": "Old tag", "observed": True},
@@ -1620,6 +1629,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         updated = json.loads(glossary.read_text(encoding="utf-8"))
         self.assertNotIn("service", updated["projects"])
         self.assertNotIn("orphan", updated["projects"])
+        self.assertEqual(updated["projects"]["planned"], {"meaning": "Planned project", "intention": "perpetual"})
         self.assertTrue(updated["projects"]["personal"]["observed"])
         self.assertEqual(updated["projects"]["finished"]["meaning"], "Completed project")
         self.assertTrue(updated["projects"]["finished"]["observed"])
@@ -1631,7 +1641,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         with patch.dict(os.environ, self.env, clear=True):
             with self.assertRaises(ValueError):
-                PM.update("service", meaning="Deleted only", intention="perpetual")
+                PM.update("service", snooze_days=7)
             with self.assertRaises(ValueError):
                 PM.save_tag_meaning("obsolete", "Deleted only")
             saved = PM.save_tag_meaning("milestone", "Completed milestone")
@@ -1901,22 +1911,47 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(inspected["task"]["waiting"])
         self.assertIn("- Status: waiting · project: `garden`", inspected["reply_to_user"])
 
-    def test_unseen_label_error_guides_caller_to_explicit_project(self):
+    def test_new_project_requires_upfront_metadata_when_auto_labeling_enabled(self):
         self.run_command("task", "add", "project:sec", "+lock", "--", "Existing sec task")
-        glossary = {"auto_labeling": True, "projects": {"sec": {"observed": True}}, "tags": {"lock": {"observed": True}}}
-        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps(glossary), encoding="utf-8")
+        existing_uuid = json.loads(self.run_command("task", "export"))[0]["uuid"]
+        glossary_path = Path(self.env["TASKSCOUT_LABELS"])
+        glossary_path.write_text(json.dumps({
+            "auto_labeling": True,
+            "projects": {"sec": {"observed": True}},
+            "tags": {"lock": {"observed": True}},
+        }), encoding="utf-8")
         writer = (sys.executable, str(SCRIPTS / "write_task.py"))
-        failed = subprocess.run(
-            [*writer, "add", "--labels", "sec.locksport", "--", "Build Altoids locksmith kit"],
-            env=self.env, text=True, capture_output=True, check=False,
-        )
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertIn("Label(s) never seen before: sec.locksport.", failed.stderr)
-        self.assertIn("Pass a new project in `project` (`--project`) instead", failed.stderr)
+
+        for args in (
+            ("add", "--labels", "sec.locksport", "--", "Build Altoids locksmith kit"),
+            ("add", "--project", "sec.locksport", "--", "Build Altoids locksmith kit"),
+            ("modify", existing_uuid, "--expect-title", "Existing sec task", "--project", "sec.locksport"),
+        ):
+            failed = subprocess.run([*writer, *args], env=self.env, text=True, capture_output=True, check=False)
+            self.assertNotEqual(failed.returncode, 0, args)
+            self.assertIn("save_project_metadata", failed.stderr)
+
+        meta = (sys.executable, str(SCRIPTS / "project_metadata.py"))
+        self.run_command(*meta, "save", "sec.locksport", "Locksport and locks", "perpetual")
+        hook = str(SCRIPTS.parent / "hooks" / "on-exit-skill-labels")
+        self.run_command(sys.executable, hook, "--refresh")
+
+        with patch.dict(os.environ, self.env):
+            choices = MCP.label_choices()
+        self.assertIn({"name": "sec.locksport", "meaning": "Locksport and locks"}, choices["projects"])
 
         created = json.loads(self.run_command(
-            *writer, "add", "--project", "sec.locksport", "--labels", "lock", "--", "Build Altoids locksmith kit",
+            *writer, "add", "--labels", "sec.locksport", "--labels", "lock", "--", "Build Altoids locksmith kit",
         ))
         self.assertEqual(created["project"], "sec.locksport")
         self.assertEqual(created["tags"], ["lock"])
         self.assertEqual(created["confirmation"], "Added *Build Altoids locksmith kit* — project: `sec.locksport`; tags: `+lock`.")
+
+        self.run_command(sys.executable, hook, "--refresh")
+        refreshed = json.loads(glossary_path.read_text(encoding="utf-8"))
+        self.assertTrue(refreshed["projects"]["sec.locksport"]["observed"])
+
+        self.run_command(*writer, "delete", created["uuid"], "--expect-title", "Build Altoids locksmith kit")
+        self.run_command(sys.executable, hook, "--refresh")
+        pruned = json.loads(glossary_path.read_text(encoding="utf-8"))
+        self.assertNotIn("sec.locksport", pruned["projects"])

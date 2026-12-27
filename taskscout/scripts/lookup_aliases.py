@@ -28,6 +28,28 @@ def is_clear_value(value, *, allow_empty=False):
     return cleaned in CLEAR_VALUES or (allow_empty and not cleaned)
 
 
+def has_complete_metadata(entry):
+    """Return whether a project glossary entry has a purpose and complete intention."""
+    if not isinstance(entry, dict):
+        return False
+    meaning = entry.get("meaning")
+    intention = entry.get("intention")
+    finish = entry.get("finish_condition")
+    if not (isinstance(meaning, str) and meaning.strip()):
+        return False
+    if intention == "perpetual":
+        return True
+    return intention == "finite" and isinstance(finish, str) and bool(finish.strip())
+
+
+def defined_projects(glossary):
+    """Return project names that have complete saved metadata."""
+    projects = glossary.get("projects")
+    if not isinstance(projects, dict):
+        return set()
+    return {name for name, entry in projects.items() if has_complete_metadata(entry)}
+
+
 def words(text):
     return tuple(re.findall(r"[^\W_]+", text.casefold()))
 

@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import (
-    LABEL_PATTERN, alias_key, alias_map, glossary_path, is_clear_value, read_glossary, words,
+    LABEL_PATTERN, alias_key, alias_map, defined_projects, glossary_path, is_clear_value, read_glossary, words,
 )
 from task_dates import (
     DAY_HELP, TASK_TIMESTAMP, confirmation, display_iteration_rule, escape_markdown, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
@@ -245,13 +245,17 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
     return record(replacement_uuid)
 
 
-def selected_labels(rows, requested):
-    """Split judge-selected labels into existing projects, tags, and never-seen names."""
+def selected_labels(rows, requested, glossary=None):
+    """Split judge-selected labels into existing/defined projects, observed tags, and unseen names."""
     invalid = [tag for tag in requested if not LABEL_PATTERN.fullmatch(tag)]
     if invalid:
         raise ValueError("Invalid label name(s): " + ", ".join(invalid) + ".")
-    projects_known = {row.get("project") for row in rows} - {None, ""}
-    tags_known = {tag for row in rows for tag in row.get("tags", ())}
+    projects_known = {
+        row.get("project") for row in rows if row.get("status") != "deleted"
+    } - {None, ""}
+    if glossary:
+        projects_known |= defined_projects(glossary)
+    tags_known = {tag for row in rows if row.get("status") != "deleted" for tag in row.get("tags", ())}
     projects, tags, unseen = [], [], []
     for name in sorted(set(requested)):
         if name in projects_known:
@@ -261,6 +265,19 @@ def selected_labels(rows, requested):
         else:
             unseen.append(name)
     return projects, tags, unseen
+
+
+def _require_known_project(name, glossary, rows=None):
+    if not name or not glossary or glossary.get("auto_labeling") is not True or name in defined_projects(glossary):
+        return
+    source = export("project.is:" + name) if rows is None else rows
+    if any(row.get("project") == name and row.get("status") != "deleted" for row in source):
+        return
+    raise ValueError(
+        f"Project {name!r} is not used by any non-deleted task or defined in metadata yet. "
+        "Ask the user for its meaning and intention (finite with finish condition, or perpetual), "
+        "call save_project_metadata for that exact full project name, and retry."
+    )
 
 
 def resolve_completion_date(day_text, timezone_name):
@@ -534,16 +551,18 @@ def main(stack):
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
         if args.labels and args.no_auto_labels:
             raise ValueError("Choose labels or disable automatic labeling.")
+        glossary = read_glossary(glossary_path()) if (args.labels or ("project" in expected and not args.no_auto_labels)) else None
         if args.labels:
-            glossary = read_glossary(glossary_path())
             if glossary.get("auto_labeling") is not True:
                 raise ValueError("Judgment-based labeling is disabled in the private glossary.")
-            projects, tags, unseen = selected_labels(rows, args.labels)
+            projects, tags, unseen = selected_labels(rows, args.labels, glossary=glossary)
             if unseen:
                 raise ValueError(
                     "Label(s) never seen before: " + ", ".join(unseen) + ". "
-                    "Pass a new project in `project` (`--project`) instead, "
-                    "and pass only observed projects/tags in `labels` (or `[]`)."
+                    "Pass only observed projects/tags or defined projects in `labels` (or `[]`). "
+                    "For a new project, ask the user for its meaning and intention "
+                    "(finite with finish condition, or perpetual), call save_project_metadata "
+                    "for that exact full name, and retry."
                 )
             if "project" in expected:
                 if projects and projects != [expected["project"]]:
@@ -554,6 +573,8 @@ def main(stack):
                 expected["project"] = projects[0]
             if tags:
                 expected["tags"] = tags
+        if not args.no_auto_labels:
+            _require_known_project(expected.get("project"), glossary, rows=rows)
         open_tasks = [row for row in rows if row["status"] in OPEN]
         existing = [row for row in open_tasks if row["description"].casefold() == args.title.casefold()]
         aliases = alias_map({})
@@ -758,6 +779,8 @@ def main(stack):
             return
         if before["status"] not in OPEN:
             raise ValueError("The selected task is not open.")
+        if expected.get("project"):
+            _require_known_project(expected["project"], read_glossary(glossary_path()))
         if has_tag_change:
             current_tags = set(before.get("tags", ()))
             base_tags = set() if args.clear_tags else current_tags

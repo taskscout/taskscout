@@ -10,7 +10,7 @@ import re
 import subprocess
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from lookup_aliases import edit_glossary, glossary_path, read_glossary
+from lookup_aliases import LABEL_PATTERN, edit_glossary, glossary_path, has_complete_metadata, read_glossary
 
 
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
@@ -21,20 +21,6 @@ def task_rows(*filters):
         ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", *filters, "export"],
         text=True, stderr=subprocess.PIPE, timeout=30,
     ))
-
-
-def has_complete_metadata(entry):
-    """Return whether a project glossary entry has a purpose and complete intention."""
-    if not isinstance(entry, dict):
-        return False
-    meaning = entry.get("meaning")
-    intention = entry.get("intention")
-    finish = entry.get("finish_condition")
-    if not (isinstance(meaning, str) and meaning.strip()):
-        return False
-    if intention == "perpetual":
-        return True
-    return intention == "finite" and isinstance(finish, str) and bool(finish.strip())
 
 
 def pending(review=False, project=None):
@@ -101,24 +87,28 @@ def resolve_finish_condition(condition, today=None):
 
 
 def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_days=None):
-    if not name.strip():
+    name = name.strip()
+    if not name:
         raise ValueError("Provide a project name.")
+    if not LABEL_PATTERN.fullmatch(name):
+        raise ValueError(f"Invalid project name: {name}.")
     if snooze_days is not None and snooze_days < 1:
         raise ValueError("Snooze for at least one day.")
     if snooze_days is None and all(value is None for value in (meaning, intention, finish_condition)):
         raise ValueError("Provide at least one project metadata field to update.")
-    if not any(
+    has_task = any(
         row.get("project") == name and row.get("status") != "deleted"
         for row in task_rows("project.is:" + name)
-    ):
-        raise ValueError(
-            f"No task uses project {name!r}. Add or move a task with project={name!r} first, "
-            "or look up the exact existing project name."
-        )
+    )
+    if snooze_days is not None and not has_task:
+        raise ValueError(f"No task uses project {name!r}. Look up the exact existing project name.")
 
     with edit_glossary() as glossary:
         entry = glossary.setdefault("projects", {}).setdefault(name, {})
-        entry["observed"] = True
+        if has_task:
+            entry["observed"] = True
+        else:
+            entry.pop("observed", None)
         if snooze_days is None:
             meaning = entry.get("meaning", "") if meaning is None else meaning.strip()
             previous_intention = entry.get("intention")

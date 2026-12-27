@@ -11,6 +11,19 @@ import sys
 import tempfile
 
 
+def is_predefined_project(entry):
+    if not isinstance(entry, dict) or entry.get("observed") is True:
+        return False
+    meaning = entry.get("meaning")
+    intention = entry.get("intention")
+    finish = entry.get("finish_condition")
+    if not (isinstance(meaning, str) and meaning.strip()):
+        return False
+    return intention == "perpetual" or (
+        intention == "finite" and isinstance(finish, str) and bool(finish.strip())
+    )
+
+
 def refresh(path, context):
     env = os.environ.copy()
     for argument, variable in (("rc", "TASKRC"), ("data", "TASKDATA")):
@@ -33,7 +46,7 @@ def refresh(path, context):
         for group, names in observed.items():
             labels = data.setdefault(group, {})
             for name in list(labels):
-                if name not in names:
+                if name not in names and not (group == "projects" and is_predefined_project(labels[name])):
                     del labels[name]
             for name in names:
                 initial = {"first_observed": discovered} if group == "projects" else {}
