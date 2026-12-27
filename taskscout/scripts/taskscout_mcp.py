@@ -24,7 +24,7 @@ from lookup_aliases import (
 )
 from task_dates import (
     display_iteration_rule, display_task_dates, local_datetime, resolve_completion_date,
-    resolve_history_window,
+    resolve_history_window, validate_iteration_rule,
 )
 from task_titles import validate_write_title
 
@@ -384,6 +384,11 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
         parsed_until, date_error = _parse_iso_date(until_date, "until_date")
         if parsed_until is None:
             return {"status": "error", "message": date_error or "Provide until_date as YYYY-MM-DD."}
+        today, tz_error = _local_today()
+        if tz_error is not None:
+            return {"status": "error", "message": tz_error}
+        if parsed_until <= today:
+            return {"status": "error", "message": "Choose a future snooze date."}
         args.append(f"--until-date={parsed_until.isoformat()}")
     return run(PROJECT_METADATA, "snooze-closeout", *args, "--", cleaned_name, cleaned_event,
                key="closeout", expected=dict)
@@ -817,6 +822,14 @@ def ensure_rolling_reminder(
     )
 
 
+def _validate_iteration_rule(rule: str) -> dict | None:
+    try:
+        validate_iteration_rule(rule)
+    except ValueError as error:
+        return {"status": "error", "message": str(error)}
+    return None
+
+
 @mcp.tool()
 def ensure_recurring_reminder(
     title: str,
@@ -836,8 +849,8 @@ def ensure_recurring_reminder(
 
     Existing matching series keep their deadline; conflicts stop before writing. Default 'every <Month>' to the 1st. Use reminder_date when the first occurrence waits before a later first_due_date (first_due_date defaults to reminder_date or today). Leave first_due_time unset unless a clock time is requested. On needs_labels, retry with selected labels or []. For bounded series, state the requested end date after reply_to_user.
     """
-    if not iter.strip():
-        return {"status": "error", "message": "Provide a nonempty iteration rule."}
+    if error := _validate_iteration_rule(iter):
+        return error
     if title_error := _validate_title(title):
         return title_error
     if error := _validate_clock_pairs((reminder_date, reminder_time)):
@@ -897,8 +910,8 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
     """Replace an existing series's native iter rule (setting, extending, or removing bounds; retains interval/bounds unless changed). Uses verified current UUID and exact title; classic conversion may return a new UUID."""
     if error := _require_expected_title(expected_title):
         return error
-    if not iter.strip():
-        return {"status": "error", "message": "Provide a nonempty iteration rule."}
+    if error := _validate_iteration_rule(iter):
+        return error
     return run(WRITE, "change-recurrence-interval", f"--expect-title={expected_title}",
                f"--iter={iter}", str(uuid), key="task", expected=dict)
 

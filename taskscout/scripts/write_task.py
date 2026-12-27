@@ -22,7 +22,8 @@ from lookup_aliases import (
 )
 from task_dates import (
     DAY_HELP, confirmation, display_iteration_rule, escape_markdown, local_datetime,
-    parse_task_timestamp, resolve_completion_date, task_timestamp, task_title_in_prose, verified_timing,
+    parse_task_timestamp, resolve_completion_date, task_timestamp, task_title_in_prose,
+    validate_iteration_rule, verified_timing,
 )
 from task_titles import validate_write_title
 
@@ -159,59 +160,10 @@ def matching_interval(stored, requested):
     return count is not None and count == legacy_day_count(requested)
 
 
-# Simple ISO 8601 durations and the frequency/interval rules needed for bounded
-# series. Taskwarrior 3.6's recurrence interval uses a positive 16-bit integer.
-ISO_DURATION = re.compile(
-    r"P(?=[0-9T])(?:([0-9]+Y)?([0-9]+M)?|([0-9]+W)|"
-    r"([0-9]+D)?(?:T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?)"
-)
-RULE_PART = re.compile(
-    r"FREQ=(?:SECONDLY|MINUTELY|HOURLY|DAILY|WEEKLY|MONTHLY|YEARLY)|"
-    r"(?:INTERVAL|COUNT)=[0-9]+|UNTIL=[0-9]{8}(?:T[0-9]{6}Z?)?",
-    re.IGNORECASE,
-)
-
-
 def validate_iteration_change(before, interval):
-    """Check interval syntax before modifying an iterative task in Taskwarrior 3.6.
-
-    The native modify command can save malformed rules without validation. Limit
-    this check to ISO durations and simple frequency rules for recurrence bounds.
-    """
-    if match := ISO_DURATION.fullmatch(interval):
-        years, months, weeks, days, hours, minutes, seconds = (
-            int(part[:-1]) if part else 0 for part in match.groups()
-        )
-        # Taskwarrior uses the smallest nonzero unit for a compound duration.
-        if months:
-            magnitude = years * 12 + months
-        elif seconds:
-            magnitude = days * 86400 + hours * 3600 + minutes * 60 + seconds
-        elif minutes:
-            magnitude = days * 1440 + hours * 60 + minutes
-        elif hours:
-            magnitude = days * 24 + hours
-        else:
-            magnitude = years or weeks or days
-        if 1 <= magnitude <= 65535:
-            return
-        raise ValueError("The ISO 8601 iteration interval must be positive and within Taskwarrior's supported range.")
-
-    parts = interval.upper().split(";")
-    if not all(RULE_PART.fullmatch(part) for part in parts):
-        raise ValueError("Use an ISO 8601 duration or a simple FREQ rule with optional INTERVAL and UNTIL or COUNT.")
-    fields = dict(part.split("=", 1) for part in parts)
-    if len(fields) != len(parts) or "FREQ" not in fields or {"UNTIL", "COUNT"} <= fields.keys():
-        raise ValueError("A recurrence rule requires a single FREQ and may specify either UNTIL or COUNT.")
-    if not 1 <= int(fields.get("INTERVAL", "1")) <= 65535:
-        raise ValueError("The recurrence INTERVAL must be a positive integer no greater than 65535.")
-    if "COUNT" in fields and not 1 <= int(fields["COUNT"]) <= 4294967295:
-        raise ValueError("The recurrence COUNT must be a positive 32-bit unsigned integer.")
-    if until := fields.get("UNTIL"):
-        if until.endswith("Z"):
-            cutoff = parse_task_timestamp(until)
-        else:
-            cutoff = datetime.strptime(until, "%Y%m%dT%H%M%S" if "T" in until else "%Y%m%d").astimezone()
+    """Check interval syntax and anchor order before modifying an iterative task in Taskwarrior 3.6."""
+    cutoff = validate_iteration_rule(interval)
+    if cutoff is not None:
         anchor = next((before[key] for key in ("due", "scheduled", "wait") if before.get(key)), None)
         if anchor and cutoff < parse_task_timestamp(anchor):
             raise ValueError("The recurrence end date precedes the current occurrence.")
@@ -517,10 +469,13 @@ def main(stack):
         if interval is not None:
             if not interval.strip() or "due" not in expected:
                 parser.error("--iter requires a nonempty iteration rule and a first deadline")
+            cutoff = validate_iteration_rule(interval, zone)
+            if cutoff is not None and cutoff < parse_task_timestamp(expected["due"]):
+                raise ValueError("The recurrence end date precedes the first deadline.")
             cadence = {"iter": interval, "iter_type": args.repeat_type}
             expected.update(cadence)
-    if args.operation == "change-recurrence-interval" and not args.iter.strip():
-        parser.error("--iter requires a nonempty iteration rule")
+    if args.operation == "change-recurrence-interval":
+        validate_iteration_rule(args.iter)
     if cadence or args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
         lock_path = glossary_path().with_suffix(".recurrence.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)

@@ -2410,6 +2410,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             blank_alias = MCP.remember_lookup_alias("Buy stamps", "---")
             blank_iter_recur = MCP.ensure_recurring_reminder("Water plant", "   ", "fixed")
             blank_iter_change = MCP.change_recurrence_interval(uid, "Water plant", "   ")
+            bad_iter_recur = MCP.ensure_recurring_reminder("Water plant", "weekly", "fixed")
+            bad_iter_rolling = MCP.ensure_rolling_reminder("Water plant", "P0D")
+            bad_iter_until = MCP.change_recurrence_interval(uid, "Water plant", "FREQ=DAILY;UNTIL=20260230T000000Z")
             blank_expect_timing = MCP.update_timing(uid, "   ", deadline_date="today")
             blank_expect_modify = MCP.start_task(uid, " ")
             blank_expect_rtype = MCP.change_recurrence_type(uid, " ", "fixed")
@@ -2428,6 +2431,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 future_complete = MCP.complete_task(uid, completed_date="2099-01-01")
                 bad_complete_date = MCP.complete_task(uid, completed_date="bad-date")
                 future_recent_start = MCP.recent(start_date="2099-01-01")
+                past_snooze = MCP.snooze_project_closeout("home", "ev", until_date="2020-01-01")
                 with self.assertRaisesRegex(MCP.ToolError, r"expected start <= end <= today"):
                     MCP.history(end_date="2099-01-01")
                 with self.assertRaisesRegex(MCP.ToolError, r"expected start <= end <= today"):
@@ -2436,6 +2440,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                     MCP.history(start_date="2020-01-01", end_date="2026-12-26", group="daily")
             with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "Invalid/Zone"}):
                 bad_recent_tz = MCP.recent(start_date="2026-12-20")
+                bad_snooze_tz = MCP.snooze_project_closeout("home", "ev", until_date="2099-01-01")
                 with self.assertRaises(MCP.ToolError):
                     MCP.history(start_date="2026-12-20")
             with self.assertRaisesRegex(MCP.ToolError, "Invalid project name"):
@@ -2479,6 +2484,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(blank_alias["message"], "Provide two distinct action phrases.")
         self.assertEqual(blank_iter_recur["message"], "Provide a nonempty iteration rule.")
         self.assertEqual(blank_iter_change["message"], "Provide a nonempty iteration rule.")
+        self.assertIn("ISO 8601 duration", bad_iter_recur["message"])
+        self.assertIn("supported range", bad_iter_rolling["message"])
+        self.assertIn("day is out of range for month", bad_iter_until["message"])
         self.assertIn("Provide a project name", ws_deps["message"])
         self.assertIn("Provide a project name", ws_hygiene["message"])
         self.assertEqual(future_complete["message"], "Completion date cannot be in the future.")
@@ -2490,7 +2498,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("YYYY-MM-DD", bad_timing_date["message"])
         self.assertIn("hour must be in 0..23", bad_timing_time["message"])
         self.assertEqual(future_recent_start["message"], "start_date must be on or before end_date.")
+        self.assertEqual(past_snooze["message"], "Choose a future snooze date.")
         self.assertIn("Invalid/Zone", bad_recent_tz["message"])
+        self.assertIn("Invalid/Zone", bad_snooze_tz["message"])
         for err in (
             blank_expect_timing, blank_expect_modify, blank_expect_rtype,
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
@@ -2505,11 +2515,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             bad_query_filter, bad_query_quote, bad_labels_filter,
             empty_find_open, empty_find_closed, punct_inspect, punct_deps,
             same_alias, blank_alias, blank_iter_recur, blank_iter_change,
+            bad_iter_recur, bad_iter_rolling, bad_iter_until,
             blank_expect_timing, blank_expect_modify, blank_expect_rtype,
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
             bad_add_date, bad_add_time, bad_recur_date, bad_recur_time,
             bad_timing_date, bad_timing_time, future_complete, bad_complete_date,
-            future_recent_start, bad_recent_tz,
+            future_recent_start, past_snooze, bad_recent_tz, bad_snooze_tz,
         ):
             self.assertEqual(err["status"], "error")
 
@@ -2572,6 +2583,24 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         post_blocked = [c for c in calls if len(c) > 2 and c[:2] == ("+BLOCKED", "(")]
         self.assertEqual(len(post_blocked), 1)
         self.assertEqual(set(post_blocked[0][2:-1]) - {"or"}, {f"uuid:{u_one}", f"uuid:{u_both}"})
+
+    def test_write_task_validates_iter_before_sync(self):
+        from contextlib import ExitStack
+        import write_task as WRITE
+
+        uid = "33333333-3333-4333-8333-333333333399"
+        for argv, pattern in (
+            (["write_task.py", "add", "--timezone", "America/Boise", "--iter", "weekly", "--due", "2030-12-18", "Task"], "ISO 8601 duration"),
+            (["write_task.py", "add", "--timezone", "America/Boise", "--iter", "FREQ=DAILY;UNTIL=20301217T235959Z", "--due", "2030-12-18", "Task"], "precedes the first deadline"),
+            (["write_task.py", "change-recurrence-interval", uid, "--expect-title", "Task", "--iter", "weekly"], "ISO 8601 duration"),
+        ):
+            with (
+                patch.dict(os.environ, self.env),
+                patch.object(WRITE, "run_checked", side_effect=AssertionError("unexpected sync")),
+                patch.object(sys, "argv", argv),
+            ):
+                with ExitStack() as stack, self.assertRaisesRegex(ValueError, pattern):
+                    WRITE.main(stack)
 
 
 

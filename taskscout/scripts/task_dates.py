@@ -173,3 +173,57 @@ def display_iteration_rule(rule, zone=None):
             return "UNTIL=" + display_timestamp(value, zone)
         return "UNTIL=" + display_local_datetime(datetime.strptime(value, "%Y%m%dT%H%M%S"))
     return re.sub(r"UNTIL=([0-9]{8}(?:T[0-9]{6}Z?)?)(?=;|$)", format_until, rule, flags=re.IGNORECASE)
+
+
+# Simple ISO 8601 durations and the frequency/interval rules needed for bounded
+# series. Taskwarrior 3.6's recurrence interval uses a positive 16-bit integer.
+ISO_DURATION = re.compile(
+    r"P(?=[0-9T])(?:([0-9]+Y)?([0-9]+M)?|([0-9]+W)|"
+    r"([0-9]+D)?(?:T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?)"
+)
+RULE_PART = re.compile(
+    r"FREQ=(?:SECONDLY|MINUTELY|HOURLY|DAILY|WEEKLY|MONTHLY|YEARLY)|"
+    r"(?:INTERVAL|COUNT)=[0-9]+|UNTIL=[0-9]{8}(?:T[0-9]{6}Z?)?",
+    re.IGNORECASE,
+)
+
+
+def validate_iteration_rule(interval, zone=None):
+    """Validate a Taskwarrior iteration rule and return any parsed UNTIL cutoff."""
+    if not interval or not interval.strip():
+        raise ValueError("Provide a nonempty iteration rule.")
+    if match := ISO_DURATION.fullmatch(interval):
+        years, months, weeks, days, hours, minutes, seconds = (
+            int(part[:-1]) if part else 0 for part in match.groups()
+        )
+        # Taskwarrior uses the smallest nonzero unit for a compound duration.
+        if months:
+            magnitude = years * 12 + months
+        elif seconds:
+            magnitude = days * 86400 + hours * 3600 + minutes * 60 + seconds
+        elif minutes:
+            magnitude = days * 1440 + hours * 60 + minutes
+        elif hours:
+            magnitude = days * 24 + hours
+        else:
+            magnitude = years or weeks or days
+        if 1 <= magnitude <= 65535:
+            return None
+        raise ValueError("The ISO 8601 iteration interval must be positive and within Taskwarrior's supported range.")
+
+    parts = interval.upper().split(";")
+    if not all(RULE_PART.fullmatch(part) for part in parts):
+        raise ValueError("Use an ISO 8601 duration or a simple FREQ rule with optional INTERVAL and UNTIL or COUNT.")
+    fields = dict(part.split("=", 1) for part in parts)
+    if len(fields) != len(parts) or "FREQ" not in fields or {"UNTIL", "COUNT"} <= fields.keys():
+        raise ValueError("A recurrence rule requires a single FREQ and may specify either UNTIL or COUNT.")
+    if not 1 <= int(fields.get("INTERVAL", "1")) <= 65535:
+        raise ValueError("The recurrence INTERVAL must be a positive integer no greater than 65535.")
+    if "COUNT" in fields and not 1 <= int(fields["COUNT"]) <= 4294967295:
+        raise ValueError("The recurrence COUNT must be a positive 32-bit unsigned integer.")
+    if until := fields.get("UNTIL"):
+        if until.endswith("Z"):
+            return parse_task_timestamp(until)
+        naive = datetime.strptime(until, "%Y%m%dT%H%M%S" if "T" in until else "%Y%m%d")
+        return naive.replace(tzinfo=zone) if zone else naive.astimezone()
+    return None
