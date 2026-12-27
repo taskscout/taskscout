@@ -35,6 +35,7 @@ REPORTS = {
 
 OPEN_FILTER = "( +PENDING or +WAITING )"
 OPEN_STATUSES = frozenset({"pending", "waiting", "iterative"})
+CLOSED_STATUSES = frozenset({"completed", "deleted"})
 ROTATION_SIZE = 3
 AGENDA_CAPS = {"scheduled": 3, "active": 4, "next": 3}
 ROTATION_EPOCH = date(1970, 1, 1)
@@ -325,9 +326,13 @@ def rotating_overdue(rows, today, size=ROTATION_SIZE):
     return ordered[start:start + size]
 
 
+def _closed_sort_key(row):
+    return (row.get("end") or row.get("modified") or "", row["uuid"])
+
+
 def task_details(row, zone, dependencies, include_uuid=False):
     details = {"description": row["description"]}
-    closed = row.get("status") in {"completed", "deleted"}
+    closed = row.get("status") in CLOSED_STATUSES
     if include_uuid:
         details["uuid"] = row["uuid"]
         details.update({field: row[field] for field in ("status", "project", "tags", "depends", "priority") if field in row})
@@ -683,14 +688,21 @@ def filter_rows_by_search(rows, search_text):
 
 def query_report(executable, expression, zone, limit, include_records=False, search=""):
     search_text = search.strip()
-    if not expression.strip() and search_text:
+    if not expression.strip():
         expression = OPEN_FILTER
     filters = label_filter(expression)
-    effective_filters = filters if has_status_filter(filters) else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
+    effective_filters = (
+        filters if (not filters or has_status_filter(filters))
+        else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
+    )
     rows = export_rows(executable, ["rc.context=none", *effective_filters], "export")
     known_titles = {row["uuid"]: row["description"] for row in rows if row.get("status") in OPEN_STATUSES}
     rows = filter_rows_by_search(rows, search_text)
-    rows.sort(key=task_sort_key)
+    open_rows = [row for row in rows if row.get("status") not in CLOSED_STATUSES]
+    closed_rows = [row for row in rows if row.get("status") in CLOSED_STATUSES]
+    open_rows.sort(key=task_sort_key)
+    closed_rows.sort(key=_closed_sort_key, reverse=True)
+    rows = [*open_rows, *closed_rows]
     selected = rows[:limit]
     dependencies = dependency_titles(executable, selected, known_titles=known_titles)
     result = {
@@ -866,7 +878,7 @@ def resolve_task_target(
             closed_rows = export_rows(
                 executable, ["rc.context=none", "(", "status:completed", "or", "status:deleted", ")"], "export",
             )
-            closed_rows.sort(key=lambda r: (r.get("end") or r.get("modified") or "", r["uuid"]), reverse=True)
+            closed_rows.sort(key=_closed_sort_key, reverse=True)
             matches = match_tasks(closed_rows, phrase)
     if not matches:
         return None, {"found": False, "task": None}
@@ -883,7 +895,7 @@ def resolve_task_target(
 def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=False, now=None):
     open_titles = {uuid: item["description"] for uuid, item in open_by_uuid.items()}
     details = task_details(row, zone, open_titles, include_uuid=True)
-    if row.get("status") not in {"completed", "deleted"}:
+    if row.get("status") not in CLOSED_STATUSES:
         if is_waiting(row, now):
             details["waiting"] = True
         if (urgency := row.get("urgency")) is not None:
@@ -1569,7 +1581,7 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
     fields = []
     status = row.get("status")
     if meta:
-        if status == "waiting" or (not event and status in {"completed", "deleted"}):
+        if status == "waiting" or (not event and status in CLOSED_STATUSES):
             fields.append(f"status: {status}")
         fields.extend(_meta_fields(row))
     if age:
@@ -1587,7 +1599,7 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
         fields.append(f"{row['event_label']}: {display_date(when, row['event_field'])}")
     if dates:
         timing_fields = ["wait", "scheduled", "due"]
-        if not event and status in {"completed", "deleted"}:
+        if not event and status in CLOSED_STATUSES:
             timing_fields.append(("end", "deleted" if status == "deleted" else "completed"))
         fields.extend(_timing_fields(row, timing_fields))
     if (dates or age) and row.get("blocked_by"):
@@ -1845,7 +1857,7 @@ def render_inspect(report, include_details=False):
         else task["status"]
     )
     meta_parts = [f"Status: {status_text}", *_meta_fields(task)]
-    if (urgency := task.get("urgency")) is not None and task["status"] not in {"completed", "deleted"}:
+    if (urgency := task.get("urgency")) is not None and task["status"] not in CLOSED_STATUSES:
         meta_parts.append(f"urgency: {urgency:g}")
     lines.append("- " + " · ".join(meta_parts))
     timing_parts = _timing_fields(task, ("wait", "scheduled", "due", "until"))

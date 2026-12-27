@@ -356,7 +356,7 @@ def query(
     include_details: IncludeDetails = False,
     search: SearchText = "",
 ) -> dict:
-    """List tasks matching a Taskwarrior filter (e.g. project:home, +fun, +WAITING, +BLOCKED, project:, priority:H, status:completed) and/or search keywords. Defaults to open tasks sorted by urgency unless filter specifies a status."""
+    """List tasks matching a Taskwarrior filter (e.g. project:home, +fun, +WAITING, +BLOCKED, project:, priority:H, status:completed) and/or search keywords. Defaults to open tasks by urgency; closed tasks sort newest first."""
     args = [f"--filter={filter}", "--limit", str(limit)]
     if phrase := search.strip():
         args.append(f"--search={phrase}")

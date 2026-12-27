@@ -1262,3 +1262,56 @@ class ReportTests(unittest.TestCase):
             task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 20, start_date="2026-12-25", end_date="2026-12-20")
         with self.assertRaises(ValueError):
             task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 20, start_date="bad-date")
+
+    def test_query_report_handles_empty_filter_and_sorts_closed_newest_first(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        open_row = {
+            "uuid": "30000000-0000-4000-8000-000000000001",
+            "description": "Open item",
+            "status": "pending",
+            "urgency": 4.0,
+        }
+        older_closed = {
+            "uuid": "30000000-0000-4000-8000-000000000002",
+            "description": "Alpha completed earlier",
+            "status": "completed",
+            "end": "20261224T170000Z",
+            "urgency": 0.0,
+        }
+        newer_closed = {
+            "uuid": "30000000-0000-4000-8000-000000000003",
+            "description": "Zeta completed later",
+            "status": "completed",
+            "end": "20261226T170000Z",
+            "urgency": 0.0,
+        }
+        exported_filters = []
+
+        def fake_export(executable, filters, *command):
+            exported_filters.append(filters)
+            if "status:pending" in filters and "status:completed" in filters:
+                return [open_row, older_closed, newer_closed]
+            if "status:completed" in filters:
+                return [older_closed, newer_closed]
+            if "+PENDING" in filters:
+                return [open_row]
+            return []
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            blank = task_reports.query_report("task", "   ", zone, 10)
+            closed_only = task_reports.query_report("task", "status:completed", zone, 10)
+            mixed = task_reports.query_report("task", "( status:pending or status:completed )", zone, 10)
+
+        self.assertEqual(blank["filter"], task_reports.OPEN_FILTER)
+        self.assertEqual(exported_filters[0], ["rc.context=none", "(", "+PENDING", "or", "+WAITING", ")"])
+        self.assertEqual(
+            [item["description"] for item in closed_only["tasks"]],
+            ["Zeta completed later", "Alpha completed earlier"],
+        )
+        self.assertEqual(
+            [item["description"] for item in mixed["tasks"]],
+            ["Open item", "Zeta completed later", "Alpha completed earlier"],
+        )
