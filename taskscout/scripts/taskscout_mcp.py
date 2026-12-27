@@ -151,7 +151,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         written_task = response.get("task") or {}
         written_project = written_task.get("project")
         if (
-            args[0] not in {"delete", "unlink-dependency"}
+            args[0] not in {"delete", "link-dependency", "unlink-dependency"}
             and written_project
             and written_task.get("created") is not False
             and _needs_project_definition_check(written_project)
@@ -885,12 +885,11 @@ def ensure_rolling_reminder(
     )
 
 
-def _validate_iteration_rule(rule: str) -> dict | None:
+def _validate_iteration_rule(rule: str, zone: ZoneInfo | None = None) -> tuple[datetime | None, dict | None]:
     try:
-        validate_iteration_rule(rule)
-    except ValueError as error:
-        return {"status": "error", "message": str(error)}
-    return None
+        return validate_iteration_rule(rule, zone), None
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        return None, {"status": "error", "message": str(error)}
 
 
 @mcp.tool()
@@ -915,7 +914,8 @@ def ensure_recurring_reminder(
     rule = iter.strip()
     due_day, due_clock = first_due_date.strip(), first_due_time.strip()
     wait_day, wait_clock = reminder_date.strip(), reminder_time.strip()
-    if error := _validate_iteration_rule(rule):
+    cutoff, error = _validate_iteration_rule(rule)
+    if error is not None:
         return error
     if title_error := _validate_title(title):
         return title_error
@@ -930,7 +930,10 @@ def ensure_recurring_reminder(
     )
     if error is not None:
         return error
-    cutoff = validate_iteration_rule(rule, ZoneInfo(zone))
+    if cutoff is not None:
+        cutoff, error = _validate_iteration_rule(rule, ZoneInfo(zone))
+        if error is not None:
+            return error
     if cutoff is not None and due_dt is not None and cutoff < due_dt:
         return {"status": "error", "message": "The recurrence end date precedes the first deadline."}
     if wait_dt is not None and due_dt is not None and wait_dt > due_dt:
@@ -977,9 +980,15 @@ def change_recurrence_type(
 @mcp.tool()
 def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationRule) -> dict:
     """Replace an existing series's native iter rule (setting, extending, or removing bounds; retains interval/bounds unless changed). Uses verified current UUID and exact title; classic conversion may return a new UUID."""
-    if error := _validate_iteration_rule(iter):
+    rule = iter.strip()
+    try:
+        zone = configured_timezone()
+    except ZoneInfoNotFoundError as error:
+        return {"status": "error", "message": str(error)}
+    _, error = _validate_iteration_rule(rule, zone)
+    if error is not None:
         return error
-    return _title_checked_write("change-recurrence-interval", uuid, expected_title, f"--iter={iter}")
+    return _title_checked_write("change-recurrence-interval", uuid, expected_title, f"--iter={rule}")
 
 
 @mcp.tool()

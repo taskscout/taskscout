@@ -190,7 +190,7 @@ def matching_interval(stored, requested):
 
 def validate_iteration_change(before, interval):
     """Check interval syntax and anchor order before modifying an iterative task in Taskwarrior 3.6."""
-    cutoff = validate_iteration_rule(interval)
+    cutoff = validate_iteration_rule(interval, configured_timezone("TASKSCOUT_TIMEZONE", "TZ"))
     if cutoff is not None:
         anchor = next((before[key] for key in ("due", "scheduled", "wait") if before.get(key)), None)
         if anchor and cutoff < parse_task_timestamp(anchor):
@@ -515,7 +515,8 @@ def main(stack):
             cadence = {"iter": interval, "iter_type": args.repeat_type}
             expected.update(cadence)
     if args.operation == "change-recurrence-interval":
-        validate_iteration_rule(args.iter)
+        args.iter = args.iter.strip()
+        validate_iteration_rule(args.iter, configured_timezone("TASKSCOUT_TIMEZONE", "TZ"))
     if cadence or args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
         lock_path = glossary_path().with_suffix(".recurrence.lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)

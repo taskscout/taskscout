@@ -1623,6 +1623,11 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 MCP.WRITE, "delete", "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "--expect-title=Existing",
                 key="task", expected=dict,
             )
+            linked_result = MCP.run(
+                MCP.WRITE, "link-dependency",
+                "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "11111111-1111-4111-8111-111111111111",
+                key="task", expected=dict,
+            )
             unlinked_result = MCP.run(
                 MCP.WRITE, "unlink-dependency",
                 "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "11111111-1111-4111-8111-111111111111",
@@ -1635,6 +1640,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIsNone(unlabeled_result["project_definition_prompt"])
         self.assertIsNone(existing_result["project_definition_prompt"])
         self.assertIsNone(deleted_result["project_definition_prompt"])
+        self.assertIsNone(linked_result["project_definition_prompt"])
         self.assertIsNone(unlinked_result["project_definition_prompt"])
         meta_calls = [c.args[0][2:] for c in mocked.call_args_list if Path(c.args[0][1]).name == "project_metadata.py"]
         self.assertEqual(meta_calls, [["pending", "--project", "service"]])
@@ -3015,6 +3021,24 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 ("modify", str(uid), "--expect-title", "Call dentist",
                  "--timezone", "America/Boise", "--due", "clear", "--scheduled", "2026-12-29"),
             )
+
+            mocked_run.reset_mock()
+            padded_rrule = MCP.change_recurrence_interval(uid, "Water plant", " P1W ")
+            self.assertEqual(padded_rrule["status"], "ok")
+            self.assertEqual(
+                mocked_run.call_args.args[1:],
+                ("change-recurrence-interval", str(uid), "--expect-title=Water plant", "--iter=P1W"),
+            )
+
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "Invalid/Zone"}):
+            bad_tz_rrule = MCP.change_recurrence_interval(uid, "Water plant", "P1W")
+        self.assertIn("Invalid/Zone", bad_tz_rrule["message"])
+
+        import write_task as WT
+
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise", "TZ": "UTC"}):
+            # 2026-12-27T01:00:00Z is 2026-12-26T18:00:00-07:00 in Boise, before 2026-12-27T00:00:00-07:00.
+            WT.validate_iteration_change({"due": "20261227T010000Z"}, "FREQ=DAILY;UNTIL=20261227")
 
 
 
