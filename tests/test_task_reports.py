@@ -1731,7 +1731,6 @@ class ReportTests(unittest.TestCase):
 
         self.assertEqual(export_calls, [
             ("+PENDING", "-WAITING", "due.any:", "due.before:2027-01-04", "export"),
-            ("+PENDING", "-WAITING", "+OVERDUE", "export"),
         ])
 
         bad_query = SimpleNamespace(
@@ -1801,3 +1800,67 @@ class ReportTests(unittest.TestCase):
             (("rc.context=none", f"uuid:{u_closed}"), ("export",)),
             (("rc.context=none", f"uuid:{u_missing}"), ("export",)),
         ])
+
+    def test_weekly_review_and_projects_skip_impossible_overdue_and_ready_exports(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        open_rows = [
+            {
+                "uuid": "41000000-0000-4000-8000-000000000001",
+                "description": "Deferred task with due",
+                "status": "waiting",
+                "project": "alpha",
+                "wait": "20261230T070000Z",
+                "due": "20261228T065959Z",
+            },
+            {
+                "uuid": "41000000-0000-4000-8000-000000000002",
+                "description": "Unassigned task without due",
+                "status": "pending",
+            },
+            {
+                "uuid": "41000000-0000-4000-8000-000000000003",
+                "description": "Waiting-for project task",
+                "status": "pending",
+                "project": "beta",
+                "tags": ["delegated"],
+            },
+        ]
+        weekly_calls = []
+        project_calls = []
+
+        def fake_weekly_export(executable, filters, *command):
+            weekly_calls.append(command)
+            return open_rows if command == (task_reports.OPEN_FILTER, "export") else []
+
+        args = SimpleNamespace(waiting_for_tag="delegated", someday_tag=None, task_records=False)
+        with (
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_weekly_export),
+            mock.patch.object(task_reports, "project_closeouts", return_value=[]),
+        ):
+            review = task_reports.weekly_review("task", [], args, zone, date(2026, 12, 27), None)
+
+        self.assertEqual(weekly_calls, [(task_reports.OPEN_FILTER, "export")])
+        self.assertEqual(review["Overdue"], [])
+        self.assertEqual(review["Projects without an available next action"], ["alpha", "beta"])
+
+        def fake_projects_export(executable, filters, *command):
+            project_calls.append(command)
+            if command == (task_reports.OPEN_FILTER, "export"):
+                return open_rows
+            return [open_rows[1], open_rows[2]]
+
+        with (
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_projects_export),
+            mock.patch.object(task_reports, "read_glossary", return_value={}),
+        ):
+            projects = task_reports.projects_report("task", [], zone, date(2026, 12, 27))
+
+        self.assertEqual(project_calls, [
+            (task_reports.OPEN_FILTER, "export"),
+            ("+PENDING", "+READY", "export"),
+        ])
+        self.assertEqual(projects["count"], 2)

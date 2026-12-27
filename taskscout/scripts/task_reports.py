@@ -345,7 +345,7 @@ def deadline_report(executable, filters, zone, today, days, include_records=Fals
     rows = export_rows(
         executable, filters, "+PENDING", "-WAITING", "due.any:", f"due.before:{window_end}", "export",
     )
-    late = overdue_rows(executable, filters)
+    late = overdue_rows(executable, filters) if rows else []
     upcoming = upcoming_deadlines(rows, late, zone, today, days)
     known_titles = {row["uuid"]: row["description"] for row in rows}
     open_titles_cache = {}
@@ -410,8 +410,8 @@ def project_closeouts(executable, filters, zone, today):
 def weekly_review(executable, filters, args, zone, today, choice):
     rows = export_rows(executable, filters, OPEN_FILTER, "export")
     now = datetime.now(timezone.utc)
-    late = overdue_rows(executable, filters)
     visible = [row for row in rows if not is_waiting(row, now)]
+    late = overdue_rows(executable, filters) if any(row.get("due") for row in visible) else []
     upcoming = upcoming_deadlines(visible, late, zone, today, 7)
 
     def tagged(row, tag):
@@ -420,9 +420,12 @@ def weekly_review(executable, filters, args, zone, today, choice):
     someday = sorted((row for row in rows if tagged(row, args.someday_tag)), key=task_sort_key)
     waiting_for = sorted((row for row in rows if tagged(row, args.waiting_for_tag)), key=task_sort_key)
     excluded = {row["uuid"] for row in someday + waiting_for}
-    ready = export_rows(executable, filters, "+PENDING", "+READY", "export")
-    available_projects = {row.get("project") for row in ready if row["uuid"] not in excluded}
     projects = {row["project"] for row in rows if row.get("project") and not tagged(row, args.someday_tag)}
+    has_project_candidate = bool(projects) and any(
+        row.get("project") in projects for row in visible if row["uuid"] not in excluded
+    )
+    ready = export_rows(executable, filters, "+PENDING", "+READY", "export") if has_project_candidate else []
+    available_projects = {row.get("project") for row in ready if row["uuid"] not in excluded}
     waiting = sorted(
         (row for row in rows if is_waiting(row, now)),
         key=lambda row: (row.get("wait", ""), *task_sort_key(row)),
@@ -717,14 +720,14 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     has_scoped_history = bool(scoped_project and (all_rows or isinstance(glossary_projects.get(scoped_project), dict)))
     if not open_rows and not has_scoped_history:
         return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
+    now = datetime.now(timezone.utc)
+    waiting_ids = {row["uuid"] for row in open_rows if is_waiting(row, now)}
     ready_ids = {
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+PENDING", "+READY", "export")
     } if open_rows else set()
     overdue_ids = {
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], *REPORTS["overdue"][1])
-    } if open_rows and any(row.get("due") for row in open_rows) else set()
-    now = datetime.now(timezone.utc)
-    waiting_ids = {row["uuid"] for row in open_rows if is_waiting(row, now)}
+    } if open_rows and any(row.get("due") and row["uuid"] not in waiting_ids for row in open_rows) else set()
     open_titles = {row["uuid"]: row["description"] for row in open_rows}
     if filters:
         open_titles = dependency_titles(executable, open_rows, known_titles=open_titles)
