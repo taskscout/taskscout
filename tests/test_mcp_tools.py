@@ -1587,16 +1587,21 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 return real_run(command, **kwargs)
             script = Path(command[1]).name
             if script == "write_task.py":
-                is_service = "service" in command or "done" in command
+                is_clear = "--project=clear" in command
+                is_service = not is_clear and (
+                    any("service" in arg for arg in command)
+                    or any(op in command for op in ("done", "reopen", "--annotate"))
+                )
                 is_snoozed = "snoozed" in command
                 is_existing = "Existing" in command
                 payload = {
                     "uuid": "b0e72654-a0f1-49e7-9b2c-283092b7de8d",
                     "description": "Shop for Alice’s recipes",
                     "project": (
-                        "service" if is_service
+                        "" if is_clear or "unlabeled" in command
+                        else "service" if is_service
                         else "snoozed" if is_snoozed
-                        else ("" if "unlabeled" in command else "personal")
+                        else "personal"
                     ),
                     "created": not is_existing,
                     "confirmation": "Added.",
@@ -1619,6 +1624,26 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             unlabeled_result = MCP.run(MCP.WRITE, "add", "--", "unlabeled", key="task", expected=dict)
             existing_result = MCP.run(MCP.WRITE, "add", "--labels", "service", "--", "Existing",
                                       key="task", expected=dict)
+            assigned_result = MCP.run(
+                MCP.WRITE, "modify", "b0e72654-a0f1-49e7-9b2c-283092b7de8d",
+                "--expect-title=Existing", "--project=service",
+                key="task", expected=dict,
+            )
+            cleared_result = MCP.run(
+                MCP.WRITE, "modify", "b0e72654-a0f1-49e7-9b2c-283092b7de8d",
+                "--expect-title=Existing", "--project=clear",
+                key="task", expected=dict,
+            )
+            annotated_result = MCP.run(
+                MCP.WRITE, "modify", "b0e72654-a0f1-49e7-9b2c-283092b7de8d",
+                "--expect-title=Existing", "--annotate", "Call first",
+                key="task", expected=dict,
+            )
+            reopened_result = MCP.run(
+                MCP.WRITE, "reopen", "b0e72654-a0f1-49e7-9b2c-283092b7de8d",
+                "--expect-title=Existing", "--from-status", "completed",
+                key="task", expected=dict,
+            )
             deleted_result = MCP.run(
                 MCP.WRITE, "delete", "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "--expect-title=Existing",
                 key="task", expected=dict,
@@ -1643,12 +1668,16 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(service_result["project_definition_prompt"]["name"], "service")
         self.assertIsNone(unlabeled_result["project_definition_prompt"])
         self.assertIsNone(existing_result["project_definition_prompt"])
+        self.assertEqual(assigned_result["project_definition_prompt"]["name"], "service")
+        self.assertIsNone(cleared_result["project_definition_prompt"])
+        self.assertIsNone(annotated_result["project_definition_prompt"])
+        self.assertIsNone(reopened_result["project_definition_prompt"])
         self.assertIsNone(deleted_result["project_definition_prompt"])
         self.assertIsNone(done_result["project_definition_prompt"])
         self.assertIsNone(linked_result["project_definition_prompt"])
         self.assertIsNone(unlinked_result["project_definition_prompt"])
         meta_calls = [c.args[0][2:] for c in mocked.call_args_list if Path(c.args[0][1]).name == "project_metadata.py"]
-        self.assertEqual(meta_calls, [["pending", "--project", "service"]])
+        self.assertEqual(meta_calls, [["pending", "--project", "service"], ["pending", "--project", "service"]])
 
     def test_on_exit_skill_labels_prunes_deleted_only_labels_and_keeps_completed(self):
         import project_metadata as PM

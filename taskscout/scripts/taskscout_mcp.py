@@ -150,8 +150,12 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         response["project_definition_prompt"] = None
         written_task = response.get("task") or {}
         written_project = written_task.get("project")
+        assigned_project = args[0] == "add" or (
+            args[0] == "modify"
+            and any(arg.startswith("--project=") and arg != "--project=clear" for arg in args[1:])
+        )
         if (
-            args[0] not in {"done", "delete", "link-dependency", "unlink-dependency"}
+            assigned_project
             and written_project
             and written_task.get("created") is not False
             and _needs_project_definition_check(written_project)
@@ -1077,7 +1081,7 @@ def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
 def update_project(
     uuid: UUID,
     expected_title: str,
-    project: Annotated[str, Field(description="Exact existing or new project name, or 'clear'.")],
+    project: Annotated[str, Field(description="Exact existing or new project name (define new ones via save_project_metadata first when auto-labeling is enabled), or 'clear'.")],
 ) -> dict:
     """Set, change, or 'clear' the project on one verified open task (ordinary or iterative). To drop a project from open tasks, query(filter='project:<name>') and clear each."""
     target = project.strip()
