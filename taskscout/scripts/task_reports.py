@@ -245,10 +245,10 @@ def _project_meta(entry):
     return meaning, intention, finish
 
 
-def label_inventory(executable, kind, expression):
+def label_inventory(executable, kind, expression, filters=None):
     if not expression.strip():
         expression = "-DELETED"
-    filters = label_filter(expression)
+    filters = label_filter(expression) if filters is None else filters
     pending = filters == ["+PENDING"]
     include_predefined = filters in (["+PENDING"], ["-DELETED"])
     glossary = read_glossary(glossary_path())
@@ -416,7 +416,10 @@ def upcoming_deadlines(rows, late, zone, today, days):
 
 
 def deadline_report(executable, filters, zone, today, days, include_records=False):
-    rows = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
+    window_end = (today + timedelta(days=days + 2)).isoformat()
+    rows = export_rows(
+        executable, filters, "+PENDING", "-WAITING", "due.any:", f"due.before:{window_end}", "export",
+    )
     late = overdue_rows(executable, filters)
     upcoming = upcoming_deadlines(rows, late, zone, today, days)
     known_titles = {row["uuid"]: row["description"] for row in rows}
@@ -610,11 +613,7 @@ def recent_event(row, zone, start_day, end_day=None):
     return None
 
 
-def recent_report(
-    executable, filters, zone, today, days, limit, include_records=False,
-    search="", start_date=None, end_date=None, event="",
-):
-    search_text = search.strip()
+def _validate_recent_window(today, days, start_date, end_date, event):
     event_filter = (event or "").strip().casefold()
     if event_filter and event_filter not in RECENT_EVENTS:
         raise ValueError(f"event must be one of: {', '.join(RECENT_EVENTS)}.")
@@ -625,6 +624,17 @@ def recent_report(
     start_day = start_bound or (end_day - timedelta(days=days - 1))
     if start_day > end_day:
         raise ValueError("start_date must be on or before end_date.")
+    return event_filter, has_range, start_day, end_day
+
+
+def recent_report(
+    executable, filters, zone, today, days, limit, include_records=False,
+    search="", start_date=None, end_date=None, event="",
+):
+    search_text = search.strip()
+    event_filter, has_range, start_day, end_day = _validate_recent_window(
+        today, days, start_date, end_date, event,
+    )
     effective_days = (end_day - start_day).days + 1 if has_range else days
     prefilter_day = (start_day - timedelta(days=1)).isoformat()
     if event_filter in {"completed", "deleted"}:
@@ -735,11 +745,11 @@ def filter_rows_by_search(rows, search_text):
     return filtered
 
 
-def query_report(executable, expression, zone, limit, include_records=False, search=""):
+def query_report(executable, expression, zone, limit, include_records=False, search="", filters=None):
     search_text = search.strip()
     if not expression.strip():
         expression = OPEN_FILTER
-    filters = label_filter(expression)
+    filters = label_filter(expression) if filters is None else filters
     effective_filters = (
         filters if (not filters or has_status_filter(filters))
         else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
@@ -1473,13 +1483,23 @@ def read_reports(executable, args):
     zone = ZoneInfo(zone_name) if zone_name else None
     now = datetime.now(zone)
     today = now.date()
+    expression = None
+    parsed_filters = None
+    if args.mode == "labels":
+        expression = ("+PENDING" if args.filter is None else args.filter).strip() or "-DELETED"
+        parsed_filters = label_filter(expression)
+    elif args.mode == "query":
+        expression = OPEN_FILTER if (args.filter is None or not args.filter.strip()) else args.filter
+        parsed_filters = label_filter(expression)
+    elif args.mode == "recent":
+        _validate_recent_window(today, args.days, args.start, args.end, args.event)
     sync_before_report(executable, args.no_sync)
     if args.mode == "labels":
-        expression = "+PENDING" if args.filter is None else args.filter
-        return label_inventory(executable, args.kind, expression)
+        return label_inventory(executable, args.kind, expression, filters=parsed_filters)
     if args.mode == "query":
-        expression = OPEN_FILTER if args.filter is None else args.filter
-        return query_report(executable, expression, zone, args.limit, args.task_records, args.search)
+        return query_report(
+            executable, expression, zone, args.limit, args.task_records, args.search, filters=parsed_filters,
+        )
     if args.mode == "inspect":
         return inspect_report(
             executable, zone, target_uuid=args.uuid, title=args.title,

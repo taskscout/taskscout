@@ -19,7 +19,7 @@ from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
     LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary,
-    validate_project_metadata_fields, validate_project_name, validate_tag_name,
+    validate_label_name, validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 from task_dates import display_iteration_rule, display_task_dates
 
@@ -300,6 +300,31 @@ def confirm_project_closeout(name: str, event: str) -> dict:
     return run(PROJECT_METADATA, "closeout", "--", cleaned_name, cleaned_event, key="closeout", expected=dict)
 
 
+def _parse_iso_date(value: str, field_name: str) -> tuple[date | None, str | None]:
+    cleaned = value.strip()
+    if not cleaned:
+        return None, None
+    try:
+        return date.fromisoformat(cleaned), None
+    except ValueError:
+        return None, f"Provide {field_name} as YYYY-MM-DD."
+
+
+def _validate_scope_args(project: str = "", tags: tuple[str, ...] = ()) -> tuple[str, list[str], dict | None]:
+    cleaned_project = ""
+    if project:
+        cleaned_project, error = validate_project_name(project)
+        if error:
+            return "", [], {"status": "error", "message": error}
+    cleaned_tags = []
+    for tag in tags:
+        cleaned_tag, error = validate_tag_name(tag)
+        if error:
+            return "", [], {"status": "error", "message": error}
+        cleaned_tags.append(cleaned_tag)
+    return cleaned_project, cleaned_tags, None
+
+
 @mcp.tool()
 def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = None,
                             until_date: str | None = None) -> dict:
@@ -311,12 +336,10 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
         return {"status": "error", "message": "Choose either a number of days or a date."}
     args = [f"--days={days}"] if days is not None else []
     if until_date is not None:
-        cleaned_until = until_date.strip()
-        try:
-            date.fromisoformat(cleaned_until)
-        except ValueError:
-            return {"status": "error", "message": "Provide until_date as YYYY-MM-DD."}
-        args.append(f"--until-date={cleaned_until}")
+        parsed_until, date_error = _parse_iso_date(until_date, "until_date")
+        if parsed_until is None:
+            return {"status": "error", "message": date_error or "Provide until_date as YYYY-MM-DD."}
+        args.append(f"--until-date={parsed_until.isoformat()}")
     return run(PROJECT_METADATA, "snooze-closeout", *args, "--", cleaned_name, cleaned_event,
                key="closeout", expected=dict)
 
@@ -406,17 +429,28 @@ def recent(
     event: Literal["", "completed", "started", "added", "updated", "deleted"] = "",
 ) -> dict:
     """List recent completions, starts, adds, updates, or deletions in the last N local days (1 for today) or inclusive YYYY-MM-DD start_date/end_date range, with optional event, project, tags, or search. Use this (not history) to check what changed or whether/when a task was done."""
+    cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags)
+    if scope_error is not None:
+        return scope_error
+    start_bound, start_error = _parse_iso_date(start_date, "start_date")
+    if start_error:
+        return {"status": "error", "message": start_error}
+    end_bound, end_error = _parse_iso_date(end_date, "end_date")
+    if end_error:
+        return {"status": "error", "message": end_error}
+    if start_bound is not None and end_bound is not None and start_bound > end_bound:
+        return {"status": "error", "message": "start_date must be on or before end_date."}
     args = ["--days", str(days), "--limit", str(limit)]
-    if project:
-        args.extend(["--project", project])
-    for tag in tags:
+    if cleaned_project:
+        args.extend(["--project", cleaned_project])
+    for tag in cleaned_tags:
         args.extend(["--tag", tag])
     if phrase := search.strip():
         args.append(f"--search={phrase}")
-    if start := start_date.strip():
-        args.append(f"--start-date={start}")
-    if end := end_date.strip():
-        args.append(f"--end-date={end}")
+    if start_bound is not None:
+        args.append(f"--start-date={start_bound.isoformat()}")
+    if end_bound is not None:
+        args.append(f"--end-date={end_bound.isoformat()}")
     if event:
         args.append(f"--event={event}")
     return rendered_report("recent", *args, include_details=include_details)
@@ -431,9 +465,12 @@ def projects(
     include_details: IncludeDetails = False,
 ) -> dict:
     """Summarize open projects (counts, health flags, next action). Pass project for one project's metadata, earliest entry, first-observed date, and completed count, or flagged_only to focus on issues."""
+    cleaned_project, _, scope_error = _validate_scope_args(project)
+    if scope_error is not None:
+        return scope_error
     args = ["--limit", str(limit)]
-    if project:
-        args.extend(["--project", project])
+    if cleaned_project:
+        args.extend(["--project", cleaned_project])
     if stale_days != 30:
         args.extend(["--stale-days", str(stale_days)])
     if flagged_only:
@@ -473,7 +510,10 @@ def dependencies(
     elif phrase := title.strip():
         args.extend(["--title", phrase])
     elif proj := project.strip():
-        args.extend(["--project", proj])
+        cleaned_project, _, scope_error = _validate_scope_args(proj)
+        if scope_error is not None:
+            return scope_error
+        args.extend(["--project", cleaned_project])
     return rendered_report("dependencies", *args, include_details=include_details)
 
 
@@ -488,7 +528,10 @@ def hygiene(
     """Audit open tasks read-only: due soon without scheduled date, scheduled without deadline, unassigned (with project suggestions), stale, and exact duplicates."""
     args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit)]
     if proj := project.strip():
-        args.extend(["--project", proj])
+        cleaned_project, _, scope_error = _validate_scope_args(proj)
+        if scope_error is not None:
+            return scope_error
+        args.extend(["--project", cleaned_project])
     return rendered_report("hygiene", *args, include_details=include_details)
 
 
@@ -594,6 +637,20 @@ def _build_add_args(
 ) -> tuple[list[str] | None, dict | None]:
     if note and not note.strip():
         return None, {"status": "error", "message": "Provide non-empty note text."}
+    if no_auto_labels and labels:
+        return None, {"status": "error", "message": "Choose labels or disable automatic labeling."}
+    if project:
+        project, project_error = validate_project_name(project)
+        if project_error:
+            return None, {"status": "error", "message": project_error}
+    if labels:
+        cleaned_labels = []
+        for raw_label in labels:
+            cleaned_label, label_error = validate_label_name(raw_label, "label")
+            if label_error:
+                return None, {"status": "error", "message": label_error}
+            cleaned_labels.append(cleaned_label)
+        labels = cleaned_labels
     if selection := pending_label_selection(labels, no_auto_labels, project):
         return None, selection
     args = ["--no-auto-labels"] if no_auto_labels else []
@@ -822,7 +879,12 @@ def update_project(
     target = project.strip()
     if not target:
         return {"status": "error", "message": "Provide a project name or 'clear'."}
-    value = "clear" if is_clear_value(target) else target
+    if is_clear_value(target):
+        value = "clear"
+    else:
+        value, error = validate_project_name(target)
+        if error:
+            return {"status": "error", "message": error}
     return _modify_task(uuid, expected_title, f"--project={value}")
 
 

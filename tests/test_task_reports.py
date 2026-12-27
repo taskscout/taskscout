@@ -1714,3 +1714,41 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn("Added and completed today — status: completed · added:", added["reply_to_user"])
         self.assertIn("Added and completed today — status: completed · started:", started["reply_to_user"])
+
+    def test_deadline_report_scopes_exports_and_read_reports_validates_before_sync(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        import task_reports
+
+        export_calls = []
+
+        def fake_export(executable, filters, *command):
+            export_calls.append(command)
+            return []
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            task_reports.deadline_report("task", [], ZoneInfo("America/Boise"), date(2026, 12, 26), 7)
+
+        self.assertEqual(export_calls, [
+            ("+PENDING", "-WAITING", "due.any:", "due.before:2027-01-04", "export"),
+            ("+PENDING", "-WAITING", "+OVERDUE", "export"),
+        ])
+
+        bad_query = SimpleNamespace(
+            mode="query", filter="limit:5", project=None, tag=[], no_sync=False,
+            limit=20, task_records=False, search="",
+        )
+        bad_labels = SimpleNamespace(
+            mode="labels", filter="rc.hooks=off", kind="both", project=None, tag=[], no_sync=False,
+        )
+        bad_recent = SimpleNamespace(
+            mode="recent", project=None, tag=[], no_sync=False,
+            days=7, start=date(2026, 12, 30), end=date(2026, 12, 20), event="",
+        )
+        with mock.patch.object(task_reports, "sync_before_report", side_effect=AssertionError("unexpected sync")):
+            with self.assertRaisesRegex(ValueError, "Unsupported filter term"):
+                task_reports.read_reports("task", bad_query)
+            with self.assertRaisesRegex(ValueError, "Unsupported filter term"):
+                task_reports.read_reports("task", bad_labels)
+            with self.assertRaisesRegex(ValueError, "start_date must be on or before end_date"):
+                task_reports.read_reports("task", bad_recent)

@@ -47,7 +47,8 @@ def is_predefined_project(entry):
     return isinstance(entry, dict) and entry.get("observed") is not True and has_complete_metadata(entry)
 
 
-def _validate_label_name(name, kind):
+def validate_label_name(name, kind):
+    """Normalize and validate a Taskwarrior project, tag, or label name."""
     cleaned = name.strip()
     if not cleaned:
         return "", f"Provide a {kind} name."
@@ -59,12 +60,12 @@ def _validate_label_name(name, kind):
 
 def validate_project_name(name):
     """Normalize and validate a Taskwarrior project name, returning (cleaned, error)."""
-    return _validate_label_name(name, "project")
+    return validate_label_name(name, "project")
 
 
 def validate_tag_name(name):
     """Normalize and validate a Taskwarrior tag name, returning (cleaned, error)."""
-    return _validate_label_name(name, "tag")
+    return validate_label_name(name, "tag")
 
 
 def validate_project_metadata_fields(meaning=None, intention=None, finish_condition=None):

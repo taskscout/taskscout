@@ -2360,4 +2360,40 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         for err in (bad_closeout, empty_event, both_snooze, bad_date):
             self.assertEqual(err["status"], "error")
 
+    def test_upfront_mcp_validation_rejects_invalid_project_labels_and_report_scopes(self):
+        uid = UUID("33333333-3333-4333-8333-333333333399")
+        with (
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+            patch.object(MCP, "pending_label_selection", side_effect=AssertionError("unexpected glossary read")),
+        ):
+            bad_update_proj = MCP.update_project(uid, "Task", "bad project!")
+            bad_add_proj = MCP.add_undated("Task", project="bad project!")
+            bad_add_label = MCP.add_undated("Task", labels=["+bad"])
+            conflict_add = MCP.add_undated("Task", no_auto_labels=True, labels=["home"])
+            bad_recent_proj = MCP.recent(project="bad project!")
+            bad_recent_tag = MCP.recent(tags=("+bad",))
+            bad_recent_date = MCP.recent(start_date="2026-13-01")
+            reversed_recent = MCP.recent(start_date="2026-12-30", end_date="2026-12-20")
+            bad_projects = MCP.projects(project="bad project!")
+            bad_deps = MCP.dependencies(project="bad project!")
+            bad_hygiene = MCP.hygiene(project="bad project!")
+
+        self.assertIn("Invalid project name", bad_update_proj["message"])
+        self.assertIn("Invalid project name", bad_add_proj["message"])
+        self.assertIn("Invalid label name", bad_add_label["message"])
+        self.assertIn("Choose labels or disable automatic labeling", conflict_add["message"])
+        self.assertIn("Invalid project name", bad_recent_proj["message"])
+        self.assertIn("Invalid tag name", bad_recent_tag["message"])
+        self.assertEqual(bad_recent_date["message"], "Provide start_date as YYYY-MM-DD.")
+        self.assertEqual(reversed_recent["message"], "start_date must be on or before end_date.")
+        self.assertIn("Invalid project name", bad_projects["message"])
+        self.assertIn("Invalid project name", bad_deps["message"])
+        self.assertIn("Invalid project name", bad_hygiene["message"])
+        for err in (
+            bad_update_proj, bad_add_proj, bad_add_label, conflict_add,
+            bad_recent_proj, bad_recent_tag, bad_recent_date, reversed_recent,
+            bad_projects, bad_deps, bad_hygiene,
+        ):
+            self.assertEqual(err["status"], "error")
+
 
