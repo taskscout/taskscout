@@ -969,12 +969,6 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
     open_rows = _export_open_rows_sorted(executable)
     open_by_uuid = {row["uuid"]: row for row in open_rows}
     open_titles = {uuid: row["description"] for uuid, row in open_by_uuid.items()}
-    unlocks_by_uuid = {}
-    for row in open_rows:
-        for dep in row.get("depends", ()):
-            unlocks_by_uuid.setdefault(dep, []).append(row)
-    for dependents in unlocks_by_uuid.values():
-        dependents.sort(key=task_sort_key)
     row, unresolved = resolve_task_target(
         executable, open_rows, open_by_uuid, open_titles, zone,
         target_uuid=target_uuid, title=phrase, include_closed=include_closed,
@@ -982,6 +976,11 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
     )
     if unresolved is not None:
         return unresolved
+    unlocks_by_uuid = {}
+    if row["uuid"] in open_by_uuid:
+        # open_rows is already urgency-sorted, so filtered dependents keep task_sort_key order.
+        if dependents := [item for item in open_rows if row["uuid"] in item.get("depends", ())]:
+            unlocks_by_uuid[row["uuid"]] = dependents
     return {
         "found": True,
         "task": inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records, now=now),

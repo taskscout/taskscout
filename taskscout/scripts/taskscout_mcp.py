@@ -151,7 +151,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         written_task = response.get("task") or {}
         written_project = written_task.get("project")
         if (
-            args[0] not in {"delete", "link-dependency", "unlink-dependency"}
+            args[0] not in {"done", "delete", "link-dependency", "unlink-dependency"}
             and written_project
             and written_task.get("created") is not False
             and _needs_project_definition_check(written_project)
@@ -930,8 +930,9 @@ def ensure_recurring_reminder(
     )
     if error is not None:
         return error
+    tz = ZoneInfo(zone)
     if cutoff is not None:
-        cutoff, error = _validate_iteration_rule(rule, ZoneInfo(zone))
+        cutoff, error = _validate_iteration_rule(rule, tz)
         if error is not None:
             return error
     if cutoff is not None and due_dt is not None and cutoff < due_dt:
@@ -939,7 +940,7 @@ def ensure_recurring_reminder(
     if wait_dt is not None and due_dt is not None and wait_dt > due_dt:
         return {"status": "error", "message": "The initial reminder/wait date cannot be after the first deadline."}
     common_args, error = _build_add_args(
-        title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
     if error is not None:
         return error
@@ -964,7 +965,7 @@ def ensure_recurring_reminder(
         rule = response["task"].get("iter") or response["task"]["recur"]
         _append_reply_suffix(
             response,
-            f" Repeats {cadence[recurrence_type]} (`{display_iteration_rule(rule, ZoneInfo(zone))}`).",
+            f" Repeats {cadence[recurrence_type]} (`{display_iteration_rule(rule, tz)}`).",
         )
     return response
 

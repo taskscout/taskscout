@@ -2046,3 +2046,36 @@ class ReportTests(unittest.TestCase):
             f"uuid:{ext_uuid}", "or", f"uuid:{closed_uuid}", ")",
         ]])
         self.assertEqual(overlap_agenda["Due today"][0]["blocked_by"], ["External prereq"])
+
+    def test_inspect_report_by_title_resolves_urgency_ordered_unlocks_and_closed(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        u_target = "71000000-0000-4000-8000-000000000001"
+        u_low = "71000000-0000-4000-8000-000000000002"
+        u_high = "71000000-0000-4000-8000-000000000003"
+        u_closed = "71000000-0000-4000-8000-000000000004"
+        open_rows = [
+            {"uuid": u_target, "description": "Buy stamps", "status": "pending", "urgency": 5.0},
+            {"uuid": u_low, "description": "Send low", "status": "pending", "urgency": 1.0, "depends": [u_target]},
+            {"uuid": u_high, "description": "Send high", "status": "pending", "urgency": 9.0, "depends": [u_target]},
+        ]
+        closed_rows = [
+            {"uuid": u_closed, "description": "Archived receipt", "status": "completed", "end": "20261226T170000Z"},
+        ]
+
+        def fake_export(executable, filters, *command):
+            if task_reports.OPEN_FILTER in command:
+                return list(open_rows)
+            return list(closed_rows)
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            found = task_reports.inspect_report("task", zone, title="Buy stamps")
+            closed = task_reports.inspect_report("task", zone, title="Archived receipt", include_closed=True)
+            missing = task_reports.inspect_report("task", zone, title="Nonexistent")
+
+        self.assertEqual(found["task"]["unlocks"], ["Send high", "Send low"])
+        self.assertTrue(closed["found"])
+        self.assertNotIn("unlocks", closed["task"])
+        self.assertFalse(missing["found"])

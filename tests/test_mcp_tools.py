@@ -1587,7 +1587,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 return real_run(command, **kwargs)
             script = Path(command[1]).name
             if script == "write_task.py":
-                is_service = "service" in command
+                is_service = "service" in command or "done" in command
                 is_snoozed = "snoozed" in command
                 is_existing = "Existing" in command
                 payload = {
@@ -1623,6 +1623,10 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 MCP.WRITE, "delete", "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "--expect-title=Existing",
                 key="task", expected=dict,
             )
+            done_result = MCP.run(
+                MCP.WRITE, "done", "b0e72654-a0f1-49e7-9b2c-283092b7de8d",
+                key="task", expected=dict,
+            )
             linked_result = MCP.run(
                 MCP.WRITE, "link-dependency",
                 "b0e72654-a0f1-49e7-9b2c-283092b7de8d", "11111111-1111-4111-8111-111111111111",
@@ -1640,6 +1644,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIsNone(unlabeled_result["project_definition_prompt"])
         self.assertIsNone(existing_result["project_definition_prompt"])
         self.assertIsNone(deleted_result["project_definition_prompt"])
+        self.assertIsNone(done_result["project_definition_prompt"])
         self.assertIsNone(linked_result["project_definition_prompt"])
         self.assertIsNone(unlinked_result["project_definition_prompt"])
         meta_calls = [c.args[0][2:] for c in mocked.call_args_list if Path(c.args[0][1]).name == "project_metadata.py"]
