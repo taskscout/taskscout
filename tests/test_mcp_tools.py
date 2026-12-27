@@ -3759,5 +3759,38 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("Could not read the private label glossary", corrupt_unscoped_projects["message"])
         self.assertEqual(corrupt_unscoped_projects["reply_to_user"], "TaskScout couldn't generate the report.")
 
+    def test_upfront_unscoped_hygiene_glossary_and_report_integer_bounds(self):
+        labels_file = Path(self.env["TASKSCOUT_LABELS"])
+        labels_file.write_text("{not-json", encoding="utf-8")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            corrupt_hygiene = MCP.hygiene()
+            bad_calls = (
+                MCP.deadlines(days_ahead=True),
+                MCP.deadlines(days_ahead=400),
+                MCP.next_tasks(limit=True),
+                MCP.next_tasks(limit=0),
+                MCP.query(limit=False),
+                MCP.recent(days=True),
+                MCP.recent(days=0),
+                MCP.recent(limit=False),
+                MCP.projects(limit=True),
+                MCP.projects(stale_days=400),
+                MCP.dependencies(limit=True),
+                MCP.hygiene(due_days=True),
+                MCP.hygiene(due_days=91),
+                MCP.hygiene(stale_days=False),
+                MCP.hygiene(limit=0),
+            )
+        self.assertEqual(corrupt_hygiene["status"], "error")
+        self.assertIn("Could not read the private label glossary", corrupt_hygiene["message"])
+        self.assertEqual(corrupt_hygiene["reply_to_user"], "TaskScout couldn't generate the report.")
+        for err in bad_calls:
+            self.assertEqual(err["status"], "error")
+            self.assertIn("must be an integer", err["message"])
+            self.assertEqual(err["reply_to_user"], "TaskScout couldn't generate the report.")
+
 
 

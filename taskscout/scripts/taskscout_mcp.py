@@ -214,7 +214,10 @@ def rendered_report(mode, *args, include_details=False):
     _, tz_error = _local_today()
     if tz_error is not None:
         return _error_response(tz_error, include_reply=True)
-    if mode in {"next", "finish", "weekly", "projects"} or (mode == "agenda" and "--reports" not in args):
+    if (
+        mode in {"next", "finish", "weekly", "projects"}
+        or (mode in {"agenda", "hygiene"} and ("--reports" not in args if mode == "agenda" else "--project" not in args))
+    ):
         _, glossary_error = _read_glossary_or_error(include_reply=True)
         if glossary_error is not None:
             return glossary_error
@@ -238,6 +241,8 @@ def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, in
 @mcp.tool()
 def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0, include_details: IncludeDetails = False) -> dict:
     """Due today (0) or soon (e.g. 7) with a rotating overdue sample. Use overdue for all overdue tasks."""
+    if error := _validate_int_arg(days_ahead, "days_ahead", minimum=0, maximum=365, include_reply=True):
+        return error
     return rendered_report("deadlines", "--days", str(days_ahead), include_details=include_details)
 
 
@@ -246,6 +251,24 @@ def overdue(include_due_today: bool = False, include_details: IncludeDetails = F
     """All overdue tasks, oldest deadline first. Set include_due_today=true for due today and overdue."""
     reports = ["overdue", "due"] if include_due_today else ["overdue"]
     return rendered_report("agenda", "--reports", *reports, include_details=include_details)
+
+
+def _validate_int_arg(
+    value: int, name: str, *, minimum: int = 1, maximum: int | None = None,
+    include_reply: bool = False, message: str | None = None,
+) -> dict | None:
+    """Reject booleans, non-integers, and out-of-range integers before spawning helpers."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < minimum
+        or (maximum is not None and value > maximum)
+    ):
+        if message is None:
+            bound = f"between {minimum} and {maximum}" if maximum is not None else f"at least {minimum}"
+            message = f"{name} must be an integer {bound}."
+        return _error_response(message, include_reply=include_reply)
+    return None
 
 
 def _validate_wip_limit(
@@ -266,6 +289,8 @@ def _wip_args(wip_limit: PositiveInt | Literal["unlimited"] | None) -> list[str]
 def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None,
                include_details: IncludeDetails = False) -> dict:
     """Available next actions with overdue count and WIP status. Pass wip_limit only for a one-off override."""
+    if error := _validate_int_arg(limit, "limit", include_reply=True):
+        return error
     if wip_limit is not None and (error := _validate_wip_limit(wip_limit, include_reply=True)):
         return error
     return rendered_report("next", "--limit", str(limit), *_wip_args(wip_limit), include_details=include_details)
@@ -537,8 +562,8 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
     cleaned_name, error = validate_project_name(name)
     if error:
         return _error_response(error)
-    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
-        return _error_response("Snooze for at least one day.")
+    if error := _validate_int_arg(days, "days", message="Snooze for at least one day."):
+        return error
     _, glossary_error = _read_glossary_or_error()
     if glossary_error is not None:
         return glossary_error
@@ -562,6 +587,8 @@ def query(
     search: SearchText = "",
 ) -> dict:
     """List tasks matching a Taskwarrior filter (e.g. project:home, +fun, +WAITING, +BLOCKED, +ANNOTATED, iter.any: or recur.any:, project:, priority:H, status:completed) and/or search keywords. Defaults to open tasks by urgency; closed tasks sort newest first."""
+    if error := _validate_int_arg(limit, "limit", include_reply=True):
+        return error
     expression = "( +PENDING or +WAITING )" if not filter.strip() else filter
     if error := _validate_filter(expression, include_reply=True):
         return error
@@ -584,6 +611,10 @@ def recent(
     event: Literal["", "completed", "started", "added", "updated", "deleted"] = "",
 ) -> dict:
     """List recent completions, starts, adds, updates, or deletions in the last N local days (1 for today) or inclusive YYYY-MM-DD start_date/end_date range, with optional event, project, tags, or search. Use this (not history) to check what changed or whether/when a task was done."""
+    if error := _validate_int_arg(days, "days", maximum=365, include_reply=True):
+        return error
+    if error := _validate_int_arg(limit, "limit", include_reply=True):
+        return error
     cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags, include_reply=True)
     if scope_error is not None:
         return scope_error
@@ -628,6 +659,10 @@ def projects(
     include_details: IncludeDetails = False,
 ) -> dict:
     """Summarize open projects (counts, health flags, next action). Pass project for one project's metadata, earliest entry, first-observed date, and completed count, or flagged_only to focus on issues."""
+    if error := _validate_int_arg(limit, "limit", include_reply=True):
+        return error
+    if error := _validate_int_arg(stale_days, "stale_days", maximum=365, include_reply=True):
+        return error
     project_args, scope_error = _project_scope_args(project)
     if scope_error is not None:
         return scope_error
@@ -673,6 +708,8 @@ def dependencies(
     include_details: IncludeDetails = False,
 ) -> dict:
     """Analyze open dependency chains: blockers, shortest paths, cycles, and dangling links. Pass uuid or title for one task, or project to scope."""
+    if error := _validate_int_arg(limit, "limit", include_reply=True):
+        return error
     args = ["--limit", str(limit)]
     if uuid is not None:
         args.extend(["--uuid", str(uuid)])
@@ -697,6 +734,12 @@ def hygiene(
     include_details: IncludeDetails = False,
 ) -> dict:
     """Audit open tasks read-only: due soon without scheduled date, scheduled without deadline, unassigned (with project suggestions), stale, and exact duplicates."""
+    if error := _validate_int_arg(due_days, "due_days", minimum=0, maximum=90, include_reply=True):
+        return error
+    if error := _validate_int_arg(stale_days, "stale_days", maximum=365, include_reply=True):
+        return error
+    if error := _validate_int_arg(limit, "limit", include_reply=True):
+        return error
     project_args, scope_error = _project_scope_args(project)
     if scope_error is not None:
         return scope_error
