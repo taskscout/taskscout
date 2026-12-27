@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, time, timedelta, timezone
 import re
+from zoneinfo import ZoneInfo
 
 TASK_TIMESTAMP = "%Y%m%dT%H%M%SZ"
 DAY_HELP = "today, tomorrow, a weekday name, eoy, or YYYY-MM-DD"
@@ -41,6 +42,36 @@ def parse_task_timestamp(value, zone=timezone.utc):
 
 def task_timestamp(local):
     return local.astimezone(timezone.utc).strftime(TASK_TIMESTAMP)
+
+
+def resolve_completion_date(day_text, timezone_name):
+    """Resolve an optional completion date; past dates stamp 23:59:59 local time."""
+    cleaned = (day_text or "").strip()
+    if not cleaned:
+        return None, None, None
+    if not timezone_name:
+        raise ValueError("--timezone is required with --date")
+    zone = ZoneInfo(timezone_name)
+    now = datetime.now(zone)
+    today = now.date()
+    lowered = cleaned.casefold()
+    if lowered == "today":
+        target = today
+    elif lowered == "yesterday":
+        target = today - timedelta(days=1)
+    elif lowered == "tomorrow":
+        target = today + timedelta(days=1)
+    else:
+        try:
+            target = date.fromisoformat(cleaned)
+        except ValueError as error:
+            raise ValueError("Completion date must be today, yesterday, or YYYY-MM-DD.") from error
+    if target > today:
+        raise ValueError("Completion date cannot be in the future.")
+    if target == today:
+        return zone, None, None
+    end_ts = task_timestamp(local_datetime(target.isoformat(), time(23, 59, 59), zone, now))
+    return zone, target, end_ts
 
 
 def verified_timing(row, zone):

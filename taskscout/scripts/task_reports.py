@@ -16,7 +16,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from find_open_tasks import (
     STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, task_sort_key, term_variants,
 )
-from lookup_aliases import LABEL_PATTERN, glossary_path, is_predefined_project, label_filter, read_glossary
+from lookup_aliases import (
+    LABEL_PATTERN, glossary_path, is_predefined_project, label_filter, read_glossary, task_error_detail,
+)
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
 from task_dates import display_iteration_rule, escape_markdown, parse_task_timestamp
 
@@ -97,11 +99,7 @@ def run_task(executable, *args):
         [executable, *args], capture_output=True, text=True, timeout=45, env=env,
     )
     if result.returncode:
-        lines = [
-            line for line in result.stderr.splitlines()
-            if line.strip() and not line.startswith("Configuration override rc.")
-        ]
-        detail = "\n".join(lines).strip() or result.stdout.strip()
+        detail = task_error_detail(result.stderr, result.stdout, "")
         raise RuntimeError(f"Taskwarrior {args[-1]} failed ({result.returncode}). {detail}")
     return result.stdout
 

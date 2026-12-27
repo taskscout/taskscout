@@ -68,6 +68,31 @@ def validate_tag_name(name):
     return validate_label_name(name, "tag")
 
 
+def validate_tag_updates(add_tags=(), remove_tags=(), clear_tags=False, *, require_change=False):
+    """Normalize and validate tag-update lists, returning (add, remove, error)."""
+    cleaned_add = list(dict.fromkeys(tag.strip() for tag in (add_tags or ())))
+    cleaned_remove = list(dict.fromkeys(tag.strip() for tag in (remove_tags or ())))
+    if require_change and not cleaned_add and not cleaned_remove and not clear_tags:
+        return [], [], "Provide add_tags, remove_tags, or clear_tags=true."
+    if clear_tags and cleaned_remove:
+        return [], [], "clear_tags cannot be combined with remove_tags."
+    if overlap := sorted(set(cleaned_add) & set(cleaned_remove)):
+        return [], [], "Cannot both add and remove the same tag(s): " + ", ".join(overlap) + "."
+    invalid = [tag for tag in (*cleaned_add, *cleaned_remove) if not LABEL_PATTERN.fullmatch(tag)]
+    if invalid:
+        return [], [], "Invalid tag name(s) (omit '+' or '-'): " + ", ".join(invalid) + "."
+    return cleaned_add, cleaned_remove, None
+
+
+def task_error_detail(stderr, stdout="", fallback="Taskwarrior command failed."):
+    """Extract clean Taskwarrior error text without config-override chatter."""
+    lines = [
+        line for line in stderr.splitlines()
+        if line.strip() and not line.startswith("Configuration override rc.")
+    ]
+    return "\n".join(lines).strip() or stdout.strip() or fallback
+
+
 def validate_project_metadata_fields(meaning=None, intention=None, finish_condition=None):
     """Validate supplied project metadata fields before querying Taskwarrior."""
     if all(value is None for value in (meaning, intention, finish_condition)):

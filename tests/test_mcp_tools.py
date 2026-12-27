@@ -2416,6 +2416,17 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             blank_expect_rrule = MCP.change_recurrence_interval(uid, " ", "P1D")
             blank_expect_delete = MCP.delete_task(uid, " ")
             blank_expect_reopen = MCP.reopen_task(uid, " ")
+            ws_deps = MCP.dependencies(project="   ")
+            ws_hygiene = MCP.hygiene(project="   ")
+            with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}):
+                bad_add_date = MCP.add_with_details("Task", deadline_date="2026-13-01")
+                bad_add_time = MCP.add_with_details("Task", deadline_date="today", deadline_time="25:00")
+                bad_recur_date = MCP.ensure_recurring_reminder("Water plant", "P1D", "fixed", first_due_date="not-a-date")
+                bad_recur_time = MCP.ensure_recurring_reminder("Water plant", "P1D", "fixed", first_due_time="bad")
+                bad_timing_date = MCP.update_timing(uid, "Task", deadline_date="not-a-date")
+                bad_timing_time = MCP.update_timing(uid, "Task", deadline_date="today", deadline_time="25:00")
+                future_complete = MCP.complete_task(uid, completed_date="2099-01-01")
+                bad_complete_date = MCP.complete_task(uid, completed_date="bad-date")
             with self.assertRaisesRegex(MCP.ToolError, "Invalid project name"):
                 MCP.history(project="bad project!")
             with self.assertRaisesRegex(MCP.ToolError, "Invalid tag name"):
@@ -2457,6 +2468,16 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(blank_alias["message"], "Provide two distinct action phrases.")
         self.assertEqual(blank_iter_recur["message"], "Provide a nonempty iteration rule.")
         self.assertEqual(blank_iter_change["message"], "Provide a nonempty iteration rule.")
+        self.assertIn("Provide a project name", ws_deps["message"])
+        self.assertIn("Provide a project name", ws_hygiene["message"])
+        self.assertEqual(future_complete["message"], "Completion date cannot be in the future.")
+        self.assertIn("YYYY-MM-DD", bad_complete_date["message"])
+        self.assertIn("YYYY-MM-DD", bad_add_date["message"])
+        self.assertIn("hour must be in 0..23", bad_add_time["message"])
+        self.assertIn("YYYY-MM-DD", bad_recur_date["message"])
+        self.assertIn("Invalid isoformat string", bad_recur_time["message"])
+        self.assertIn("YYYY-MM-DD", bad_timing_date["message"])
+        self.assertIn("hour must be in 0..23", bad_timing_time["message"])
         for err in (
             blank_expect_timing, blank_expect_modify, blank_expect_rtype,
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
@@ -2465,7 +2486,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         for err in (
             bad_update_proj, bad_add_proj, bad_add_label, conflict_add,
             bad_recent_proj, bad_recent_tag, bad_recent_date, reversed_recent,
-            bad_projects, bad_deps, bad_hygiene,
+            bad_projects, bad_deps, bad_hygiene, ws_deps, ws_hygiene,
             blank_add, done_add, multiline_add, blank_recur, done_rename,
             self_link, self_unlink, bad_weekly_wait, bad_weekly_someday,
             bad_query_filter, bad_query_quote, bad_labels_filter,
@@ -2473,6 +2494,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             same_alias, blank_alias, blank_iter_recur, blank_iter_change,
             blank_expect_timing, blank_expect_modify, blank_expect_rtype,
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
+            bad_add_date, bad_add_time, bad_recur_date, bad_recur_time,
+            bad_timing_date, bad_timing_time, future_complete, bad_complete_date,
         ):
             self.assertEqual(err["status"], "error")
 

@@ -1,6 +1,6 @@
 """Expose TaskScout reports and verified writes to OpenCode."""
 
-from datetime import date
+from datetime import date, datetime, time
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -18,10 +18,13 @@ from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
-    LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, label_filter, read_glossary,
-    validate_label_name, validate_project_metadata_fields, validate_project_name, validate_tag_name, words,
+    glossary_path, has_complete_metadata, is_clear_value, label_filter, read_glossary,
+    validate_label_name, validate_project_metadata_fields, validate_project_name, validate_tag_name,
+    validate_tag_updates, words,
 )
-from task_dates import display_iteration_rule, display_task_dates
+from task_dates import (
+    display_iteration_rule, display_task_dates, local_datetime, resolve_completion_date,
+)
 from task_titles import validate_write_title
 
 mcp = FastMCP("taskscout", instructions=(
@@ -555,8 +558,8 @@ def dependencies(
                 "reply_to_user": "TaskScout couldn't generate the report.",
             }
         args.extend(["--title", phrase])
-    elif proj := project.strip():
-        cleaned_project, _, scope_error = _validate_scope_args(proj)
+    elif project:
+        cleaned_project, _, scope_error = _validate_scope_args(project)
         if scope_error is not None:
             return scope_error
         args.extend(["--project", cleaned_project])
@@ -573,8 +576,8 @@ def hygiene(
 ) -> dict:
     """Audit open tasks read-only: due soon without scheduled date, scheduled without deadline, unassigned (with project suggestions), stale, and exact duplicates."""
     args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit)]
-    if proj := project.strip():
-        cleaned_project, _, scope_error = _validate_scope_args(proj)
+    if project:
+        cleaned_project, _, scope_error = _validate_scope_args(project)
         if scope_error is not None:
             return scope_error
         args.extend(["--project", cleaned_project])
@@ -670,6 +673,24 @@ def pending_label_selection(labels, no_auto_labels, project=""):
 def _validate_clock_pairs(*pairs: tuple[str, str]) -> dict | None:
     if any(clock and not day for day, clock in pairs):
         return {"status": "error", "message": "A clock time needs a corresponding date."}
+    return None
+
+
+def _validate_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> dict | None:
+    """Validate supplied date and local time strings before spawning write_task.py."""
+    if not any(day or clock for day, clock, _ in entries):
+        return None
+    try:
+        zone = ZoneInfo(zone_name) if zone_name else None
+        now = datetime.now(zone) if zone else None
+        for day, clock, default_clock in entries:
+            parsed_clock = time.fromisoformat(clock) if clock else default_clock
+            if day:
+                local_datetime(day, parsed_clock, zone, now)
+            elif parsed_clock.tzinfo or parsed_clock.microsecond:
+                raise ValueError("time must be local with whole seconds")
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        return {"status": "error", "message": str(error)}
     return None
 
 
@@ -794,17 +815,23 @@ def ensure_recurring_reminder(
     """
     if not iter.strip():
         return {"status": "error", "message": "Provide a nonempty iteration rule."}
+    if title_error := _validate_title(title):
+        return title_error
     if error := _validate_clock_pairs((reminder_date, reminder_time)):
+        return error
+    zone, error = _require_timezone("TASKSCOUT_TIMEZONE is required for the first deadline.")
+    if error is not None:
+        return error
+    due_date = first_due_date or reminder_date or "today"
+    if error := _validate_timing_inputs(
+        zone, (due_date, first_due_time, time(23, 59, 59)), (reminder_date, reminder_time, time.min),
+    ):
         return error
     common_args, error = _build_add_args(
         title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
     if error is not None:
         return error
-    zone, error = _require_timezone("TASKSCOUT_TIMEZONE is required for the first deadline.")
-    if error is not None:
-        return error
-    due_date = first_due_date or reminder_date or "today"
     args = [
         f"--iter={iter}", "--repeat-type", recurrence_type,
         "--due", due_date, "--timezone", zone,
@@ -884,6 +911,13 @@ def add_with_details(
         )
         if error is not None:
             return error
+        if error := _validate_timing_inputs(
+            zone,
+            (deadline_date, deadline_time, time(23, 59, 59)),
+            (reminder_date, reminder_time, time.min),
+            (scheduled_date, scheduled_time, time.min),
+        ):
+            return error
         args.extend(["--timezone", zone])
     extra = []
     for flag, value in (
@@ -929,6 +963,12 @@ def update_timing(
     if any(day and not is_clear_value(day) for _, day, _ in dates):
         zone, error = _require_timezone("TaskScout's local server time zone is not configured.")
         if error is not None:
+            return error
+        if error := _validate_timing_inputs(
+            zone,
+            *((day, clock, time(23, 59, 59) if flag == "--due" else time.min)
+              for flag, day, clock in dates if day and not is_clear_value(day)),
+        ):
             return error
         args.extend(["--timezone", zone])
     for flag, day, clock in dates:
@@ -985,21 +1025,15 @@ def update_tags(
     clear_tags: Annotated[bool, Field(description="Remove all existing tags before add_tags.")] = False,
 ) -> dict:
     """Add, remove, or clear tags on one verified open task (ordinary or iterative)."""
-    cleaned_add = [tag.strip() for tag in (add_tags or ())]
-    cleaned_remove = [tag.strip() for tag in (remove_tags or ())]
-    if not cleaned_add and not cleaned_remove and not clear_tags:
-        return {"status": "error", "message": "Provide add_tags, remove_tags, or clear_tags=true."}
-    if clear_tags and cleaned_remove:
-        return {"status": "error", "message": "clear_tags cannot be combined with remove_tags."}
-    if overlap := sorted(set(cleaned_add) & set(cleaned_remove)):
-        return {"status": "error", "message": "Cannot both add and remove the same tag(s): " + ", ".join(overlap) + "."}
-    invalid = [tag for tag in (*cleaned_add, *cleaned_remove) if not LABEL_PATTERN.fullmatch(tag)]
-    if invalid:
-        return {"status": "error", "message": "Invalid tag name(s) (omit '+' or '-'): " + ", ".join(invalid) + "."}
+    cleaned_add, cleaned_remove, tag_error = validate_tag_updates(
+        add_tags, remove_tags, clear_tags, require_change=True,
+    )
+    if tag_error:
+        return {"status": "error", "message": tag_error}
     args = ["--clear-tags"] if clear_tags else []
-    for tag in dict.fromkeys(cleaned_add):
+    for tag in cleaned_add:
         args.extend(["--add-tag", tag])
-    for tag in dict.fromkeys(cleaned_remove):
+    for tag in cleaned_remove:
         args.extend(["--remove-tag", tag])
     return _modify_task(uuid, expected_title, *args)
 
@@ -1094,6 +1128,10 @@ def complete_task(
         )
         if error is not None:
             return error
+        try:
+            resolve_completion_date(day, zone)
+        except (ValueError, ZoneInfoNotFoundError) as error:
+            return {"status": "error", "message": str(error)}
         args.extend(["--date", day, "--timezone", zone])
     response = run(WRITE, *args, key="task", expected=dict)
     if response["status"] == "ok" and (task := response.get("task")):

@@ -17,11 +17,12 @@ from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import (
-    LABEL_PATTERN, alias_key, alias_map, defined_projects, glossary_path, is_clear_value, read_glossary, words,
+    LABEL_PATTERN, alias_key, alias_map, defined_projects, glossary_path, is_clear_value,
+    read_glossary, task_error_detail, validate_tag_updates, words,
 )
 from task_dates import (
     DAY_HELP, confirmation, display_iteration_rule, escape_markdown, local_datetime,
-    parse_task_timestamp, task_timestamp, task_title_in_prose, verified_timing,
+    parse_task_timestamp, resolve_completion_date, task_timestamp, task_title_in_prose, verified_timing,
 )
 from task_titles import validate_write_title
 
@@ -31,11 +32,7 @@ OPEN = {"pending", "waiting", "iterative"}
 
 def _task_detail(result, fallback="Taskwarrior command failed."):
     """Extract clean Taskwarrior error text without config-override chatter."""
-    lines = [
-        line for line in result.stderr.splitlines()
-        if line.strip() and not line.startswith("Configuration override rc.")
-    ]
-    return "\n".join(lines).strip() or result.stdout.strip() or fallback
+    return task_error_detail(result.stderr, result.stdout, fallback)
 
 
 def task(*args, capture=False, input_data=None):
@@ -317,36 +314,6 @@ def _require_known_project(name, glossary, rows=None):
     )
 
 
-def resolve_completion_date(day_text, timezone_name):
-    """Resolve an optional completion date; past dates stamp 23:59:59 local time."""
-    cleaned = (day_text or "").strip()
-    if not cleaned:
-        return None, None, None
-    if not timezone_name:
-        raise ValueError("--timezone is required with --date")
-    zone = ZoneInfo(timezone_name)
-    now = datetime.now(zone)
-    today = now.date()
-    lowered = cleaned.casefold()
-    if lowered == "today":
-        target = today
-    elif lowered == "yesterday":
-        target = today - timedelta(days=1)
-    elif lowered == "tomorrow":
-        target = today + timedelta(days=1)
-    else:
-        try:
-            target = date.fromisoformat(cleaned)
-        except ValueError as error:
-            raise ValueError("Completion date must be today, yesterday, or YYYY-MM-DD.") from error
-    if target > today:
-        raise ValueError("Completion date cannot be in the future.")
-    if target == today:
-        return zone, None, None
-    end_ts = task_timestamp(local_datetime(target.isoformat(), time(23, 59, 59), zone, now))
-    return zone, target, end_ts
-
-
 def task_notes(row):
     return [item.get("description", "") for item in row.get("annotations", ()) if isinstance(item, dict)]
 
@@ -490,15 +457,11 @@ def main(stack):
         if not annotate_note:
             parser.error("--annotate requires non-empty text")
     if args.operation == "modify":
-        add_tags = list(dict.fromkeys(tag.strip() for tag in args.add_tag))
-        remove_tags = list(dict.fromkeys(tag.strip() for tag in args.remove_tag))
-        invalid_tags = [tag for tag in (*add_tags, *remove_tags) if not LABEL_PATTERN.fullmatch(tag)]
-        if invalid_tags:
-            parser.error("invalid tag name(s): " + ", ".join(invalid_tags))
-        if args.clear_tags and remove_tags:
-            parser.error("--clear-tags cannot be combined with --remove-tag")
-        if overlap := sorted(set(add_tags) & set(remove_tags)):
-            parser.error("cannot both add and remove tag(s): " + ", ".join(overlap))
+        add_tags, remove_tags, tag_error = validate_tag_updates(
+            args.add_tag, args.remove_tag, args.clear_tags,
+        )
+        if tag_error:
+            parser.error(tag_error)
         has_tag_change = bool(add_tags or remove_tags or args.clear_tags)
         if args.denotate is not None:
             denotate_note = args.denotate.strip()
