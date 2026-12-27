@@ -1022,3 +1022,51 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(len(open_calls), 1)
         self.assertEqual(report["Overdue"]["tasks"][0]["blocked_by"], ["Prerequisite task"])
         self.assertEqual(report["Due today"][0]["blocked_by"], ["Prerequisite task"])
+
+        open_calls.clear()
+
+        def fake_export_with_pending_prereq(executable, filters, *command):
+            if command == (task_reports.OPEN_FILTER, "export"):
+                open_calls.append(command)
+                return [prereq_row, late_row, due_row]
+            if "+OVERDUE" in command:
+                return [late_row]
+            return [prereq_row, late_row, due_row]
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export_with_pending_prereq):
+            in_band = task_reports.deadline_report(
+                "task", [], ZoneInfo("America/Boise"), date(2026, 12, 26), 1,
+            )
+        self.assertEqual(open_calls, [])
+        self.assertEqual(in_band["Overdue"]["tasks"][0]["blocked_by"], ["Prerequisite task"])
+        self.assertEqual(in_band["Due today"][0]["blocked_by"], ["Prerequisite task"])
+
+    def test_project_closeouts_scopes_exports_to_finite_projects(self):
+        from unittest import mock
+        import task_reports
+
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({
+            "projects": {
+                "alpha": {"intention": "finite", "meaning": "Alpha", "finish_condition": "Shipped"},
+                "beta": {"intention": "finite", "meaning": "Beta", "finish_condition": "Done"},
+                "ongoing": {"intention": "perpetual", "meaning": "Forever"},
+            },
+        }), encoding="utf-8")
+        export_calls = []
+
+        def fake_export(executable, filters, *command):
+            export_calls.append(filters)
+            if "rc.context=none" not in filters:
+                return [{"project": "alpha", "status": "completed", "uuid": "a" * 32, "end": "20261225T120000Z"}]
+            return [{"project": "alpha", "status": "completed", "uuid": "a" * 32, "end": "20261225T120000Z"}]
+
+        with mock.patch.dict(os.environ, {"TASKSCOUT_LABELS": self.env["TASKSCOUT_LABELS"]}), \
+             mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            prompts = task_reports.project_closeouts("task", [], ZoneInfo("America/Boise"), date(2026, 12, 26))
+
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(prompts[0]["project"], "alpha")
+        self.assertEqual(export_calls, [
+            ["rc.hooks=off", "(", "project.is:alpha", "or", "project.is:beta", ")"],
+            ["rc.hooks=off", "rc.context=none", "(", "project.is:alpha", ")"],
+        ])

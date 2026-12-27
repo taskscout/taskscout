@@ -129,20 +129,25 @@ def export_rows(executable, filters, *command):
     return json.loads(run_task(executable, "rc.json.array=on", *filters, *command))
 
 
-def export_by_uuids(executable, uuids, *extra_filters):
-    """Export Taskwarrior records for a sequence of UUIDs in bounded batches."""
-    if not uuids:
+def _export_by_field(executable, field, values, *extra_filters):
+    """Export Taskwarrior records matching any value of a field in bounded batches."""
+    ordered = sorted(set(values))
+    if not ordered:
         return []
     rows = []
-    ordered = sorted(set(uuids))
     for i in range(0, len(ordered), 50):
         or_tokens = []
-        for j, uid in enumerate(ordered[i:i + 50]):
+        for j, value in enumerate(ordered[i:i + 50]):
             if j:
                 or_tokens.append("or")
-            or_tokens.append(f"uuid:{uid}")
-        rows.extend(export_rows(executable, ["rc.context=none", *extra_filters, "(", *or_tokens, ")"], "export"))
+            or_tokens.append(f"{field}:{value}")
+        rows.extend(export_rows(executable, [*extra_filters, "(", *or_tokens, ")"], "export"))
     return rows
+
+
+def export_by_uuids(executable, uuids, *extra_filters):
+    """Export Taskwarrior records for a sequence of UUIDs in bounded batches."""
+    return _export_by_field(executable, "uuid", uuids, "rc.context=none", *extra_filters)
 
 
 def _split_filter_tokens(expression):
@@ -352,7 +357,7 @@ def agenda_record(row, zone, dependencies=None):
     return task_details(row, zone, dependencies or {}, include_uuid=True)
 
 
-def overdue_summary(executable, late, zone, today, include_records=False, compact=False, open_titles_cache=None):
+def overdue_summary(executable, late, zone, today, include_records=False, compact=False, open_titles_cache=None, known_titles=None):
     cutoff = today - timedelta(days=1)
     recent, older = [], []
     for row in late:
@@ -362,7 +367,7 @@ def overdue_summary(executable, late, zone, today, include_records=False, compac
     recent.sort(key=lambda row: (-local_timestamp(row["due"], zone).timestamp(), *task_sort_key(row)))
     selected = recent[:cap]
     selected.extend(rotating_overdue(older, today, cap - len(selected)))
-    dependencies = dependency_titles(executable, selected, open_titles_cache)
+    dependencies = dependency_titles(executable, selected, open_titles_cache, known_titles=known_titles)
     return {
         "count": len(late),
         "tasks": [agenda_record(row, zone, dependencies) if include_records else
@@ -384,11 +389,15 @@ def deadline_report(executable, filters, zone, today, days, include_records=Fals
     rows = export_rows(executable, filters, "+PENDING", "-WAITING", "export")
     late = overdue_rows(executable, filters)
     upcoming = upcoming_deadlines(rows, late, zone, today, days)
+    known_titles = {row["uuid"]: row["description"] for row in rows}
     open_titles_cache = {}
-    dependencies = dependency_titles(executable, upcoming, open_titles_cache)
+    dependencies = dependency_titles(executable, upcoming, open_titles_cache, known_titles=known_titles)
     report = {
         "Due today": [],
-        "Overdue": overdue_summary(executable, late, zone, today, include_records, open_titles_cache=open_titles_cache),
+        "Overdue": overdue_summary(
+            executable, late, zone, today, include_records,
+            open_titles_cache=open_titles_cache, known_titles=known_titles,
+        ),
     }
     if days:
         report["Upcoming deadlines"] = []
@@ -406,13 +415,13 @@ def project_closeouts(executable, filters, zone, today):
     }
     if not finite:
         return []
-    scoped = export_rows(executable, ["rc.hooks=off", *filters], "export")
+    scoped = _export_by_field(executable, "project.is", finite, "rc.hooks=off", *filters)
     finite.intersection_update(row.get("project") for row in scoped)
     if not finite:
         return []
 
     # Check the whole exact project, including tasks hidden by tags or context.
-    rows = export_rows(executable, ["rc.hooks=off", "rc.context=none"], "export")
+    rows = _export_by_field(executable, "project.is", finite, "rc.hooks=off", "rc.context=none")
     projects = {}
     for row in rows:
         name = row.get("project")
