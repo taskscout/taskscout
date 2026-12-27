@@ -1070,3 +1070,81 @@ class ReportTests(unittest.TestCase):
             ["rc.hooks=off", "(", "project.is:alpha", "or", "project.is:beta", ")"],
             ["rc.hooks=off", "rc.context=none", "(", "project.is:alpha", ")"],
         ])
+
+    def test_dependency_titles_scopes_single_shot_lookups_and_reuses_known_open_rows(self):
+        from unittest import mock
+        import task_reports
+
+        local_prereq = "11111111-1111-4111-8111-111111111111"
+        external_prereq = "22222222-2222-4222-8222-222222222222"
+        task_uuid = "33333333-3333-4333-8333-333333333333"
+        local_row = {
+            "uuid": local_prereq,
+            "description": "Local blocker",
+            "status": "pending",
+            "project": "home",
+            "entry": "20261226T120000Z",
+            "start": "20261226T120100Z",
+            "urgency": 4.0,
+        }
+        blocked_row = {
+            "uuid": task_uuid,
+            "description": "Blocked task",
+            "status": "pending",
+            "project": "home",
+            "entry": "20261226T120500Z",
+            "start": "20261226T120600Z",
+            "depends": [local_prereq, external_prereq],
+            "urgency": 2.0,
+        }
+        external_row = {"uuid": external_prereq, "description": "External blocker", "status": "pending"}
+        zone = ZoneInfo("America/Boise")
+        now = datetime(2026, 12, 26, 18, 0, tzinfo=timezone.utc)
+
+        # query_report reuses open rows already fetched by the query even when search filters them out,
+        # and fetches only missing external blocker UUIDs instead of exporting the full open database.
+        calls = []
+
+        def fake_query_export(executable, filters, *command):
+            calls.append((filters, command))
+            if f"uuid:{external_prereq}" in filters:
+                return [external_row]
+            return [local_row, blocked_row]
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_query_export):
+            queried = task_reports.query_report("task", "project:home", zone, 10, search="Blocked")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][0], ["rc.context=none", task_reports.OPEN_FILTER, "(", f"uuid:{external_prereq}", ")"])
+        self.assertEqual(queried["tasks"][0]["blocked_by"], ["Local blocker", "External blocker"])
+
+        # recent_report reuses known open rows without exporting external blockers when all blockers are present.
+        calls.clear()
+        only_local = {**blocked_row, "depends": [local_prereq]}
+
+        def fake_recent_export(executable, filters, *command):
+            calls.append((filters, command))
+            return [local_row, only_local]
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_recent_export):
+            recent = task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 10, search="Blocked")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(recent["sections"]["Started"][0]["blocked_by"], ["Local blocker"])
+
+        # finish_report reuses active rows and scopes any non-active blocker lookup by UUID.
+        calls.clear()
+
+        def fake_finish_export(executable, filters, *command):
+            calls.append((filters, command))
+            if "+ACTIVE" in command:
+                return [blocked_row]
+            if f"uuid:{external_prereq}" in filters:
+                return [external_row]
+            if f"uuid:{local_prereq}" in filters:
+                return [local_row]
+            return []
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_finish_export):
+            finished = task_reports.finish_report("task", [], [], [local_row, blocked_row], zone, now, None)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][0], ["rc.context=none", task_reports.OPEN_FILTER, "(", f"uuid:{external_prereq}", ")"])
+        self.assertEqual(finished["tasks"][1]["blocked_by"], ["Local blocker", "External blocker"])

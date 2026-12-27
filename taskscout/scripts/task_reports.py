@@ -34,6 +34,7 @@ REPORTS = {
 
 
 OPEN_FILTER = "( +PENDING or +WAITING )"
+OPEN_STATUSES = frozenset({"pending", "waiting", "iterative"})
 ROTATION_SIZE = 3
 AGENDA_CAPS = {"scheduled": 3, "active": 4, "next": 3}
 ROTATION_EPOCH = date(1970, 1, 1)
@@ -346,10 +347,14 @@ def dependency_titles(executable, rows, open_titles_cache=None, known_titles=Non
         return known_titles or {}
     if open_titles_cache is not None and "titles" in open_titles_cache:
         return open_titles_cache["titles"]
+    if open_titles_cache is None:
+        titles = dict(known_titles or {})
+        open_rows = export_by_uuids(executable, needed, OPEN_FILTER)
+        titles.update({row["uuid"]: row["description"] for row in open_rows})
+        return titles
     open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
     titles = {row["uuid"]: row["description"] for row in open_rows}
-    if open_titles_cache is not None:
-        open_titles_cache["titles"] = titles
+    open_titles_cache["titles"] = titles
     return titles
 
 
@@ -498,7 +503,9 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit, i
     if rows:
         ready = export_rows(executable, filters, "+ACTIVE", "+READY", *action_filters, "export")
         ready_ids = {row["uuid"] for row in ready}
-    dependencies = dependency_titles(executable, rows)
+    dependencies = dependency_titles(
+        executable, rows, known_titles={row["uuid"]: row["description"] for row in rows},
+    )
     tasks = []
     for row in sorted(rows, key=lambda row: (row["start"], row["uuid"])):
         started = local_timestamp(row["start"], zone)
@@ -560,6 +567,7 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
         "(", f"entry.after:{prefilter_day}", "or", f"modified.after:{prefilter_day}",
         "or", f"start.after:{prefilter_day}", "or", f"end.after:{prefilter_day}", ")", "export",
     )
+    known_titles = {row["uuid"]: row["description"] for row in rows if row.get("status") in OPEN_STATUSES}
     rows = filter_rows_by_search(rows, search_text)
     events = []
     for row in rows:
@@ -568,7 +576,7 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
             events.append((heading, field, local, row))
     events.sort(key=lambda item: (-item[2].timestamp(), item[3]["description"].casefold(), item[3]["uuid"]))
     selected = events[:limit]
-    dependencies = dependency_titles(executable, [row for _, _, _, row in selected])
+    dependencies = dependency_titles(executable, [row for _, _, _, row in selected], known_titles=known_titles)
     grouped = {heading: [] for heading in RECENT_SECTIONS}
     for heading, field, local, row in selected:
         details = task_details(row, zone, dependencies, include_records)
@@ -643,10 +651,11 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
     filters = label_filter(expression)
     effective_filters = filters if has_status_filter(filters) else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
     rows = export_rows(executable, ["rc.context=none", *effective_filters], "export")
+    known_titles = {row["uuid"]: row["description"] for row in rows if row.get("status") in OPEN_STATUSES}
     rows = filter_rows_by_search(rows, search_text)
     rows.sort(key=task_sort_key)
     selected = rows[:limit]
-    dependencies = dependency_titles(executable, selected)
+    dependencies = dependency_titles(executable, selected, known_titles=known_titles)
     result = {
         "filter": expression,
         "count": len(rows),
@@ -679,7 +688,7 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     scoped_project = _scoped_project(filters)
     if scoped_project:
         all_rows = export_rows(executable, ["rc.context=none", *filters], "export")
-        open_rows = [row for row in all_rows if row.get("status") in {"pending", "waiting", "iterative"}]
+        open_rows = [row for row in all_rows if row.get("status") in OPEN_STATUSES]
     else:
         all_rows = []
         open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
