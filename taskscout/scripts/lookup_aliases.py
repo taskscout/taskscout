@@ -180,33 +180,45 @@ def label_filter(expression):
         raise ValueError("Provide a Taskwarrior filter, such as +PENDING or +COMPLETED end.after:sow.")
     normalized = []
     depth = 0
+    expect_operand = True
     for token in tokens:
         if token == "(":
             depth += 1
             normalized.append(token)
+            expect_operand = True
             continue
         if token == ")":
             if depth == 0:
                 raise ValueError("Unmatched ')' in Taskwarrior filter.")
             if normalized and normalized[-1] == "(":
                 raise ValueError("Empty parentheses in Taskwarrior filter.")
+            if expect_operand:
+                raise ValueError("Misplaced boolean operator in Taskwarrior filter.")
             depth -= 1
             normalized.append(token)
+            expect_operand = False
             continue
         if token.lower() in {"and", "or", "xor"}:
+            if expect_operand:
+                raise ValueError("Misplaced boolean operator in Taskwarrior filter.")
             normalized.append(token.lower())
+            expect_operand = True
             continue
         if re.fullmatch(r"[+-][\w.-]+", token):
             normalized.append(token)
+            expect_operand = False
             continue
         field = token.partition(":")[0].casefold()
         if (re.fullmatch(r"[a-zA-Z][\w.-]*:[^\r\n]*", token)
                 and field not in {"rc", "limit"} and not field.startswith("rc.")):
             normalized.append(token)
+            expect_operand = False
             continue
         raise ValueError(f"Unsupported filter term {token!r}. Use tags or field:value filters.")
     if depth:
         raise ValueError("Unclosed '(' in Taskwarrior filter.")
+    if expect_operand:
+        raise ValueError("Misplaced boolean operator in Taskwarrior filter.")
     return normalized
 
 

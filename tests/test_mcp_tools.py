@@ -3730,5 +3730,34 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                     self.assertIn("WIP limit", result["message"])
                     self.assertEqual(result["reply_to_user"], "TaskScout couldn't generate the report.")
 
+    def test_upfront_unscoped_projects_glossary_boolean_filters_and_bool_snooze(self):
+        from lookup_aliases import label_filter
+
+        self.assertEqual(label_filter("( +PENDING or +WAITING )"), ["(", "+PENDING", "or", "+WAITING", ")"])
+        self.assertEqual(label_filter("+PENDING +WAITING"), ["+PENDING", "+WAITING"])
+        self.assertEqual(label_filter("( +PENDING ) ( +WAITING )"), ["(", "+PENDING", ")", "(", "+WAITING", ")"])
+
+        labels_file = Path(self.env["TASKSCOUT_LABELS"])
+        labels_file.write_text("{not-json", encoding="utf-8")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            corrupt_unscoped_projects = MCP.projects()
+            for bad_expr in ("or +PENDING", "+PENDING or", "+PENDING and or +WAITING", "( and +PENDING )", "( +PENDING or )"):
+                for err in (MCP.query(filter=bad_expr), MCP.list_labels(filter=bad_expr)):
+                    self.assertEqual(err["status"], "error")
+                    self.assertIn("Misplaced boolean operator", err["message"])
+                    self.assertEqual(err["reply_to_user"], "TaskScout couldn't generate the report.")
+            for bool_days in (True, False):
+                meta_err = MCP.snooze_project_metadata("home", days=bool_days)
+                closeout_err = MCP.snooze_project_closeout("home", "ev", days=bool_days)
+                for err in (meta_err, closeout_err):
+                    self.assertEqual(err["status"], "error")
+                    self.assertEqual(err["message"], "Snooze for at least one day.")
+        self.assertEqual(corrupt_unscoped_projects["status"], "error")
+        self.assertIn("Could not read the private label glossary", corrupt_unscoped_projects["message"])
+        self.assertEqual(corrupt_unscoped_projects["reply_to_user"], "TaskScout couldn't generate the report.")
+
 
 

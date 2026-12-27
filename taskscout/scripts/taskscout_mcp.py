@@ -214,11 +214,7 @@ def rendered_report(mode, *args, include_details=False):
     _, tz_error = _local_today()
     if tz_error is not None:
         return _error_response(tz_error, include_reply=True)
-    if (
-        mode in {"next", "finish", "weekly"}
-        or (mode == "agenda" and "--reports" not in args)
-        or (mode == "projects" and "--project" in args)
-    ):
+    if mode in {"next", "finish", "weekly", "projects"} or (mode == "agenda" and "--reports" not in args):
         _, glossary_error = _read_glossary_or_error(include_reply=True)
         if glossary_error is not None:
             return glossary_error
@@ -541,7 +537,7 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
     cleaned_name, error = validate_project_name(name)
     if error:
         return _error_response(error)
-    if days < 1:
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
         return _error_response("Snooze for at least one day.")
     _, glossary_error = _read_glossary_or_error()
     if glossary_error is not None:

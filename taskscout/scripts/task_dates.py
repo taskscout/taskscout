@@ -111,6 +111,8 @@ def resolve_snooze_until(days=None, until_date=None, today=None):
     """Resolve and validate a closeout snooze target date."""
     if days is not None and until_date is not None:
         raise ValueError("Choose either a number of days or a date.")
+    if days is not None and (isinstance(days, bool) or not isinstance(days, int)):
+        raise ValueError("Snooze for at least one day.")
     if today is None:
         today = datetime.now(configured_timezone()).date()
     if until_date is not None:
