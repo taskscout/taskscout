@@ -3307,6 +3307,50 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(payload["due_local"], "2099-01-15T00:00:00-07:00")
         self.assertEqual(payload["confirmation"], "Found existing fixed reminder *Pay rent* — due: 2099-01-15.")
 
+    def test_closeout_upfront_glossary_validation_and_reopen_includes_local_due(self):
+        import io
+        import write_task as WT
+
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({
+            "projects": {
+                "ongoing": {"meaning": "Ongoing", "intention": "perpetual"},
+                "doneproj": {
+                    "meaning": "Finished",
+                    "intention": "finite",
+                    "finish_condition": "Shipped",
+                    "closeout_confirmed": "2026-12-26T00:00:00Z/abc",
+                },
+            },
+        }), encoding="utf-8")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            missing = MCP.confirm_project_closeout("unknown", "2026-12-26T00:00:00Z/abc")
+            perpetual = MCP.snooze_project_closeout("ongoing", "2026-12-26T00:00:00Z/abc")
+            confirmed = MCP.snooze_project_closeout("doneproj", "2026-12-26T00:00:00Z/abc")
+        self.assertEqual(missing, {"status": "error", "message": "That project closeout is no longer current."})
+        self.assertEqual(perpetual, {"status": "error", "message": "That project closeout is no longer current."})
+        self.assertEqual(confirmed, {"status": "error", "message": "That project closeout is already confirmed."})
+
+        task_uuid = "11111111-1111-4111-8111-111111111199"
+        completed = {"uuid": task_uuid, "description": "File taxes", "status": "completed", "due": "20990416T055959Z"}
+        reopened = {"uuid": task_uuid, "description": "File taxes", "status": "pending", "due": "20990416T055959Z"}
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(WT, "run_checked"),
+            patch.object(WT, "write"),
+            patch.object(WT, "record", side_effect=[completed, reopened]),
+            patch("sys.argv", ["write_task.py", "reopen", task_uuid, "--expect-title", "File taxes"]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            with WT.ExitStack() as stack:
+                WT.main(stack)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["due_local"], "2099-04-15T23:59:59-06:00")
+        self.assertEqual(payload["confirmation"], "Reopened *File taxes* — due: 2099-04-15.")
+
+
 
 
 

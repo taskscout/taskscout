@@ -838,7 +838,13 @@ def main(stack):
             row = record(task_uuid)
             if row["status"] != "pending" or row.get("end"):
                 raise ValueError("Reopening could not be verified after sync.")
-            print_verified(row, "Reopened")
+            zone = configured_timezone("TASKSCOUT_TIMEZONE", "TZ")
+            reopen_date_only = (
+                ("due_local",)
+                if zone is not None and row.get("due") and parse_task_timestamp(row["due"], zone).time() == time(23, 59, 59)
+                else ()
+            )
+            print_verified(row, "Reopened", zone, date_only=reopen_date_only)
             return
         if args.operation == "delete":
             if before["status"] != "deleted":

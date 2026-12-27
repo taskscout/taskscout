@@ -359,11 +359,27 @@ def _validate_closeout_args(name: str, event: str) -> tuple[str, str, dict | Non
     return cleaned_name, cleaned_event, None
 
 
+def _validate_closeout_glossary(name: str, event: str, *, snooze: bool = False) -> dict | None:
+    """Reject stale or already-confirmed project closeouts from the local glossary upfront."""
+    glossary, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
+    projects = glossary.get("projects")
+    entry = projects.get(name, {}) if isinstance(projects, dict) else {}
+    if not isinstance(entry, dict) or entry.get("intention") != "finite" or not (entry.get("finish_condition") or "").strip():
+        return _error_response("That project closeout is no longer current.")
+    if snooze and entry.get("closeout_confirmed") == event:
+        return _error_response("That project closeout is already confirmed.")
+    return None
+
+
 @mcp.tool()
 def confirm_project_closeout(name: str, event: str) -> dict:
     """Record the user's confirmation that a reported finite project reached its finish condition."""
     cleaned_name, cleaned_event, error = _validate_closeout_args(name, event)
     if error is not None:
+        return error
+    if error := _validate_closeout_glossary(cleaned_name, cleaned_event):
         return error
     return run(PROJECT_METADATA, "closeout", "--", cleaned_name, cleaned_event, key="closeout", expected=dict)
 
@@ -417,6 +433,8 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
         except (ValueError, ZoneInfoNotFoundError) as error:
             return _error_response(str(error))
         args.append(f"--days={days}" if days is not None else f"--until-date={resume.isoformat()}")
+    if error := _validate_closeout_glossary(cleaned_name, cleaned_event, snooze=True):
+        return error
     return run(PROJECT_METADATA, "snooze-closeout", *args, "--", cleaned_name, cleaned_event,
                key="closeout", expected=dict)
 
@@ -963,7 +981,7 @@ def ensure_recurring_reminder(
     if error is not None:
         return error
     tz = ZoneInfo(zone)
-    if cutoff is not None:
+    if cutoff is not None and "Z" not in rule.upper():
         cutoff, error = _validate_iteration_rule(rule, tz)
         if error is not None:
             return error
