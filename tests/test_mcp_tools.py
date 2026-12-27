@@ -3685,4 +3685,50 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 TR.run_task("task", "sync")
         self.assertEqual(str(ctx.exception), "Taskwarrior sync failed (1).")
 
+    def test_history_clean_errors_and_upfront_wip_override_validation(self):
+        import task_history as TH
+
+        failed_history = subprocess.CompletedProcess(
+            ["task"], 1, stdout="",
+            stderr="Configuration override rc.verbose=footnote\nHistory disabled.\n",
+        )
+        chatter_only = subprocess.CompletedProcess(
+            ["task"], 1, stdout="",
+            stderr="Configuration override rc.verbose=footnote\n",
+        )
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(TH.subprocess, "run", return_value=failed_history) as mocked,
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                TH.native_history("task", [])
+        self.assertEqual(str(ctx.exception), "Taskwarrior history.daily failed. History disabled.")
+        self.assertEqual(mocked.call_args.kwargs["env"]["TZ"], "America/Boise")
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(TH.subprocess, "run", return_value=chatter_only),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                TH.native_history("task", [])
+        self.assertEqual(str(ctx.exception), "Taskwarrior history.daily failed.")
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", return_value=chatter_only),
+        ):
+            clean_run_err = MCP.run(MCP.PROJECT_METADATA, "pending", key="definitions", expected=dict)
+        self.assertEqual(clean_run_err, {"status": "error", "message": "TaskScout command failed."})
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            for bad in (0, True, "bad"):
+                for result in (MCP.next_tasks(wip_limit=bad), MCP.finish_tasks(wip_limit=bad)):
+                    self.assertEqual(result["status"], "error")
+                    self.assertIn("WIP limit", result["message"])
+                    self.assertEqual(result["reply_to_user"], "TaskScout couldn't generate the report.")
+
+
 

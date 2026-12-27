@@ -19,8 +19,9 @@ from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
     glossary_path, has_complete_metadata, is_clear_value, label_filter, project_prompt_suppressed,
-    read_glossary, resolve_alias, validate_label_name, validate_project_metadata_fields,
-    validate_project_name, validate_tag_name, validate_tag_updates, words,
+    read_glossary, resolve_alias, task_error_detail, validate_label_name,
+    validate_project_metadata_fields, validate_project_name, validate_tag_name,
+    validate_tag_updates, words,
 )
 from project_metadata import merged_project_metadata
 from task_dates import (
@@ -135,8 +136,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
             capture_output=True, text=True, timeout=180,
         )
         if result.returncode:
-            detail = result.stderr.strip() or result.stdout.strip()
-            return _error_response(detail or "TaskScout command failed.")
+            return _error_response(task_error_detail(result.stderr, result.stdout, "TaskScout command failed."))
         data = json.loads(result.stdout)
         data = display_task_dates(data, zone)
         if not isinstance(data, expected):
@@ -252,6 +252,15 @@ def overdue(include_due_today: bool = False, include_details: IncludeDetails = F
     return rendered_report("agenda", "--reports", *reports, include_details=include_details)
 
 
+def _validate_wip_limit(
+    limit: PositiveInt | Literal["unlimited"], *, include_reply: bool = False,
+) -> dict | None:
+    """Validate an explicit WIP limit before spawning a helper subprocess."""
+    if isinstance(limit, bool) or (limit != "unlimited" and (not isinstance(limit, int) or limit < 1)):
+        return _error_response("Choose a positive integer or unlimited for the WIP limit.", include_reply=include_reply)
+    return None
+
+
 def _wip_args(wip_limit: PositiveInt | Literal["unlimited"] | None) -> list[str]:
     """Return CLI arguments for an explicit WIP limit override."""
     return ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
@@ -261,14 +270,16 @@ def _wip_args(wip_limit: PositiveInt | Literal["unlimited"] | None) -> list[str]
 def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None,
                include_details: IncludeDetails = False) -> dict:
     """Available next actions with overdue count and WIP status. Pass wip_limit only for a one-off override."""
+    if wip_limit is not None and (error := _validate_wip_limit(wip_limit, include_reply=True)):
+        return error
     return rendered_report("next", "--limit", str(limit), *_wip_args(wip_limit), include_details=include_details)
 
 
 @mcp.tool()
 def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
     """Save the user's chosen advisory WIP limit (positive int or 'unlimited') across chats."""
-    if isinstance(limit, bool) or (limit != "unlimited" and (not isinstance(limit, int) or limit < 1)):
-        return _error_response("Choose a positive integer or unlimited for the WIP limit.")
+    if error := _validate_wip_limit(limit):
+        return error
     _, glossary_error = _read_glossary_or_error()
     if glossary_error is not None:
         return glossary_error
@@ -282,6 +293,8 @@ def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
 def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None,
                  include_details: IncludeDetails = False) -> dict:
     """For 'What should I finish?', list started tasks, age, blockers, and suggested action."""
+    if wip_limit is not None and (error := _validate_wip_limit(wip_limit, include_reply=True)):
+        return error
     return rendered_report("finish", *_wip_args(wip_limit), include_details=include_details)
 
 
