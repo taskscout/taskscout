@@ -214,6 +214,14 @@ def rendered_report(mode, *args, include_details=False):
     _, tz_error = _local_today()
     if tz_error is not None:
         return _error_response(tz_error, include_reply=True)
+    if (
+        mode in {"next", "finish", "weekly"}
+        or (mode == "agenda" and "--reports" not in args)
+        or (mode == "projects" and "--project" in args)
+    ):
+        _, glossary_error = _read_glossary_or_error(include_reply=True)
+        if glossary_error is not None:
+            return glossary_error
     details = ["--task-records"] if include_details else []
     response = run(SCRIPTS / "task_reports.py", mode, "--render-report", *args, *details,
                    key="report", expected=dict)
@@ -693,6 +701,9 @@ def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str 
     expression = filter.strip() or "-DELETED"
     if error := _validate_filter(expression, include_reply=True):
         return error
+    _, glossary_error = _read_glossary_or_error(include_reply=True)
+    if glossary_error is not None:
+        return glossary_error
     return _run_with_reply(
         SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={expression}",
         key="inventory", report_error=True,
@@ -736,11 +747,11 @@ def save_tag_meaning(
     return response
 
 
-def _read_glossary_or_error() -> tuple[dict | None, dict | None]:
+def _read_glossary_or_error(*, include_reply: bool = False) -> tuple[dict | None, dict | None]:
     try:
         return read_glossary(glossary_path()), None
     except (OSError, ValueError):
-        return None, _error_response("Could not read the private label glossary.")
+        return None, _error_response("Could not read the private label glossary.", include_reply=include_reply)
 
 
 @mcp.tool(name="labels")

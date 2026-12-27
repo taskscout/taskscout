@@ -271,6 +271,8 @@ def match_tasks(tasks, query):
     phrase = words(query)
     if not phrase:
         raise ValueError("phrase must contain at least one word or number")
+    if not tasks:
+        return []
     titles = [(task, unicodedata.normalize("NFC", task["description"])) for task in tasks]
     matches = [task for task, title in titles if contains(words(title), phrase)]
     aliases = alias_map({})

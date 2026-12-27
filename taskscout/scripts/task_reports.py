@@ -739,6 +739,8 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     else:
         all_rows = []
         open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
+    if not open_rows and not scoped_project:
+        return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
     glossary_projects = read_glossary(glossary_path()).get("projects", {})
     if not isinstance(glossary_projects, dict):
         glossary_projects = {}

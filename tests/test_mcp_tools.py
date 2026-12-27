@@ -3490,6 +3490,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             corrupt_add_project = MCP.add_undated("Buy stamps", project="home")
             corrupt_update_project = MCP.update_project(uid, dash_title, "home")
             corrupt_wip = MCP.set_wip_limit(3)
+            corrupt_agenda = MCP.agenda()
+            corrupt_next = MCP.next_tasks()
+            corrupt_finish = MCP.finish_tasks()
+            corrupt_review = MCP.weekly_review()
+            corrupt_labels = MCP.list_labels()
+            corrupt_projects = MCP.projects(project="home")
             bad_wip_zero = MCP.set_wip_limit(0)
             bad_wip_bool = MCP.set_wip_limit(True)
             bad_wip_text = MCP.set_wip_limit("bad")
@@ -3499,6 +3505,13 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         ):
             self.assertEqual(response["status"], "error")
             self.assertIn("Could not read the private label glossary", response["message"])
+        for response in (
+            corrupt_agenda, corrupt_next, corrupt_finish,
+            corrupt_review, corrupt_labels, corrupt_projects,
+        ):
+            self.assertEqual(response["status"], "error")
+            self.assertIn("Could not read the private label glossary", response["message"])
+            self.assertEqual(response["reply_to_user"], "TaskScout couldn't generate the report.")
         for response in (bad_wip_zero, bad_wip_bool, bad_wip_text):
             self.assertEqual(response["status"], "error")
             self.assertIn("WIP limit", response["message"])
@@ -3517,9 +3530,20 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(conflict_alias["status"], "error")
         self.assertIn("different action", conflict_alias["message"])
 
+        from datetime import date
+        from zoneinfo import ZoneInfo
+        import find_open_tasks as FIND_OPEN
         import task_reports as REPORTS
         with patch.object(REPORTS, "load_aliases", side_effect=AssertionError("unexpected glossary read")):
             self.assertEqual(REPORTS.filter_rows_by_search([], "milk"), [])
+        with (
+            patch.object(REPORTS, "export_rows", return_value=[]),
+            patch.object(REPORTS, "read_glossary", side_effect=AssertionError("unexpected glossary read")),
+        ):
+            empty_projects = REPORTS.projects_report("task", [], ZoneInfo("America/Boise"), date(2026, 12, 27))
+        self.assertEqual(empty_projects["count"], 0)
+        with patch.object(FIND_OPEN, "load_aliases", side_effect=AssertionError("unexpected glossary read")):
+            self.assertEqual(FIND_OPEN.match_tasks([], "buy milk"), [])
         filtered = REPORTS.filter_rows_by_search(
             [{"description": "Buy milk", "project": None, "tags": None, "annotations": [{"description": None}]}],
             "milk",
