@@ -2569,10 +2569,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         p1 = next(r["uuid"] for r in rows if r["description"] == "First prerequisite")
         p2 = next(r["uuid"] for r in rows if r["description"] == "Second prerequisite")
         self.run_command("task", "add", f"depends:{p1}", "--", "Unblocked by first")
+        self.run_command("task", "add", f"depends:{p1}", "--", "Also unblocked by first")
         self.run_command("task", "add", f"depends:{p1},{p2}", "--", "Needs both prerequisites")
         self.run_command("task", "add", f"depends:{p2}", "--", "Unrelated blocked task")
         rows = json.loads(self.run_command("task", "export"))
         u_one = next(r["uuid"] for r in rows if r["description"] == "Unblocked by first")
+        u_two = next(r["uuid"] for r in rows if r["description"] == "Also unblocked by first")
         u_both = next(r["uuid"] for r in rows if r["description"] == "Needs both prerequisites")
 
         calls = []
@@ -2593,12 +2595,15 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 WRITE.main(stack)
 
         result = json.loads(out.getvalue())
-        self.assertEqual(result["unblocked"], ["Unblocked by first"])
+        self.assertEqual(result["unblocked"], ["Unblocked by first", "Also unblocked by first"])
         self.assertNotIn(("+BLOCKED",), calls)
         self.assertIn(("+BLOCKED", f"depends.contains:{p1}"), calls)
         post_blocked = [c for c in calls if len(c) > 2 and c[:2] == ("+BLOCKED", "(")]
         self.assertEqual(len(post_blocked), 1)
-        self.assertEqual(set(post_blocked[0][2:-1]) - {"or"}, {f"uuid:{u_one}", f"uuid:{u_both}"})
+        self.assertEqual(set(post_blocked[0][2:-1]) - {"or"}, {f"uuid:{u_one}", f"uuid:{u_two}", f"uuid:{u_both}"})
+        unblocked_exports = [c for c in calls if c and c[0] == "("]
+        self.assertEqual(len(unblocked_exports), 1)
+        self.assertEqual(set(unblocked_exports[0][1:-1]) - {"or"}, {f"uuid:{u_one}", f"uuid:{u_two}"})
 
     def test_write_task_validates_iter_before_sync(self):
         from contextlib import ExitStack
@@ -2654,6 +2659,46 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 call(SCRIPTS / "task_reports.py", "labels", "--kind", "tags", "--filter=+PENDING", key="inventory"),
             ],
         )
+
+    def test_upfront_auto_labeling_checks_avoid_subprocesses(self):
+        import project_metadata as PM
+
+        labels_file = Path(self.env["TASKSCOUT_LABELS"])
+        labels_file.write_text(json.dumps({"auto_labeling": False}), encoding="utf-8")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+            patch.object(PM, "task_rows", side_effect=AssertionError("unexpected Taskwarrior export")),
+        ):
+            disabled_add = MCP.add_undated("Buy stamps", labels=["home"])
+            disabled_tag = MCP.save_tag_meaning("fun", "Recreation", True)
+            self.assertIsNone(MCP.pending_label_selection([], False))
+            self.assertIsNone(MCP.pending_label_selection(None, False))
+            with self.assertRaisesRegex(ValueError, "Automatic labeling is disabled"):
+                PM.save_tag_meaning("fun", "Recreation", inferred=True)
+
+            labels_file.write_text("{not-json", encoding="utf-8")
+            corrupt_add = MCP.add_undated("Buy stamps", labels=["home"])
+            corrupt_tag = MCP.save_tag_meaning("fun", "Recreation", True)
+            self.assertIsNone(MCP.pending_label_selection([], False))
+
+        self.assertEqual(disabled_add["status"], "error")
+        self.assertIn("Judgment-based labeling is disabled", disabled_add["message"])
+        self.assertEqual(disabled_tag["status"], "error")
+        self.assertIn("Automatic labeling is disabled", disabled_tag["message"])
+        self.assertEqual(corrupt_add["status"], "error")
+        self.assertIn("Could not read the private label glossary", corrupt_add["message"])
+        self.assertEqual(corrupt_tag["status"], "error")
+        self.assertIn("Could not read the private label glossary", corrupt_tag["message"])
+
+        labels_file.write_text(json.dumps({"auto_labeling": False}), encoding="utf-8")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP, "run", return_value={"status": "ok", "task": {"uuid": "33333333-3333-4333-8333-333333333399"}, "reply_to_user": "Added.", "reply_to_user_bullet": "- Added."}) as mock_run,
+        ):
+            empty_labels_add = MCP.add_undated("Buy stamps", labels=[])
+        self.assertEqual(empty_labels_add["status"], "ok")
+        mock_run.assert_called_once()
 
 
 

@@ -60,6 +60,12 @@ def export(*filters):
     return json.loads(result.stdout)
 
 
+def _uuid_or_filter(uuids):
+    """Return Taskwarrior OR-filter tokens matching any of the supplied UUIDs."""
+    tokens = [token for uid in uuids for token in ("or", f"uuid:{uid}")][1:]
+    return ["(", *tokens, ")"]
+
+
 def record(task_uuid):
     matches = export(task_uuid)
     if len(matches) != 1:
@@ -751,15 +757,20 @@ def main(stack):
                     **{k: successor[k] for k in ("due", "wait", "scheduled") if successor.get(k)},
                 }
             if dependents:
-                uuid_filter = [token for dep in dependents for token in ("or", f"uuid:{dep['uuid']}")][1:]
-                still_blocked = {task["uuid"] for task in export("+BLOCKED", "(", *uuid_filter, ")")}
+                dep_filter = _uuid_or_filter(dep["uuid"] for dep in dependents)
+                still_blocked = {task["uuid"] for task in export("+BLOCKED", *dep_filter)}
+                unblocked_ids = [dep["uuid"] for dep in dependents if dep["uuid"] not in still_blocked]
+                if unblocked_ids:
+                    open_by_uuid = {
+                        task["uuid"]: task["description"]
+                        for task in export(*_uuid_or_filter(unblocked_ids))
+                        if task["status"] in OPEN
+                    }
+                    row["unblocked"] = [open_by_uuid[uid] for uid in unblocked_ids if uid in open_by_uuid]
+                else:
+                    row["unblocked"] = []
             else:
-                still_blocked = set()
-            row["unblocked"] = [
-                current["description"] for dependent in dependents
-                if dependent["uuid"] not in still_blocked
-                and (current := record(dependent["uuid"]))["status"] in OPEN
-            ]
+                row["unblocked"] = []
             labels = [f"completed: {backdated_day.isoformat()}"] if backdated_day else ()
             print_verified(row, "Completed", zone, extra_labels=labels)
             return

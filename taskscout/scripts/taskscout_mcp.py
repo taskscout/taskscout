@@ -625,6 +625,12 @@ def save_tag_meaning(
     cleaned_meaning = meaning.strip()
     if not cleaned_meaning:
         return {"status": "error", "message": "Provide a tag name and a meaning."}
+    if inferred:
+        glossary, glossary_error = _read_glossary_or_error()
+        if glossary_error is not None:
+            return glossary_error
+        if glossary.get("auto_labeling") is not True:
+            return {"status": "error", "message": "Automatic labeling is disabled in the private glossary."}
     args = ["--inferred"] if inferred else []
     response = run(PROJECT_METADATA, "save-tag", *args, "--", cleaned_name, cleaned_meaning,
                    key="tag", expected=dict)
@@ -633,13 +639,19 @@ def save_tag_meaning(
     return response
 
 
+def _read_glossary_or_error() -> tuple[dict | None, dict | None]:
+    try:
+        return read_glossary(glossary_path()), None
+    except (OSError, ValueError):
+        return None, {"status": "error", "message": "Could not read the private label glossary."}
+
+
 @mcp.tool(name="labels")
 def label_choices() -> dict:
     """Read consent and existing label meanings before choosing labels for a new task."""
-    try:
-        glossary = read_glossary(glossary_path())
-    except (OSError, ValueError):
-        return {"status": "error", "message": "Could not read the private label glossary."}
+    glossary, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
 
     enabled = glossary.get("auto_labeling") is True
     choices = {"status": "ok", "enabled": enabled}
@@ -661,8 +673,13 @@ def pending_label_selection(labels, no_auto_labels, project=""):
     if no_auto_labels:
         return None
     choices = label_choices()
+    if choices.get("status") == "error":
+        return choices if labels else None
     if not choices.get("enabled"):
-        return None
+        return (
+            {"status": "error", "message": "Judgment-based labeling is disabled in the private glossary."}
+            if labels else None
+        )
     projects = {entry["name"] for entry in choices.get("projects", [])}
     if project:
         if labels is None or not (set(labels) & projects) - {project}:

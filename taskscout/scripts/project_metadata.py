@@ -159,6 +159,8 @@ def save_tag_meaning(name, meaning, *, inferred=False):
         raise ValueError(name_error)
     if not meaning:
         raise ValueError("Provide a tag name and a meaning.")
+    if inferred and read_glossary(glossary_path()).get("auto_labeling") is not True:
+        raise ValueError("Automatic labeling is disabled in the private glossary.")
     if not any(
         row.get("status") != "deleted" and cleaned_name in row.get("tags", ())
         for row in task_rows(f"+{cleaned_name}", "-DELETED")
