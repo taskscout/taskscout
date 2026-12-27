@@ -1840,6 +1840,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertIn("omit for 'perpetual'", finish_meta.description.casefold())
         with patch.object(MCP, "run") as mocked_run:
             bad_empty = MCP.save_project_metadata("service")
+            bad_name = MCP.save_project_metadata("bad name", "Meaning", "perpetual")
+            bad_delete = MCP.delete_project_metadata("bad name")
             bad_perpetual = MCP.save_project_metadata(
                 "service", "Helping tasks", "perpetual", "No overall completion",
             )
@@ -1847,6 +1849,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             bad_meaning = MCP.save_project_metadata("service", "   ", "perpetual")
         mocked_run.assert_not_called()
         self.assertEqual(bad_empty["status"], "error")
+        self.assertEqual(bad_name["status"], "error")
+        self.assertEqual(bad_delete["status"], "error")
         self.assertEqual(bad_perpetual["status"], "error")
         self.assertEqual(bad_finite["status"], "error")
         self.assertEqual(bad_meaning["status"], "error")
@@ -1994,3 +1998,36 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.run_command(sys.executable, hook, "--refresh")
         pruned = json.loads(glossary_path.read_text(encoding="utf-8"))
         self.assertNotIn("sec.locksport", pruned["projects"])
+
+    def test_predefined_project_visibility_and_delete_metadata(self):
+        meta = (sys.executable, str(SCRIPTS / "project_metadata.py"))
+        self.run_command(*meta, "save", "sec.locksoprt", "Locksport typo", "perpetual")
+        self.run_command("task", "add", "project:activeproj", "--", "Active task")
+        self.run_command("task", "add", "project:doneproj", "--", "Completed task")
+        self.run_command("task", "project:doneproj", "done")
+        glossary_path = Path(self.env["TASKSCOUT_LABELS"])
+        glossary = json.loads(glossary_path.read_text(encoding="utf-8"))
+        glossary["projects"]["doneproj"] = {
+            "meaning": "Finished work",
+            "intention": "perpetual",
+            "observed": True,
+        }
+        glossary_path.write_text(json.dumps(glossary), encoding="utf-8")
+
+        with patch.dict(os.environ, self.env):
+            pending_labels = MCP.list_labels(kind="projects")
+        self.assertEqual(pending_labels["status"], "ok")
+        names = [item["name"] for item in pending_labels["inventory"]["projects"]]
+        self.assertEqual(names, ["activeproj", "sec.locksoprt"])
+        self.assertIn("- `sec.locksoprt` — 0 pending · perpetual · Locksport typo", pending_labels["reply_to_user"])
+
+        with patch.dict(os.environ, self.env):
+            blocked = MCP.delete_project_metadata("activeproj")
+            missing = MCP.delete_project_metadata("nonexistent")
+            removed = MCP.delete_project_metadata("sec.locksoprt")
+        self.assertEqual(blocked["status"], "error")
+        self.assertIn("non-deleted tasks", blocked["message"])
+        self.assertEqual(missing["status"], "error")
+        self.assertEqual(removed["status"], "ok")
+        self.assertEqual(removed["reply_to_user"], "Deleted saved metadata for `sec.locksoprt`.")
+        self.assertNotIn("sec.locksoprt", json.loads(glossary_path.read_text(encoding="utf-8"))["projects"])

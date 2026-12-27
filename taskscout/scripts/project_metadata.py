@@ -11,8 +11,8 @@ import subprocess
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import (
-    LABEL_PATTERN, edit_glossary, glossary_path, has_complete_metadata, read_glossary,
-    validate_project_metadata_fields,
+    edit_glossary, glossary_path, has_complete_metadata, read_glossary,
+    validate_project_metadata_fields, validate_project_name,
 )
 
 
@@ -90,11 +90,9 @@ def resolve_finish_condition(condition, today=None):
 
 
 def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_days=None):
-    name = name.strip()
-    if not name:
-        raise ValueError("Provide a project name.")
-    if not LABEL_PATTERN.fullmatch(name):
-        raise ValueError(f"Invalid project name: {name}.")
+    name, name_error = validate_project_name(name)
+    if name_error:
+        raise ValueError(name_error)
     if snooze_days is not None and snooze_days < 1:
         raise ValueError("Snooze for at least one day.")
     if snooze_days is None:
@@ -133,6 +131,23 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
         else:
             entry["prompt_after"] = (datetime.now(timezone.utc) + timedelta(days=snooze_days)).timestamp()
     return {"name": name, **entry}
+
+
+def delete(name):
+    name, name_error = validate_project_name(name)
+    if name_error:
+        raise ValueError(name_error)
+    if any(
+        row.get("project") == name and row.get("status") != "deleted"
+        for row in task_rows("project.is:" + name)
+    ):
+        raise ValueError(f"Project {name!r} still has non-deleted tasks. Clear or move them first.")
+    with edit_glossary() as glossary:
+        projects = glossary.get("projects")
+        if not isinstance(projects, dict) or name not in projects:
+            raise ValueError(f"No saved metadata for project {name!r}.")
+        del projects[name]
+    return {"name": name, "deleted": True, "reply_to_user": f"Deleted saved metadata for `{name}`."}
 
 
 def save_tag_meaning(name, meaning, *, inferred=False):
@@ -223,6 +238,8 @@ def main():
     snooze = commands.add_parser("snooze")
     snooze.add_argument("name")
     snooze.add_argument("--days", type=int, default=7)
+    delete_cmd = commands.add_parser("delete")
+    delete_cmd.add_argument("name")
     args = parser.parse_args()
     try:
         if args.command == "pending":
@@ -245,6 +262,8 @@ def main():
             result = update_closeout(args.name, args.event)
         elif args.command == "snooze-closeout":
             result = update_closeout(args.name, args.event, snooze=True, days=args.days, until=args.until)
+        elif args.command == "delete":
+            result = delete(args.name)
         else:
             result = update(args.name, snooze_days=args.days)
     except (OSError, ValueError, OverflowError, subprocess.SubprocessError, ZoneInfoNotFoundError) as error:

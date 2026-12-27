@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from find_open_tasks import (
     STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, task_sort_key, term_variants,
 )
-from lookup_aliases import LABEL_PATTERN, glossary_path, read_glossary
+from lookup_aliases import LABEL_PATTERN, glossary_path, is_predefined_project, read_glossary
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
 from task_dates import TASK_TIMESTAMP, display_iteration_rule, escape_markdown
 
@@ -261,9 +261,12 @@ def label_inventory(executable, kind, expression):
         entries = glossary.get(group, {})
         if not isinstance(entries, dict):
             entries = {}
+        names = set(counts[group])
+        if pending and group == "projects":
+            names.update(name for name, entry in entries.items() if is_predefined_project(entry))
         labels = []
         bullets = []
-        for name in sorted(counts[group], key=lambda name: (name.casefold(), name)):
+        for name in sorted(names, key=lambda name: (name.casefold(), name)):
             entry = entries.get(name)
             count = counts[group][name]
             data = {"name": name, "count": count}

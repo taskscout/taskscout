@@ -42,6 +42,21 @@ def has_complete_metadata(entry):
     return intention == "finite" and isinstance(finish, str) and bool(finish.strip())
 
 
+def is_predefined_project(entry):
+    """Return whether a project entry has complete metadata and no observed tasks."""
+    return isinstance(entry, dict) and entry.get("observed") is not True and has_complete_metadata(entry)
+
+
+def validate_project_name(name):
+    """Normalize and validate a Taskwarrior project name, returning (cleaned, error)."""
+    cleaned = name.strip()
+    if not cleaned:
+        return "", "Provide a project name."
+    if not LABEL_PATTERN.fullmatch(cleaned):
+        return "", f"Invalid project name: {cleaned}."
+    return cleaned, None
+
+
 def validate_project_metadata_fields(meaning=None, intention=None, finish_condition=None):
     """Validate supplied project metadata fields before querying Taskwarrior."""
     if all(value is None for value in (meaning, intention, finish_condition)):

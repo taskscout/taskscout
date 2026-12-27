@@ -19,7 +19,7 @@ from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
     CLEAR_VALUES, LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary,
-    validate_project_metadata_fields,
+    validate_project_metadata_fields, validate_project_name,
 )
 from task_dates import display_iteration_rule, display_task_dates
 
@@ -313,6 +313,9 @@ def save_project_metadata(
 
     May define a brand-new full project name (no parent metadata needed) before adding its first task. Supply finish_condition only when intention is finite (omit for perpetual); clarify whether 'ongoing' has an endpoint. For short corrections, pass changed fields (and resolve project name via prior turn). Render reply_to_user as Markdown.
     """
+    cleaned_name, name_error = validate_project_name(name)
+    if name_error:
+        return {"status": "error", "message": name_error}
     if error := validate_project_metadata_fields(meaning, intention, finish_condition):
         return {"status": "error", "message": error}
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
@@ -320,9 +323,20 @@ def save_project_metadata(
         args.append(f"--intention={intention}")
     fields = [] if meaning is None else [meaning]
     return _run_with_reply(
-        PROJECT_METADATA, "save", *args, "--", name, *fields,
+        PROJECT_METADATA, "save", *args, "--", cleaned_name, *fields,
         key="definition",
     )
+
+
+@mcp.tool()
+def delete_project_metadata(
+    name: Annotated[str, Field(min_length=1, description="Exact unused project name to remove.")],
+) -> dict:
+    """Delete saved metadata for an unused project (no non-deleted tasks). Render reply_to_user as Markdown."""
+    cleaned_name, error = validate_project_name(name)
+    if error:
+        return {"status": "error", "message": error}
+    return _run_with_reply(PROJECT_METADATA, "delete", "--", cleaned_name, key="definition")
 
 
 @mcp.tool()
