@@ -36,7 +36,8 @@ OPEN_FILTER = "( +PENDING or +WAITING )"
 OPEN_STATUSES = frozenset({"pending", "waiting", "iterative"})
 CLOSED_STATUSES = frozenset({"completed", "deleted"})
 ROTATION_SIZE = 3
-AGENDA_CAPS = {"scheduled": 3, "active": 4, "next": 3}
+AGENDA_NEXT_CAP = 3
+AGENDA_MAX_BULLETS = 9
 ROTATION_EPOCH = date(1970, 1, 1)
 SUGGESTED_WIP_LIMIT = 3
 
@@ -1484,7 +1485,9 @@ def read_reports(executable, args):
         )
     if args.mode == "deadlines":
         return deadline_report(executable, filters, zone, today, args.days, args.task_records)
-    choice = configured_wip_choice(args.wip_limit) if args.mode in ("weekly", "finish", "next") else None
+    choice = configured_wip_choice(args.wip_limit) if (
+        args.mode in ("weekly", "finish", "next") or (args.mode == "agenda" and args.reports is None)
+    ) else None
     wip_limit = choice if isinstance(choice, int) else None
     if args.mode == "weekly":
         return weekly_review(executable, filters, args, zone, today, choice)
@@ -1529,17 +1532,39 @@ def read_reports(executable, args):
     else:
         selected = set(args.reports)
 
+    active_count = 0
     for report, (heading, command) in REPORTS.items():
         if report not in selected:
             continue
         default_next = report == "next" and compact
+        if report == "next":
+            cap = args.limit
+            if default_next:
+                if wip_limit is not None:
+                    cap = min(cap, max(0, wip_limit - active_count) + 2)
+                bullets_so_far = (
+                    len(agenda["Due today"])
+                    + len(agenda["Scheduled today"])
+                    + len(agenda["Overdue"]["tasks"])
+                    + int(bool(omitted.get("Overdue")))
+                    + len(agenda["In progress"])
+                )
+                cap = min(cap, max(0, AGENDA_MAX_BULLETS - bullets_so_far))
+        else:
+            cap = None
+        if default_next and cap <= 0:
+            agenda[heading] = []
+            continue
         limit = [f"limit:{0 if default_next else args.limit}"] if report == "next" else []
         ready = ["+READY", *action_filters] if default_next else []
         rows = (overdue_rows(executable, filters) if report == "overdue" else
                 export_rows(executable, filters, *ready, *limit, *command))
-        if compact and report == "active":
-            rows.sort(key=lambda row: (row["start"], row["uuid"]))
-        elif report in ("due", "scheduled"):
+        if report == "due":
+            rows.sort(key=lambda row: (row["due"], *task_sort_key(row)))
+        elif report == "scheduled":
+            rows.sort(key=lambda row: (row["scheduled"], *task_sort_key(row)))
+        elif report == "active":
+            active_count = len(rows)
             rows.sort(key=task_sort_key)
         unseen_rows = [row for row in rows if row["uuid"] not in seen]
         if args.task_records and report in ("due", "overdue"):
@@ -1552,17 +1577,12 @@ def read_reports(executable, args):
             if row["uuid"] not in seen:
                 titles.append(agenda_record(row, zone, dependencies) if args.task_records else row["description"])
                 seen.add(row["uuid"])
-        cap = args.limit if report == "next" else AGENDA_CAPS.get(report) if compact else None
         if cap is not None:
-            hidden = len(titles) - cap
-            if compact and not default_next and hidden > 1:
-                omitted[heading] = hidden
-            if not compact or hidden > 1:
-                titles = titles[:cap]
+            titles = titles[:cap]
         agenda[heading] = titles
     if compact:
         ordered_agenda = {heading: agenda[heading] for heading in
-                          ("Due today", "Overdue", "Scheduled today", "In progress", "Up next")}
+                          ("Due today", "Scheduled today", "Overdue", "In progress", "Up next")}
         ordered_agenda["omitted"] = omitted
         return ordered_agenda
     return agenda
@@ -2180,7 +2200,7 @@ def main():
         parser.error("--stale-days must be at least 1")
     if args.limit is None:
         args.limit = (
-            AGENDA_CAPS["next"] if args.mode == "agenda" and args.reports is None
+            AGENDA_NEXT_CAP if args.mode == "agenda" and args.reports is None
             else 20 if args.mode in {"query", "recent", "projects"}
             else 10 if args.mode in {"dependencies", "hygiene"}
             else 5

@@ -263,7 +263,7 @@ class ReportTests(unittest.TestCase):
         self.add_task("Scheduled only", "scheduled:today")
         agenda = self.report("agenda")
         self.assertEqual(self.report("agenda"), agenda)
-        self.assertEqual(list(agenda)[:3], ["Due today", "Overdue", "Scheduled today"])
+        self.assertEqual(list(agenda)[:3], ["Due today", "Scheduled today", "Overdue"])
         self.assertEqual(agenda["Due today"], ["Due tonight"])
         self.assertEqual(agenda["Scheduled today"], ["Scheduled only"])
         late = agenda["Overdue"]
@@ -283,21 +283,21 @@ class ReportTests(unittest.TestCase):
             self.add_task(f"Due {index}", "due:eod", "scheduled:today")
             self.add_task(f"Scheduled {index}", "scheduled:today")
         for index in range(6):
-            uuid = self.add_task(f"Started {index}")
+            uuid = self.add_task(f"Started {index}", f"priority:{'H' if index % 2 else 'L'}")
             self.run_command("task", uuid, "modify", f"start:today-{index + 1}d")
         for index in range(9):
             self.add_task(f"Ready {index}")
         agenda = self.report("agenda")
         self.assertEqual(set(agenda["Due today"]), {f"Due {i}" for i in range(5)})
-        self.assertEqual(len(agenda["Scheduled today"]), 3)
-        self.assertEqual(agenda["In progress"], ["Started 5", "Started 4", "Started 3", "Started 2"])
-        self.assertEqual(len(agenda["Up next"]), 3)
-        self.assertTrue(all(title.startswith("Ready") for title in agenda["Up next"]))
-        self.assertEqual(agenda["omitted"], {"Scheduled today": 2, "In progress": 2})
+        self.assertEqual(set(agenda["Scheduled today"]), {f"Scheduled {i}" for i in range(5)})
+        self.assertEqual(agenda["In progress"], [
+            "Started 1", "Started 3", "Started 5", "Started 0", "Started 2", "Started 4",
+        ])
+        self.assertEqual(agenda["Up next"], [])
+        self.assertEqual(agenda["omitted"], {})
         self.assertEqual(len(self.report("agenda", "--reports", "scheduled")["Scheduled today"]), 10)
         self.assertEqual(len(self.report("agenda", "--reports", "active")["In progress"]), 6)
         self.assertEqual(len(self.report("next")), 5)
-        self.assertEqual(len(self.report("agenda", "--limit", "4")["Up next"]), 4)
 
     def test_agenda_gives_limited_slots_to_latest_recent_deadlines(self):
         from datetime import datetime, time, timezone
@@ -317,19 +317,30 @@ class ReportTests(unittest.TestCase):
     def test_compact_agenda_shows_a_single_extra_task_in_every_capped_section(self):
         for index in range(4):
             self.add_task(f"Overdue {index}", "due:yesterday")
-            self.add_task(f"Scheduled {index}", "scheduled:today")
-            self.add_task(f"Ready {index}")
-        for index in range(5):
-            self.add_task(f"Due {index}", "due:eod")
-            uuid = self.add_task(f"Started {index}")
-            self.run_command("task", uuid, "modify", f"start:today-{index + 1}d")
+            self.add_task(f"Ready {index}", f"priority:{'H' if index == 0 else 'M'}")
+        uuid = self.add_task("Started 0")
+        self.run_command("task", uuid, "modify", "start:today-1d")
         agenda = self.report("agenda")
-        self.assertEqual(len(agenda["Due today"]), 5)
         self.assertEqual(len(agenda["Overdue"]["tasks"]), 4)
-        self.assertEqual(len(agenda["Scheduled today"]), 4)
-        self.assertEqual(agenda["In progress"], [f"Started {i}" for i in reversed(range(5))])
-        self.assertEqual(len(agenda["Up next"]), 4)
+        self.assertEqual(len(agenda["In progress"]), 1)
+        self.assertEqual(len(agenda["Up next"]), 3)
         self.assertEqual(agenda["omitted"], {})
+
+        self.report("set-wip-limit", "--wip-limit", "1")
+        wip_capped = self.report("agenda")
+        self.assertEqual(len(wip_capped["Up next"]), 2)
+
+        for index in range(3):
+            self.add_task(f"Due {index}", "due:eod")
+        nine_capped = self.report("agenda")
+        self.assertEqual(len(nine_capped["Up next"]), 1)
+        self.assertEqual(
+            len(nine_capped["Due today"])
+            + len(nine_capped["Overdue"]["tasks"])
+            + len(nine_capped["In progress"])
+            + len(nine_capped["Up next"]),
+            9,
+        )
 
     def test_structured_agenda_exposes_verified_task_ids(self):
         uuid = self.add_task("Mail thank-you card", "project:family", "scheduled:today")
@@ -346,17 +357,16 @@ class ReportTests(unittest.TestCase):
         result = self.report("agenda", "--render-agenda")
         agenda = result["agenda"]
         self.assertEqual(agenda["Due today"], [{"uuid": uuid, "description": "Pay water bill"}])
-        self.assertEqual(agenda["omitted"], {"Scheduled today": 2})
+        self.assertEqual(len(agenda["Scheduled today"]), 5)
+        self.assertEqual(agenda["omitted"], {})
         self.assertEqual(result["reply_to_user"],
                          "**Due today**\n\n- Pay water bill\n\n**Scheduled today**\n\n"
-                         + "\n".join(f"- {row['description']}" for row in agenda["Scheduled today"])
-                         + "\n- ... and 2 more")
+                         + "\n".join(f"- {row['description']}" for row in agenda["Scheduled today"]))
         detailed = self.report("agenda", "--render-agenda", "--task-records")
         self.assertIn("due", detailed["agenda"]["Due today"][0])
         self.assertEqual(detailed["reply_to_user"], result["reply_to_user"])
         full = self.report("agenda", "--reports", "scheduled", "--render-agenda")
         self.assertEqual(len(full["agenda"]["Scheduled today"]), 6)
-        self.assertNotIn("and 2 more", full["reply_to_user"])
 
     def test_link_preserves_existing_prerequisites_and_is_idempotent(self):
         card = self.add_task("Mail thank-you card")
@@ -829,17 +839,25 @@ class ReportTests(unittest.TestCase):
         })
         self.assertNotIn("work_in_progress", self.report("next", "--summary"))
 
-    def test_agenda_due_and_scheduled_sort_by_urgency(self):
-        for index in range(4):
-            self.add_task(f"Scheduled low {index}", "scheduled:today", "priority:L")
-        self.add_task("Scheduled high", "scheduled:today", "priority:H")
-        self.add_task("Due low", "due:eod", "priority:L")
-        self.add_task("Due high", "due:eod", "priority:H")
+    def test_agenda_due_and_scheduled_sort_chronologically(self):
+        from datetime import datetime, time, timezone
+        from zoneinfo import ZoneInfo
+
+        local = ZoneInfo("America/Boise")
+        today = datetime.now(local).date()
+        early_due = datetime.combine(today, time(23, 58), local).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        late_due = datetime.combine(today, time(23, 59), local).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        early_sched = datetime.combine(today, time(8, 0), local).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        late_sched = datetime.combine(today, time(14, 0), local).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        self.add_task("Scheduled late high", f"scheduled:{late_sched}", "priority:H")
+        self.add_task("Scheduled early low", f"scheduled:{early_sched}", "priority:L")
+        self.add_task("Scheduled early high", f"scheduled:{early_sched}", "priority:H")
+        self.add_task("Due late high", f"due:{late_due}", "priority:H")
+        self.add_task("Due early low", f"due:{early_due}", "priority:L")
+        self.add_task("Due early high", f"due:{early_due}", "priority:H")
         agenda = self.report("agenda")
-        self.assertEqual(agenda["Due today"], ["Due high", "Due low"])
-        self.assertEqual(agenda["Scheduled today"][0], "Scheduled high")
-        self.assertEqual(len(agenda["Scheduled today"]), 3)
-        self.assertEqual(agenda["omitted"]["Scheduled today"], 2)
+        self.assertEqual(agenda["Due today"], ["Due early high", "Due early low", "Due late high"])
+        self.assertEqual(agenda["Scheduled today"], ["Scheduled early high", "Scheduled early low", "Scheduled late high"])
 
     def test_overdue_tie_breaks_by_urgency(self):
         from datetime import datetime, time, timezone
