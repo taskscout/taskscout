@@ -3443,9 +3443,43 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             "Completed *File taxes* — completed: 2026-12-26; due: 2099-04-15.",
         )
 
+    def test_leading_dash_values_and_corrupt_glossary_project_metadata_checks(self):
+        dash_title = "- Check thermostat"
+        dash_note = "- Set to 68F"
+        extra_note = "-- Verify battery"
+        with patch.dict(os.environ, self.env):
+            added = MCP.add_undated(dash_title, no_auto_labels=True, note=dash_note)
+            self.assertEqual(added["status"], "ok")
+            uid = added["task"]["uuid"]
 
+            inspected = MCP.inspect_task(title=dash_title)
+            self.assertEqual(inspected["status"], "ok")
+            self.assertTrue(inspected["found"])
 
+            deps = MCP.dependencies(title=dash_title)
+            self.assertEqual(deps["status"], "ok")
+            self.assertTrue(deps["found"])
 
+            timed = MCP.update_timing(uid, dash_title, scheduled_date="2099-01-10")
+            self.assertEqual(timed["status"], "ok")
+            self.assertEqual(timed["task"]["scheduled"], "2099-01-10")
 
+            annotated = MCP.annotate(uid, dash_title, extra_note)
+            self.assertEqual(annotated["status"], "ok")
 
+            denotated = MCP.denotate(uid, dash_title, extra_note)
+            self.assertEqual(denotated["status"], "ok")
+
+        labels_file = Path(self.env["TASKSCOUT_LABELS"])
+        labels_file.write_text("{not-json", encoding="utf-8")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            corrupt_delete = MCP.delete_project_metadata("home")
+            corrupt_snooze = MCP.snooze_project_metadata("home", days=5)
+        self.assertEqual(corrupt_delete["status"], "error")
+        self.assertIn("Could not read the private label glossary", corrupt_delete["message"])
+        self.assertEqual(corrupt_snooze["status"], "error")
+        self.assertIn("Could not read the private label glossary", corrupt_snooze["message"])
 

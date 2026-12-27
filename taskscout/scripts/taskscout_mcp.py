@@ -205,6 +205,11 @@ def _append_reply_suffix(response: dict, suffix: str) -> None:
         response["reply_to_user_bullet"] += suffix
 
 
+def _option_args(flag: str, value: str) -> list[str]:
+    """Pass a freeform CLI option safely even when its value starts with '-'."""
+    return [f"{flag}={value}"] if value.startswith("-") else [flag, value]
+
+
 def rendered_report(mode, *args, include_details=False):
     _, tz_error = _local_today()
     if tz_error is not None:
@@ -495,6 +500,9 @@ def delete_project_metadata(
     cleaned_name, error = validate_project_name(name)
     if error:
         return _error_response(error)
+    _, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
     return _run_with_reply(PROJECT_METADATA, "delete", "--", cleaned_name, key="definition")
 
 
@@ -506,6 +514,9 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
         return _error_response(error)
     if days < 1:
         return _error_response("Snooze for at least one day.")
+    _, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
     return run(PROJECT_METADATA, "snooze", f"--days={days}", "--", cleaned_name,
                key="definition", expected=dict)
 
@@ -622,7 +633,7 @@ def inspect_task(
         return _error_response("Provide a task uuid or title.", include_reply=True)
     if uuid is None and (error := _validate_phrase(phrase, include_reply=True)):
         return error
-    args = ["--uuid", str(uuid)] if uuid is not None else ["--title", phrase]
+    args = ["--uuid", str(uuid)] if uuid is not None else _option_args("--title", phrase)
     if include_closed:
         args.append("--include-closed")
     return rendered_report("inspect", *args, include_details=include_details)
@@ -643,7 +654,7 @@ def dependencies(
     elif phrase := title.strip():
         if error := _validate_phrase(phrase, include_reply=True):
             return error
-        args.extend(["--title", phrase])
+        args.extend(_option_args("--title", phrase))
     elif project:
         project_args, scope_error = _project_scope_args(project)
         if scope_error is not None:
@@ -886,7 +897,7 @@ def _build_add_args(
     if priority:
         args.extend(["--priority", priority])
     if cleaned_note := note.strip():
-        args.extend(["--annotate", cleaned_note])
+        args.extend(_option_args("--annotate", cleaned_note))
     args.extend(extra)
     for label in labels or []:
         args.extend(["--labels", label])
@@ -1110,7 +1121,7 @@ def update_timing(
     )
     if error is not None:
         return error
-    return run(WRITE, "modify", str(uuid), "--expect-title", expected_title, *tz_args, *date_args, key="task", expected=dict)
+    return run(WRITE, "modify", str(uuid), *_option_args("--expect-title", expected_title), *tz_args, *date_args, key="task", expected=dict)
 
 
 def _title_checked_write(operation: str, uuid: UUID, expected_title: str, *args: str) -> dict:
@@ -1180,7 +1191,7 @@ def _modify_note(uuid: UUID, expected_title: str, flag: str, note: str, empty_me
     cleaned = note.strip()
     if not cleaned:
         return _error_response(empty_message)
-    return _modify_task(uuid, expected_title, flag, cleaned)
+    return _modify_task(uuid, expected_title, *_option_args(flag, cleaned))
 
 
 @mcp.tool()
