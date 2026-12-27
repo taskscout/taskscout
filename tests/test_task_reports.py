@@ -901,6 +901,62 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report["projects"][0]["open_count"], 1)
         self.assertEqual(report["projects"][0]["completed_count"], 1)
         self.assertFalse(any(cmd[0] == task_reports.OPEN_FILTER for _, cmd in calls))
+        self.assertFalse(any("+OVERDUE" in cmd for _, cmd in calls))
+
+        # Intra-project dependencies already present in open_rows avoid a full-DB open export.
+        calls.clear()
+        intra_rows = [
+            {
+                "uuid": "11111111-1111-4111-8111-111111111111",
+                "description": "Prereq task",
+                "project": "home",
+                "status": "pending",
+                "entry": "20261201T120000Z",
+                "urgency": 4.0,
+            },
+            {
+                "uuid": "44444444-4444-4444-8444-444444444444",
+                "description": "Blocked task",
+                "project": "home",
+                "status": "pending",
+                "entry": "20261202T120000Z",
+                "depends": ["11111111-1111-4111-8111-111111111111"],
+                "urgency": 2.0,
+            },
+        ]
+
+        def fake_intra_export(executable, filters, *command):
+            calls.append((filters, command))
+            if command == ("export",):
+                return intra_rows
+            if command == ("+PENDING", "+READY", "export"):
+                return [intra_rows[0]]
+            return []
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_intra_export):
+            intra = task_reports.projects_report(
+                "task", ["project:home"], ZoneInfo("America/Boise"), date(2026, 12, 26),
+            )
+        self.assertEqual((intra["projects"][0]["ready_count"], intra["projects"][0]["blocked_count"]), (1, 1))
+        self.assertFalse(any(cmd[0] == task_reports.OPEN_FILTER for _, cmd in calls))
+
+        # export_by_uuids batches deduplicated UUIDs in chunks of 50.
+        uuid_calls = []
+        uuids = [f"00000000-0000-4000-8000-{i:012d}" for i in range(52)] + [
+            "00000000-0000-4000-8000-000000000001",
+        ]
+
+        def fake_uuid_export(executable, filters, *command):
+            uuid_calls.append(filters)
+            return [{"uuid": uuids[0]}] if len(uuid_calls) == 1 else []
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_uuid_export):
+            batched = task_reports.export_by_uuids("task", uuids, "+PENDING")
+        self.assertEqual(batched, [{"uuid": uuids[0]}])
+        self.assertEqual(len(uuid_calls), 2)
+        self.assertEqual(uuid_calls[0][:2], ["rc.context=none", "+PENDING"])
+        self.assertEqual(sum(1 for tok in uuid_calls[0] if tok.startswith("uuid:")), 50)
+        self.assertEqual(sum(1 for tok in uuid_calls[1] if tok.startswith("uuid:")), 2)
 
         bullets = []
         task_reports._append_more(bullets, 0)

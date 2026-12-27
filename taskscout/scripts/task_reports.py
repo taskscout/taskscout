@@ -129,6 +129,22 @@ def export_rows(executable, filters, *command):
     return json.loads(run_task(executable, "rc.json.array=on", *filters, *command))
 
 
+def export_by_uuids(executable, uuids, *extra_filters):
+    """Export Taskwarrior records for a sequence of UUIDs in bounded batches."""
+    if not uuids:
+        return []
+    rows = []
+    ordered = sorted(set(uuids))
+    for i in range(0, len(ordered), 50):
+        or_tokens = []
+        for j, uid in enumerate(ordered[i:i + 50]):
+            if j:
+                or_tokens.append("or")
+            or_tokens.append(f"uuid:{uid}")
+        rows.extend(export_rows(executable, ["rc.context=none", *extra_filters, "(", *or_tokens, ")"], "export"))
+    return rows
+
+
 def _split_filter_tokens(expression):
     """Split Taskwarrior filter tokens while separating unquoted parentheses."""
     tokens, buf = [], []
@@ -316,9 +332,13 @@ def task_details(row, zone, dependencies, include_uuid=False):
     return details
 
 
-def dependency_titles(executable, rows, open_titles_cache=None):
-    if not any(row.get("depends") for row in rows):
-        return {}
+def dependency_titles(executable, rows, open_titles_cache=None, known_titles=None):
+    needed = {
+        dep for row in rows for dep in row.get("depends", ())
+        if known_titles is None or dep not in known_titles
+    }
+    if not needed:
+        return known_titles or {}
     if open_titles_cache is not None and "titles" in open_titles_cache:
         return open_titles_cache["titles"]
     open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
@@ -440,8 +460,11 @@ def weekly_review(executable, filters, args, zone, today, choice):
         (row for row in rows if is_waiting(row, now)),
         key=lambda row: (row.get("wait", ""), *task_sort_key(row)),
     )
-    open_titles_cache = None if filters else {"titles": {row["uuid"]: row["description"] for row in rows}}
-    dependencies = dependency_titles(executable, late + upcoming, open_titles_cache)
+    row_titles = {row["uuid"]: row["description"] for row in rows}
+    open_titles_cache = None if filters else {"titles": row_titles}
+    dependencies = dependency_titles(
+        executable, late + upcoming, open_titles_cache, known_titles=row_titles if filters else None,
+    )
     report = {
         "Overdue": [task_details(row, zone, dependencies, args.task_records) for row in late],
         "Upcoming deadlines": [
@@ -662,12 +685,12 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     } if open_rows else set()
     overdue_ids = {
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], *REPORTS["overdue"][1])
-    } if open_rows else set()
+    } if open_rows and any(row.get("due") for row in open_rows) else set()
     now = datetime.now(timezone.utc)
     waiting_ids = {row["uuid"] for row in open_rows if is_waiting(row, now)}
     open_titles = {row["uuid"]: row["description"] for row in open_rows}
     if filters:
-        open_titles.update(dependency_titles(executable, open_rows))
+        open_titles = dependency_titles(executable, open_rows, known_titles=open_titles)
     stale_cutoff = today - timedelta(days=stale_days)
     grouped = {}
     unassigned_count = 0
@@ -919,17 +942,7 @@ def dependency_graph(executable, open_rows):
 
     dangling = []
     if external_refs:
-        fetched = {}
-        ext_uuids = sorted(external_refs)
-        for i in range(0, len(ext_uuids), 50):
-            chunk = ext_uuids[i:i + 50]
-            or_tokens = []
-            for j, dep in enumerate(chunk):
-                if j:
-                    or_tokens.append("or")
-                or_tokens.append(f"uuid:{dep}")
-            for row in export_rows(executable, ["rc.context=none", "(", *or_tokens, ")"], "export"):
-                fetched[row["uuid"]] = row
+        fetched = {row["uuid"]: row for row in export_by_uuids(executable, external_refs)}
         for dep, task_uuids in external_refs.items():
             ext = fetched.get(dep)
             if ext and ext.get("status") == "completed":
