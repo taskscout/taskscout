@@ -373,8 +373,9 @@ def recent(
     search: SearchText = "",
     start_date: Annotated[str, Field(description="Optional inclusive YYYY-MM-DD start date.")] = "",
     end_date: Annotated[str, Field(description="Optional inclusive YYYY-MM-DD end date.")] = "",
+    event: Literal["", "completed", "started", "added", "updated", "deleted"] = "",
 ) -> dict:
-    """List recent completions, starts, adds, updates, or deletions in the last N local days (1 for today) or inclusive YYYY-MM-DD start_date/end_date range, with optional project, tags, or search. Use this (not history) to check what changed or whether/when a task was done."""
+    """List recent completions, starts, adds, updates, or deletions in the last N local days (1 for today) or inclusive YYYY-MM-DD start_date/end_date range, with optional event, project, tags, or search. Use this (not history) to check what changed or whether/when a task was done."""
     args = ["--days", str(days), "--limit", str(limit)]
     if project:
         args.extend(["--project", project])
@@ -386,6 +387,8 @@ def recent(
         args.append(f"--start-date={start}")
     if end := end_date.strip():
         args.append(f"--end-date={end}")
+    if event:
+        args.append(f"--event={event}")
     return rendered_report("recent", *args, include_details=include_details)
 
 

@@ -227,11 +227,11 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         )
 
         with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
-            ranged = MCP.recent(start_date="2026-12-10", end_date="2026-12-15")
+            ranged = MCP.recent(start_date="2026-12-10", end_date="2026-12-15", event="completed")
         self.assertEqual(ranged, {"status": "ok"})
         mocked.assert_called_once_with(
             "recent", "--days", "7", "--limit", "20", "--start-date=2026-12-10", "--end-date=2026-12-15",
-            include_details=False,
+            "--event=completed", include_details=False,
         )
 
     def test_confirmation_includes_weekday_only_for_upcoming_taskwarrior_week(self):
@@ -682,6 +682,18 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         empty = json.loads(self.run_command(*reporter, "--project", "nonexistent"))
         self.assertEqual(empty["count"], 0)
         self.assertEqual(empty["reply_to_user"], "No recent task activity.")
+
+        completed_only = json.loads(self.run_command(*reporter, "--event", "completed", "--limit", "1"))
+        self.assertEqual(completed_only["event"], "completed")
+        self.assertEqual(completed_only["count"], 1)
+        self.assertEqual(list(completed_only["activity"]), ["Completed"])
+        self.assertEqual([t["description"] for t in completed_only["activity"]["Completed"]], ["Buy milk"])
+
+        bad_mode = subprocess.run(
+            [sys.executable, str(SCRIPTS / "task_reports.py"), "next", "--event", "completed"],
+            env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertNotEqual(bad_mode.returncode, 0)
 
     def test_recent_activity_supports_case_insensitive_search(self):
         self.run_command("task", "add", "project:rec", "--", "Play chess")

@@ -1418,3 +1418,76 @@ class ReportTests(unittest.TestCase):
         self.assertIn("project: `finance` · tags: `+errands` · priority: H", recent["reply_to_user"])
         self.assertIn("next: *Mail tax packet copy* (scheduled: 2026-12-27)", proj["reply_to_user"])
         self.assertIn("status: waiting · project: `finance` · tags: `+errands` · priority: H · wait: 2026-12-28 · scheduled: 2026-12-29 · due: 2026-12-30", ambiguous["reply_to_user"])
+
+    def test_recent_report_filters_by_event_type_and_isolates_limit(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        rows = [
+            {
+                "uuid": "21000000-0000-4000-8000-000000000001",
+                "description": "Earlier finished task",
+                "status": "completed",
+                "entry": "20261220T170000Z",
+                "end": "20261222T180000Z",
+            },
+            {
+                "uuid": "21000000-0000-4000-8000-000000000002",
+                "description": "Newer added task",
+                "status": "pending",
+                "entry": "20261226T170000Z",
+            },
+            {
+                "uuid": "21000000-0000-4000-8000-000000000003",
+                "description": "Active started task",
+                "status": "pending",
+                "entry": "20261221T170000Z",
+                "start": "20261225T170000Z",
+            },
+        ]
+        seen_commands = []
+
+        def fake_export(executable, filters, *command):
+            seen_commands.append(command)
+            if "status:completed" in command:
+                return [rows[0]]
+            if "status:deleted" in command:
+                return []
+            return rows
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            completed = task_reports.render_recent(
+                task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 1, event="Completed")
+            )
+            started = task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 5, event="started")
+            added = task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 5, event="added")
+            empty_deleted = task_reports.render_recent(
+                task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 5, event="deleted")
+            )
+            single_deleted = task_reports.render_recent(
+                task_reports.recent_report(
+                    "task", [], zone, date(2026, 12, 26), 7, 5,
+                    start_date="2026-12-22", end_date="2026-12-22", event="deleted",
+                )
+            )
+            range_deleted = task_reports.render_recent(
+                task_reports.recent_report(
+                    "task", [], zone, date(2026, 12, 26), 7, 5,
+                    start_date="2026-12-22", end_date="2026-12-23", event="deleted",
+                )
+            )
+
+        self.assertIn("status:completed", seen_commands[0])
+        self.assertEqual(completed["event"], "completed")
+        self.assertEqual(completed["count"], 1)
+        self.assertEqual([t["description"] for t in completed["activity"]["Completed"]], ["Earlier finished task"])
+        self.assertEqual([t["description"] for t in started["sections"]["Started"]], ["Active started task"])
+        self.assertEqual([t["description"] for t in added["sections"]["Added"]], ["Newer added task"])
+        self.assertEqual(empty_deleted["event"], "deleted")
+        self.assertEqual(empty_deleted["reply_to_user"], "No recent deleted tasks.")
+        self.assertEqual(single_deleted["reply_to_user"], "No deleted tasks on 2026-12-22.")
+        self.assertEqual(range_deleted["reply_to_user"], "No deleted tasks between 2026-12-22 and 2026-12-23.")
+
+        with self.assertRaises(ValueError):
+            task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 5, event="bogus")
