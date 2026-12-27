@@ -647,6 +647,10 @@ def save_tag_meaning(
             return glossary_error
         if glossary.get("auto_labeling") is not True:
             return {"status": "error", "message": "Automatic labeling is disabled in the private glossary."}
+        tags = glossary.get("tags")
+        entry = tags.get(cleaned_name) if isinstance(tags, dict) else None
+        if isinstance(entry, dict) and entry.get("observed") is True and (existing := (entry.get("meaning") or "").strip()):
+            return {"status": "ok", "tag": {"name": cleaned_name, "meaning": existing, "saved": False}}
     args = ["--inferred"] if inferred else []
     response = run(PROJECT_METADATA, "save-tag", *args, "--", cleaned_name, cleaned_meaning,
                    key="tag", expected=dict)
@@ -966,6 +970,8 @@ def add_with_details(
 
     deadline_date sets due ('by tonight' -> deadline_date='today'); reminder_date sets wait ('wait until' or 'remind me on DATE' -> omit deadline); scheduled_date sets planned work. Pass dates (today, tomorrow, weekday verbatim, eoy, YYYY-MM-DD) and ask if day or AM/PM is unclear ('Remind me' alone has no date -> use add). On needs_labels, retry with selected labels or []. On timed-write error, report and stop.
     """
+    if title_error := _validate_title(title):
+        return title_error
     if error := _validate_clock_pairs(
         (deadline_date, deadline_time), (reminder_date, reminder_time), (scheduled_date, scheduled_time),
     ):
@@ -1018,8 +1024,14 @@ def update_timing(
     """Set or 'clear' timing (deadline_date=due, reminder_date=wait, scheduled_date=scheduled) on one verified ordinary task, passing only changed fields and preserving others."""
     if error := _require_expected_title(expected_title):
         return error
-    dates = (("--due", deadline_date, deadline_time), ("--wait", reminder_date, reminder_time),
-             ("--scheduled", scheduled_date, scheduled_time))
+    dates = tuple(
+        (flag, day.strip(), clock.strip())
+        for flag, day, clock in (
+            ("--due", deadline_date, deadline_time),
+            ("--wait", reminder_date, reminder_time),
+            ("--scheduled", scheduled_date, scheduled_time),
+        )
+    )
     if not any(day for _, day, _ in dates) or any(
         clock and (not day or is_clear_value(day))
         for _, day, clock in dates

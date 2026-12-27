@@ -842,7 +842,8 @@ def main(stack):
         if before["status"] not in OPEN:
             raise ValueError("The selected task is not open.")
         if expected.get("project"):
-            _require_known_project(expected["project"], read_glossary(glossary_path()))
+            project_rows = [before] if before.get("project") == expected["project"] else None
+            _require_known_project(expected["project"], read_glossary(glossary_path()), rows=project_rows)
         if has_tag_change:
             current_tags = set(before.get("tags", ()))
             base_tags = set() if args.clear_tags else current_tags

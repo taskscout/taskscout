@@ -2407,6 +2407,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             blank_add = MCP.add_undated("   ")
             done_add = MCP.add_undated("Task (done)")
             multiline_add = MCP.add_with_details("Line 1\nLine 2")
+            with patch.dict(os.environ, {}, clear=True):
+                blank_add_with_date = MCP.add_with_details("   ", deadline_date="today")
+                blank_timing_date = MCP.update_timing(uid, "Task", deadline_date="   ")
             blank_recur = MCP.ensure_recurring_reminder(" ", "P1D", "fixed")
             done_rename = MCP.rename_task(uid, "Done (done)")
             self_link = MCP.link_dependency(uid, uid)
@@ -2486,6 +2489,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("nonempty single line", blank_add["message"])
         self.assertIn("completion status", done_add["message"])
         self.assertIn("nonempty single line", multiline_add["message"])
+        self.assertIn("nonempty single line", blank_add_with_date["message"])
+        self.assertIn("at least one changed date", blank_timing_date["message"])
         self.assertIn("nonempty single line", blank_recur["message"])
         self.assertIn("completion status", done_rename["message"])
         self.assertEqual(self_link["message"], "A task cannot depend on itself.")
@@ -2671,6 +2676,23 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         import project_metadata as PM
 
         labels_file = Path(self.env["TASKSCOUT_LABELS"])
+        labels_file.write_text(
+            json.dumps({
+                "auto_labeling": True,
+                "tags": {"errand": {"observed": True, "meaning": "Short local trip"}},
+            }),
+            encoding="utf-8",
+        )
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            existing_tag = MCP.save_tag_meaning("errand", "Duplicate meaning", True)
+        self.assertEqual(existing_tag, {
+            "status": "ok",
+            "tag": {"name": "errand", "meaning": "Short local trip", "saved": False},
+        })
+
         labels_file.write_text(json.dumps({"auto_labeling": False}), encoding="utf-8")
         with (
             patch.dict(os.environ, self.env),
@@ -2697,6 +2719,23 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("Could not read the private label glossary", corrupt_add["message"])
         self.assertEqual(corrupt_tag["status"], "error")
         self.assertIn("Could not read the private label glossary", corrupt_tag["message"])
+
+        labels_file.write_text(
+            json.dumps({
+                "auto_labeling": True,
+                "tags": {"errand": {"observed": True, "meaning": "Short local trip"}},
+            }),
+            encoding="utf-8",
+        )
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            existing_tag = MCP.save_tag_meaning("errand", "Duplicate meaning", True)
+        self.assertEqual(existing_tag, {
+            "status": "ok",
+            "tag": {"name": "errand", "meaning": "Short local trip", "saved": False},
+        })
 
         labels_file.write_text(json.dumps({"auto_labeling": False}), encoding="utf-8")
         with (
@@ -2777,6 +2816,37 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(sum(1 for args in task_calls if args == ("sync",)), 1)
         stored = json.loads(self.run_command("task", uid, "export"))[0]
         self.assertEqual(stored["priority"], "H")
+
+    def test_write_task_modify_same_project_reuses_before_row(self):
+        from contextlib import ExitStack
+        from io import StringIO
+        import write_task as WRITE
+
+        self.run_command("task", "add", "project:home", "--", "Paint trim")
+        uid = json.loads(self.run_command("task", "export"))[0]["uuid"]
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps({"auto_labeling": True}), encoding="utf-8")
+
+        real_task = WRITE.task
+        task_calls = []
+
+        def traced_task(*args, **kwargs):
+            task_calls.append(args)
+            return real_task(*args, **kwargs)
+
+        out = StringIO()
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(WRITE, "task", side_effect=traced_task),
+            patch.object(sys, "argv", ["write_task.py", "modify", uid, "--expect-title", "Paint trim", "--project", "home"]),
+            patch("sys.stdout", out),
+        ):
+            with ExitStack() as stack:
+                WRITE.main(stack)
+
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["project"], "home")
+        self.assertEqual(sum(1 for args in task_calls if args == ("sync",)), 1)
+        self.assertEqual(sum(1 for args in task_calls if args[-1] == "export"), 1)
 
 
 
