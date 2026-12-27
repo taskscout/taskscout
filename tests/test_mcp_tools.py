@@ -2969,6 +2969,54 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(done_ended["series_ended"])
         self.assertEqual(sum(1 for args in calls if args == ("status:iterative", "export")), 2)
 
+    def test_timing_cli_args_normalizes_whitespace_and_rejects_blank_clock_dates(self):
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(MCP, "pending_label_selection", return_value=None),
+            patch.object(MCP, "run", return_value={"status": "ok", "task": {"description": "Task", "iter": "P2D"}, "reply_to_user": "ok", "reply_to_user_bullet": "- ok"}) as mocked_run,
+        ):
+            ws_add_clock = MCP.add_with_details("Call dentist", deadline_date="   ", deadline_time="09:00")
+            ws_recur_clock = MCP.ensure_recurring_reminder(
+                "Water plant", "P2D", "chained", reminder_date="   ", reminder_time="08:00",
+            )
+            mocked_run.assert_not_called()
+            self.assertEqual(ws_add_clock, {"status": "error", "message": "A clock time needs a corresponding date."})
+            self.assertEqual(ws_recur_clock, {"status": "error", "message": "A clock time needs a corresponding date."})
+
+            padded_add = MCP.add_with_details(
+                "Call dentist", deadline_date=" 2026-12-28 ", deadline_time=" 09:00 ", no_auto_labels=True,
+            )
+            self.assertEqual(padded_add["status"], "ok")
+            self.assertEqual(
+                mocked_run.call_args.args[1:],
+                ("add", "--timezone", "America/Boise", "--no-auto-labels",
+                 "--due", "2026-12-28", "--due-time", "09:00", "--", "Call dentist"),
+            )
+
+            mocked_run.reset_mock()
+            ws_recur = MCP.ensure_recurring_reminder(
+                "Water plant", " P2D ", "chained", first_due_date="   ", no_auto_labels=True,
+            )
+            self.assertEqual(ws_recur["status"], "ok")
+            self.assertEqual(
+                mocked_run.call_args.args[1:],
+                ("add", "--iter=P2D", "--repeat-type", "chained", "--due", "today",
+                 "--timezone", "America/Boise", "--no-auto-labels", "--", "Water plant"),
+            )
+
+            mocked_run.reset_mock()
+            uid = UUID("33333333-3333-4333-8333-333333333399")
+            padded_update = MCP.update_timing(
+                uid, "Call dentist", deadline_date=" clear ", scheduled_date=" 2026-12-29 ",
+            )
+            self.assertEqual(padded_update["status"], "ok")
+            self.assertEqual(
+                mocked_run.call_args.args[1:],
+                ("modify", str(uid), "--expect-title", "Call dentist",
+                 "--timezone", "America/Boise", "--due", "clear", "--scheduled", "2026-12-29"),
+            )
+
+
 
 
 

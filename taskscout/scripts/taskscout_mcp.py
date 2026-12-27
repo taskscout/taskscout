@@ -725,12 +725,6 @@ def pending_label_selection(labels, no_auto_labels, project=""):
     }
 
 
-def _validate_clock_pairs(*pairs: tuple[str, str]) -> dict | None:
-    if any(clock and not day for day, clock in pairs):
-        return {"status": "error", "message": "A clock time needs a corresponding date."}
-    return None
-
-
 def _resolve_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> tuple[list[datetime | None], dict | None]:
     """Validate and resolve supplied date and local time strings before spawning write_task.py."""
     if not any(day or clock for day, clock, _ in entries):
@@ -752,10 +746,43 @@ def _resolve_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> t
     return resolved, None
 
 
-def _validate_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> dict | None:
-    """Validate supplied date and local time strings before spawning write_task.py."""
-    _, error = _resolve_timing_inputs(zone_name, *entries)
-    return error
+def _timing_cli_args(
+    entries: tuple[tuple[str, str, str, time], ...],
+    timezone_message: str,
+    *,
+    allow_clear: bool = False,
+) -> tuple[list[str], list[str], dict | None]:
+    """Normalize and validate date/time inputs and build Taskwarrior CLI timing flags."""
+    normalized = tuple((flag, day.strip(), clock.strip(), default) for flag, day, clock, default in entries)
+    if allow_clear:
+        if not any(day for _, day, _, _ in normalized) or any(
+            clock and (not day or is_clear_value(day))
+            for _, day, clock, _ in normalized
+        ):
+            return [], [], {"status": "error", "message": "Provide at least one changed date; a clock time needs a non-clear date."}
+    elif any(clock and not day for _, day, clock, _ in normalized):
+        return [], [], {"status": "error", "message": "A clock time needs a corresponding date."}
+    dated = [
+        (day, clock, default)
+        for _, day, clock, default in normalized
+        if day and not (allow_clear and is_clear_value(day))
+    ]
+    tz_args = []
+    if dated:
+        zone, error = _require_timezone(timezone_message)
+        if error is not None:
+            return [], [], error
+        _, error = _resolve_timing_inputs(zone, *dated)
+        if error is not None:
+            return [], [], error
+        tz_args.extend(["--timezone", zone])
+    date_args = []
+    for flag, day, clock, _ in normalized:
+        if day:
+            date_args.extend([flag, "clear" if allow_clear and is_clear_value(day) else day])
+        if clock:
+            date_args.extend([f"{flag}-time", clock])
+    return tz_args, date_args, None
 
 
 def _require_timezone(message: str) -> tuple[str, dict | None]:
@@ -885,22 +912,25 @@ def ensure_recurring_reminder(
 
     Existing matching series keep their deadline; conflicts stop before writing. Default 'every <Month>' to the 1st. Use reminder_date when the first occurrence waits before a later first_due_date (first_due_date defaults to reminder_date or today). Leave first_due_time unset unless a clock time is requested. On needs_labels, retry with selected labels or []. For bounded series, state the requested end date after reply_to_user.
     """
-    if error := _validate_iteration_rule(iter):
+    rule = iter.strip()
+    due_day, due_clock = first_due_date.strip(), first_due_time.strip()
+    wait_day, wait_clock = reminder_date.strip(), reminder_time.strip()
+    if error := _validate_iteration_rule(rule):
         return error
     if title_error := _validate_title(title):
         return title_error
-    if error := _validate_clock_pairs((reminder_date, reminder_time)):
-        return error
+    if wait_clock and not wait_day:
+        return {"status": "error", "message": "A clock time needs a corresponding date."}
     zone, error = _require_timezone("TASKSCOUT_TIMEZONE is required for the first deadline.")
     if error is not None:
         return error
-    due_date = first_due_date or reminder_date or "today"
+    due_date = due_day or wait_day or "today"
     (due_dt, wait_dt), error = _resolve_timing_inputs(
-        zone, (due_date, first_due_time, time(23, 59, 59)), (reminder_date, reminder_time, time.min),
+        zone, (due_date, due_clock, time(23, 59, 59)), (wait_day, wait_clock, time.min),
     )
     if error is not None:
         return error
-    cutoff = validate_iteration_rule(iter, ZoneInfo(zone))
+    cutoff = validate_iteration_rule(rule, ZoneInfo(zone))
     if cutoff is not None and due_dt is not None and cutoff < due_dt:
         return {"status": "error", "message": "The recurrence end date precedes the first deadline."}
     if wait_dt is not None and due_dt is not None and wait_dt > due_dt:
@@ -911,15 +941,15 @@ def ensure_recurring_reminder(
     if error is not None:
         return error
     args = [
-        f"--iter={iter}", "--repeat-type", recurrence_type,
+        f"--iter={rule}", "--repeat-type", recurrence_type,
         "--due", due_date, "--timezone", zone,
     ]
-    if first_due_time:
-        args.extend(["--due-time", first_due_time])
-    if reminder_date:
-        args.extend(["--wait", reminder_date])
-    if reminder_time:
-        args.extend(["--wait-time", reminder_time])
+    if due_clock:
+        args.extend(["--due-time", due_clock])
+    if wait_day:
+        args.extend(["--wait", wait_day])
+    if wait_clock:
+        args.extend(["--wait-time", wait_clock])
     args.extend(common_args)
     response = run(WRITE, "add", *args, "--", title, key="task", expected=dict)
     if response["status"] == "ok":
@@ -974,42 +1004,23 @@ def add_with_details(
     """
     if title_error := _validate_title(title):
         return title_error
-    if error := _validate_clock_pairs(
-        (deadline_date, deadline_time), (reminder_date, reminder_time), (scheduled_date, scheduled_time),
-    ):
+    tz_args, date_args, error = _timing_cli_args(
+        (
+            ("--due", deadline_date, deadline_time, time(23, 59, 59)),
+            ("--wait", reminder_date, reminder_time, time.min),
+            ("--scheduled", scheduled_date, scheduled_time, time.min),
+        ),
+        "TaskScout could not save the timing because its local server time zone is not configured.",
+    )
+    if error is not None:
         return error
-    args = ["add"]
-    if deadline_date or reminder_date or scheduled_date:
-        zone, error = _require_timezone(
-            "TaskScout could not save the timing because its local server time zone is not configured."
-        )
-        if error is not None:
-            return error
-        if error := _validate_timing_inputs(
-            zone,
-            (deadline_date, deadline_time, time(23, 59, 59)),
-            (reminder_date, reminder_time, time.min),
-            (scheduled_date, scheduled_time, time.min),
-        ):
-            return error
-        args.extend(["--timezone", zone])
-    extra = []
-    for flag, value in (
-        ("--due", deadline_date), ("--due-time", deadline_time),
-        ("--wait", reminder_date), ("--wait-time", reminder_time),
-        ("--scheduled", scheduled_date), ("--scheduled-time", scheduled_time),
-    ):
-        if value:
-            extra.extend([flag, value])
-    if prerequisite_uuid:
-        extra.extend(["--depends", str(prerequisite_uuid)])
+    extra = [*date_args, *(["--depends", str(prerequisite_uuid)] if prerequisite_uuid else [])]
     common_args, error = _build_add_args(
         title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note, extra=extra,
     )
     if error is not None:
         return error
-    args.extend(common_args)
-    return run(WRITE, *args, "--", title, key="task", expected=dict)
+    return run(WRITE, "add", *tz_args, *common_args, "--", title, key="task", expected=dict)
 
 
 @mcp.tool()
@@ -1026,37 +1037,18 @@ def update_timing(
     """Set or 'clear' timing (deadline_date=due, reminder_date=wait, scheduled_date=scheduled) on one verified ordinary task, passing only changed fields and preserving others."""
     if error := _require_expected_title(expected_title):
         return error
-    dates = tuple(
-        (flag, day.strip(), clock.strip())
-        for flag, day, clock in (
-            ("--due", deadline_date, deadline_time),
-            ("--wait", reminder_date, reminder_time),
-            ("--scheduled", scheduled_date, scheduled_time),
-        )
+    tz_args, date_args, error = _timing_cli_args(
+        (
+            ("--due", deadline_date, deadline_time, time(23, 59, 59)),
+            ("--wait", reminder_date, reminder_time, time.min),
+            ("--scheduled", scheduled_date, scheduled_time, time.min),
+        ),
+        "TaskScout's local server time zone is not configured.",
+        allow_clear=True,
     )
-    if not any(day for _, day, _ in dates) or any(
-        clock and (not day or is_clear_value(day))
-        for _, day, clock in dates
-    ):
-        return {"status": "error", "message": "Provide at least one changed date; a clock time needs a non-clear date."}
-    args = ["modify", str(uuid), "--expect-title", expected_title]
-    if any(day and not is_clear_value(day) for _, day, _ in dates):
-        zone, error = _require_timezone("TaskScout's local server time zone is not configured.")
-        if error is not None:
-            return error
-        if error := _validate_timing_inputs(
-            zone,
-            *((day, clock, time(23, 59, 59) if flag == "--due" else time.min)
-              for flag, day, clock in dates if day and not is_clear_value(day)),
-        ):
-            return error
-        args.extend(["--timezone", zone])
-    for flag, day, clock in dates:
-        if day:
-            args.extend([flag, "clear" if is_clear_value(day) else day])
-        if clock:
-            args.extend([flag + "-time", clock])
-    return run(WRITE, *args, key="task", expected=dict)
+    if error is not None:
+        return error
+    return run(WRITE, "modify", str(uuid), "--expect-title", expected_title, *tz_args, *date_args, key="task", expected=dict)
 
 
 def _title_checked_write(operation: str, uuid: UUID, expected_title: str, *args: str) -> dict:
@@ -1097,8 +1089,7 @@ def update_priority(
     priority: Annotated[Literal["H", "M", "L", "clear"], Field(description="Priority (H, M, L) or 'clear'.")],
 ) -> dict:
     """Set, change, or 'clear' priority on one verified open task (ordinary or iterative)."""
-    value = "clear" if priority == "clear" else priority
-    return _modify_task(uuid, expected_title, f"--priority={value}")
+    return _modify_task(uuid, expected_title, f"--priority={priority}")
 
 
 @mcp.tool()
