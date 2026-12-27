@@ -3596,3 +3596,57 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             cr_title = MCP.add_undated("Check filters\r", no_auto_labels=True)
         self.assertEqual(cr_title, {"status": "error", "message": "Title must be a nonempty single line."})
 
+    def test_find_open_clean_sync_export_errors_and_local_sync_skip(self):
+        import io
+        import find_open_tasks as FIND_OPEN
+
+        def failed(stderr="", stdout=""):
+            return subprocess.CompletedProcess(["task"], 1, stdout=stdout, stderr=stderr)
+
+        with (
+            patch.dict(os.environ, {**self.env, "TASKSCOUT_SYNC": "on"}),
+            patch.object(sys, "argv", ["find_open_tasks.py", "Buy milk"]),
+            patch.object(
+                FIND_OPEN.subprocess, "run",
+                return_value=failed("Configuration override rc.data.location=/tmp\nSync refused.\n"),
+            ),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                FIND_OPEN.main()
+        self.assertEqual(str(ctx.exception), "Taskwarrior sync failed: Sync refused.")
+
+        with (
+            patch.dict(os.environ, {**self.env, "TASKSCOUT_SYNC": "on"}),
+            patch.object(sys, "argv", ["find_open_tasks.py", "Buy milk"]),
+            patch.object(
+                FIND_OPEN.subprocess, "run",
+                return_value=failed("Configuration override rc.data.location=/tmp\n"),
+            ),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                FIND_OPEN.main()
+        self.assertEqual(str(ctx.exception), "Taskwarrior sync failed.")
+
+        with (
+            patch.dict(os.environ, {**self.env, "TASKSCOUT_SYNC": "off"}),
+            patch.object(sys, "argv", ["find_open_tasks.py", "Buy milk"]),
+            patch.object(FIND_OPEN.subprocess, "run", return_value=failed()) as mocked,
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                FIND_OPEN.main()
+        self.assertEqual(str(ctx.exception), "Taskwarrior export failed.")
+        self.assertEqual(mocked.call_count, 1)
+        self.assertIn("export", mocked.call_args.args[0])
+
+        exported = json.dumps([{"uuid": "11111111-1111-1111-1111-111111111111", "description": "Buy milk", "status": "pending"}])
+        with (
+            patch.dict(os.environ, {**self.env, "TASKSCOUT_SYNC": "off"}),
+            patch.object(sys, "argv", ["find_open_tasks.py", "Buy milk"]),
+            patch.object(FIND_OPEN.subprocess, "run", return_value=subprocess.CompletedProcess(["task"], 0, stdout=exported, stderr="")) as mocked,
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            FIND_OPEN.main()
+        self.assertEqual(mocked.call_count, 1)
+        self.assertEqual([row["description"] for row in json.loads(out.getvalue())], ["Buy milk"])
+
+

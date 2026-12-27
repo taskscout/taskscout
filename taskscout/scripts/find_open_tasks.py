@@ -3,12 +3,13 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 import unicodedata
 
-from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, words
+from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, task_error_detail, words
 
 TASK = "task"
 
@@ -292,6 +293,14 @@ def match_tasks(tasks, query):
     return matches
 
 
+def _run_task(*args, fallback):
+    """Run Taskwarrior and raise a clean ValueError without override chatter on failure."""
+    result = subprocess.run([TASK, *args], capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise ValueError(task_error_detail(result.stderr, result.stdout, fallback))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phrase", help="A title or distinctive phrase")
@@ -301,14 +310,16 @@ def main():
     if not words(query):
         parser.error("phrase must contain at least one word or number")
 
-    subprocess.run([TASK, "sync"], check=True, stdout=sys.stderr, timeout=30)
+    if os.environ.get("TASKSCOUT_SYNC", os.environ.get("TASKWARRIOR_SKILL_SYNC")) != "off":
+        try:
+            _run_task("sync", fallback="")
+        except ValueError as error:
+            detail = str(error)
+            raise ValueError(f"Taskwarrior sync failed: {detail}" if detail else "Taskwarrior sync failed.") from None
     status_filter = f"status:{args.status}" if args.status else "( +PENDING or +WAITING )"
-    result = subprocess.run(
-        [TASK, "rc.json.array=on", "rc.context=none", status_filter, "export"],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-        timeout=30,
+    result = _run_task(
+        "rc.json.array=on", "rc.context=none", status_filter, "export",
+        fallback="Taskwarrior export failed.",
     )
     tasks = json.loads(result.stdout)
     if args.status:
