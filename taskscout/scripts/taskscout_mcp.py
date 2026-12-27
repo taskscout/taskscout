@@ -886,7 +886,7 @@ def complete_task(
         Field(description="Optional local date (today, yesterday, or YYYY-MM-DD; past dates stamp 23:59:59; future rejected)."),
     ] = "",
 ) -> dict:
-    """Complete a verified open task after matching action/date; advances recurring dates and returns newly unblocked tasks."""
+    """Complete a verified open task after matching action/date; reports recurring next occurrence (or series end) and newly unblocked tasks."""
     args = ["done", str(uuid)]
     if day := completed_date.strip():
         zone, error = _require_timezone(
@@ -895,7 +895,23 @@ def complete_task(
         if error is not None:
             return error
         args.extend(["--date", day, "--timezone", zone])
-    return run(WRITE, *args, key="task", expected=dict)
+    response = run(WRITE, *args, key="task", expected=dict)
+    if response["status"] == "ok" and (task := response.get("task")):
+        suffix = ""
+        if next_occ := task.get("next_occurrence"):
+            if due := next_occ.get("due"):
+                due_text = due[:-9] if due.endswith("T23:59:59") else due
+                suffix = f" Next occurrence due {due_text}."
+            elif wait := next_occ.get("wait"):
+                suffix = f" Next occurrence deferred until {wait}."
+            else:
+                suffix = " Next occurrence scheduled."
+        elif task.get("series_ended"):
+            suffix = " Series complete (no further occurrences)."
+        if suffix:
+            response["reply_to_user"] += suffix
+            response["reply_to_user_bullet"] += suffix
+    return response
 
 
 @mcp.tool(name="start")

@@ -738,12 +738,15 @@ def main(stack):
                 row for row in export("+BLOCKED")
                 if task_uuid in row.get("depends", ())
             ]
+            is_iterative = before.get("status") == "iterative"
+            classic_parent = before.get("parent") if before.get("recur") else None
             chained_backdate = (
                 backdated_end is not None
-                and before.get("status") == "iterative"
+                and is_iterative
                 and before.get("iter_type") == "chained"
             )
-            prior_iterative = {r["uuid"] for r in export("status:iterative")} if chained_backdate else set()
+            prior_iterative = {r["uuid"] for r in export("status:iterative")} if is_iterative else set()
+            successor_uuid = None
             if backdated_end is None:
                 write(task_uuid, "done")
             else:
@@ -755,13 +758,14 @@ def main(stack):
                         delta = target_end - actual_end
                         for successor in export("status:iterative"):
                             if successor["uuid"] not in prior_iterative and successor["description"] == before["description"]:
+                                successor_uuid = successor["uuid"]
                                 shifts = []
                                 for field in ("due", "wait"):
                                     if raw := successor.get(field):
                                         shifted = datetime.strptime(raw, TASK_TIMESTAMP).replace(tzinfo=timezone.utc) + delta
                                         shifts.append(f"{field}:{task_timestamp(shifted)}")
                                 if shifts:
-                                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor["uuid"], "modify", *shifts)
+                                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor_uuid, "modify", *shifts)
                                 break
                     run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "modify", f"end:{backdated_end}")
                 finally:
@@ -769,6 +773,33 @@ def main(stack):
             row = record(task_uuid)
             if row["status"] != "completed" or (backdated_end is not None and row.get("end") != backdated_end):
                 raise ValueError("Completion could not be verified after sync.")
+            successor = None
+            if is_iterative:
+                successor = (
+                    record(successor_uuid) if successor_uuid is not None else next(
+                        (
+                            item for item in export("status:iterative")
+                            if item["uuid"] not in prior_iterative and item["description"] == before["description"]
+                        ),
+                        None,
+                    )
+                )
+                if successor is None:
+                    row["series_ended"] = True
+            elif classic_parent:
+                open_children = [
+                    item for item in export("parent:" + classic_parent)
+                    if item["status"] in OPEN
+                ]
+                if open_children:
+                    successor = min(open_children, key=lambda item: (item.get("due", ""), item["uuid"]))
+                elif record(classic_parent).get("status") != "recurring":
+                    row["series_ended"] = True
+            if successor is not None:
+                row["next_occurrence"] = {
+                    "uuid": successor["uuid"],
+                    **{k: successor[k] for k in ("due", "wait", "scheduled") if successor.get(k)},
+                }
             still_blocked = {task["uuid"] for task in export("+BLOCKED")} if dependents else set()
             row["unblocked"] = [
                 current["description"] for dependent in dependents

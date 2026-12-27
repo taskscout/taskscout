@@ -2056,3 +2056,56 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(unseen_err["message"].startswith("Label(s) never seen before: sec.unseen."))
         self.assertNotIn("Configuration override", unseen_err["message"])
         self.assertNotIn("Syncing with", unseen_err["message"])
+
+    def test_complete_reports_recurring_next_occurrence_and_series_end(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+
+        zone = ZoneInfo("America/Boise")
+        today = datetime.now(zone).date()
+        tomorrow = today + timedelta(days=1)
+
+        with patch.dict(os.environ, self.env):
+            added = MCP.ensure_recurring_reminder(
+                "Play chess", iter="P1D", recurrence_type="fixed+",
+                first_due_date=today.isoformat(), no_auto_labels=True,
+            )
+            bounded = MCP.ensure_recurring_reminder(
+                "Open door", iter=f"FREQ=DAILY;UNTIL={today.strftime('%Y%m%d')}T235959Z",
+                recurrence_type="fixed+", first_due_date=today.isoformat(), first_due_time="09:00",
+                no_auto_labels=True,
+            )
+            self.assertEqual(added["status"], "ok")
+            self.assertEqual(bounded["status"], "ok")
+
+            self.run_command("task", "add", f"due:{today.isoformat()}", "recur:1d", "--", "Classic daily")
+            classic_child = next(
+                r for r in json.loads(self.run_command("task", "export"))
+                if r.get("parent") and r["status"] == "pending"
+            )
+
+            chess_done = MCP.complete_task(UUID(added["task"]["uuid"]))
+            classic_done = MCP.complete_task(UUID(classic_child["uuid"]))
+            bounded_done = MCP.complete_task(UUID(bounded["task"]["uuid"]))
+
+        self.assertEqual(chess_done["status"], "ok")
+        self.assertEqual(chess_done["task"]["next_occurrence"]["due"], f"{tomorrow.isoformat()}T23:59:59")
+        self.assertEqual(
+            chess_done["reply_to_user"],
+            f"Completed *Play chess*. Next occurrence due {tomorrow.isoformat()}.",
+        )
+        self.assertEqual(
+            chess_done["reply_to_user_bullet"],
+            f"- Completed *Play chess*. Next occurrence due {tomorrow.isoformat()}.",
+        )
+        self.assertEqual(classic_done["status"], "ok")
+        self.assertEqual(
+            classic_done["reply_to_user"],
+            f"Completed *Classic daily*. Next occurrence due {tomorrow.isoformat()}.",
+        )
+        self.assertEqual(bounded_done["status"], "ok")
+        self.assertTrue(bounded_done["task"]["series_ended"])
+        self.assertEqual(
+            bounded_done["reply_to_user"],
+            "Completed *Open door*. Series complete (no further occurrences).",
+        )
