@@ -575,12 +575,7 @@ def main(stack):
         glossary = read_glossary(glossary_path()) if (args.labels or ("project" in expected and not args.no_auto_labels)) else None
         if args.labels and glossary.get("auto_labeling") is not True:
             raise ValueError("Judgment-based labeling is disabled in the private glossary.")
-        if args.labels:
-            rows = export("-DELETED")
-        elif cadence:
-            rows = export("(", "+PENDING", "or", "+WAITING", "or", "status:recurring", ")")
-        else:
-            rows = export("(", "+PENDING", "or", "+WAITING", ")")
+        rows = export("(", "+PENDING", "or", "+WAITING", *(["or", "status:recurring"] if cadence else ()), ")")
         if cadence:
             title_words = words(args.title)
             matches = [
@@ -612,8 +607,22 @@ def main(stack):
                     _print_existing_match(current, "Found existing recurring reminder", zone, annotate_note=annotate_note)
                     return
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
+        label_rows = rows
         if args.labels:
-            projects, tags, unseen = selected_labels(rows, args.labels, glossary=glossary)
+            known_open = (
+                {row.get("project") for row in rows}
+                | {tag for row in rows for tag in row.get("tags", ())}
+                | defined_projects(glossary)
+            ) - {None, ""}
+            unseen_in_open = sorted({name for name in args.labels if LABEL_PATTERN.fullmatch(name)} - known_open)
+            if unseen_in_open:
+                or_terms = []
+                for name in unseen_in_open:
+                    if or_terms:
+                        or_terms.append("or")
+                    or_terms.extend([f"project.is:{name}", "or", f"+{name}"])
+                label_rows = [*rows, *export("-DELETED", "(", *or_terms, ")")]
+            projects, tags, unseen = selected_labels(label_rows, args.labels, glossary=glossary)
             if unseen:
                 raise ValueError(
                     "Label(s) never seen before: " + ", ".join(unseen) + ". "
@@ -634,8 +643,9 @@ def main(stack):
         if not args.no_auto_labels:
             project_name = expected.get("project")
             project_rows = (
-                rows
-                if args.labels or any(row.get("project") == project_name for row in rows)
+                label_rows
+                if (args.labels and project_name in args.labels)
+                or any(row.get("project") == project_name for row in rows)
                 else None
             )
             _require_known_project(project_name, glossary, rows=project_rows)

@@ -22,6 +22,7 @@ from lookup_aliases import (
     validate_label_name, validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 from task_dates import display_iteration_rule, display_task_dates
+from task_titles import validate_write_title
 
 mcp = FastMCP("taskscout", instructions=(
     "Display local dates/times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] (omit zero seconds and Z; omit time only for dated midnight; time-only midnight is 00:00). Preserve native Taskwarrior syntax in rules/filters. "
@@ -631,10 +632,20 @@ def _require_timezone(message: str) -> tuple[str, dict | None]:
     return zone, None
 
 
+def _validate_title(title: str) -> dict | None:
+    try:
+        validate_write_title(title)
+    except ValueError as error:
+        return {"status": "error", "message": str(error)}
+    return None
+
+
 def _build_add_args(
-    *, no_auto_labels: bool = False, labels: list[str] | None = None,
+    title: str | None = None, *, no_auto_labels: bool = False, labels: list[str] | None = None,
     project: str = "", priority: str = "", note: str = "", extra: tuple[str, ...] | list[str] = (),
 ) -> tuple[list[str] | None, dict | None]:
+    if title is not None and (title_error := _validate_title(title)):
+        return None, title_error
     if note and not note.strip():
         return None, {"status": "error", "message": "Provide non-empty note text."}
     if no_auto_labels and labels:
@@ -680,7 +691,7 @@ def add_undated(
     Never create a task from a past-tense completion statement. On needs_labels, retry with identical details and selected labels (or []). Follow with link_dependency if preparing for an existing task.
     """
     args, error = _build_add_args(
-        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
+        title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
     if error is not None:
         return error
@@ -730,7 +741,7 @@ def ensure_recurring_reminder(
     if error := _validate_clock_pairs((reminder_date, reminder_time)):
         return error
     common_args, error = _build_add_args(
-        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
+        title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
     if error is not None:
         return error
@@ -823,7 +834,7 @@ def add_with_details(
     if prerequisite_uuid:
         extra.extend(["--depends", str(prerequisite_uuid)])
     common_args, error = _build_add_args(
-        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note, extra=extra,
+        title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note, extra=extra,
     )
     if error is not None:
         return error
@@ -978,6 +989,8 @@ def find_open(title: str) -> dict:
 @mcp.tool(name="rename")
 def rename_task(uuid: UUID, title: str) -> dict:
     """Rename an open task by its verified UUID, then sync and verify the new title."""
+    if error := _validate_title(title):
+        return error
     return run(WRITE, "modify", str(uuid), f"--title={title}", key="task", expected=dict)
 
 

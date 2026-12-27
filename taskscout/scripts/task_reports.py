@@ -1005,6 +1005,31 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
     phrase = title.strip()
     if not target_uuid and not phrase:
         raise ValueError("Provide a task uuid or title.")
+    now = datetime.now(timezone.utc)
+    if target_uuid:
+        matches = export_rows(executable, ["rc.context=none", f"uuid:{target_uuid}"], "export")[:1]
+        if not matches:
+            return {"found": False, "task": None}
+        row = matches[0]
+        deps = row.get("depends", ())
+        prereqs = export_by_uuids(executable, deps, OPEN_FILTER) if deps else []
+        open_by_uuid = {item["uuid"]: item for item in prereqs}
+        unlocks_by_uuid = {}
+        if row.get("status") in OPEN_STATUSES:
+            open_by_uuid[row["uuid"]] = row
+            dependents = [
+                item for item in export_rows(
+                    executable, ["rc.context=none", OPEN_FILTER, f"depends.contains:{target_uuid}"], "export",
+                )
+                if target_uuid in item.get("depends", ())
+            ]
+            dependents.sort(key=task_sort_key)
+            if dependents:
+                unlocks_by_uuid[target_uuid] = dependents
+        return {
+            "found": True,
+            "task": inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records, now=now),
+        }
     open_rows = _export_open_rows_sorted(executable)
     open_by_uuid = {row["uuid"]: row for row in open_rows}
     open_titles = {uuid: row["description"] for uuid, row in open_by_uuid.items()}
@@ -1014,7 +1039,6 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
             unlocks_by_uuid.setdefault(dep, []).append(row)
     for dependents in unlocks_by_uuid.values():
         dependents.sort(key=task_sort_key)
-    now = datetime.now(timezone.utc)
     row, unresolved = resolve_task_target(
         executable, open_rows, open_by_uuid, open_titles, zone,
         target_uuid=target_uuid, title=phrase, include_closed=include_closed,

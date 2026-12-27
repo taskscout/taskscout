@@ -1752,3 +1752,52 @@ class ReportTests(unittest.TestCase):
                 task_reports.read_reports("task", bad_labels)
             with self.assertRaisesRegex(ValueError, "start_date must be on or before end_date"):
                 task_reports.read_reports("task", bad_recent)
+
+    def test_inspect_report_scopes_exports_when_uuid_provided(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        u_prereq = "31000000-0000-4000-8000-000000000001"
+        u_target = "31000000-0000-4000-8000-000000000002"
+        u_unlock = "31000000-0000-4000-8000-000000000003"
+        u_closed = "31000000-0000-4000-8000-000000000004"
+        u_missing = "31000000-0000-4000-8000-000000000005"
+        rows_by_uuid = {
+            u_prereq: {"uuid": u_prereq, "description": "Buy stamps", "status": "pending"},
+            u_target: {"uuid": u_target, "description": "Mail card", "status": "pending", "depends": [u_prereq]},
+            u_unlock: {"uuid": u_unlock, "description": "Confirm receipt", "status": "pending", "depends": [u_target]},
+            u_closed: {"uuid": u_closed, "description": "Old task", "status": "completed", "end": "20261225T170000Z"},
+        }
+        calls = []
+
+        def fake_export(executable, filters, *command):
+            calls.append((tuple(filters), command))
+            for token in filters:
+                if token.startswith("uuid:"):
+                    row = rows_by_uuid.get(token.split(":", 1)[1])
+                    return [row] if row else []
+                if token == f"depends.contains:{u_target}":
+                    return [rows_by_uuid[u_unlock]]
+            return [rows_by_uuid[u_prereq]]
+
+        with (
+            mock.patch.object(task_reports, "_export_open_rows_sorted", side_effect=AssertionError("unexpected open scan")),
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_export),
+        ):
+            open_res = task_reports.render_inspect(task_reports.inspect_report("task", zone, target_uuid=u_target))
+            closed_res = task_reports.render_inspect(task_reports.inspect_report("task", zone, target_uuid=u_closed))
+            missing_res = task_reports.render_inspect(task_reports.inspect_report("task", zone, target_uuid=u_missing))
+
+        self.assertTrue(open_res["found"])
+        self.assertEqual(open_res["task"]["blocked_by"], ["Buy stamps"])
+        self.assertEqual(open_res["task"]["unlocks"], ["Confirm receipt"])
+        self.assertTrue(closed_res["found"])
+        self.assertFalse(missing_res["found"])
+        self.assertEqual(calls, [
+            (("rc.context=none", f"uuid:{u_target}"), ("export",)),
+            (("rc.context=none", task_reports.OPEN_FILTER, "(", f"uuid:{u_prereq}", ")"), ("export",)),
+            (("rc.context=none", task_reports.OPEN_FILTER, f"depends.contains:{u_target}"), ("export",)),
+            (("rc.context=none", f"uuid:{u_closed}"), ("export",)),
+            (("rc.context=none", f"uuid:{u_missing}"), ("export",)),
+        ])

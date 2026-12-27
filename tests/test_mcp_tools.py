@@ -2245,8 +2245,11 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         glossary_path = Path(self.env["TASKSCOUT_LABELS"])
         glossary_path.write_text(json.dumps({"auto_labeling": True, "projects": {}, "tags": {}}), encoding="utf-8")
 
+        self.run_command("task", "add", "project:openproj", "--", "Open task")
         self.run_command("task", "add", "project:archived", "--", "Finished earlier")
         self.run_command("task", "project:archived", "done")
+        self.run_command("task", "add", "project:archived2", "--", "Finished label only")
+        self.run_command("task", "project:archived2", "done")
         self.run_command("task", "add", "project:gone", "--", "Deleted earlier")
         self.run_command("task", "project:gone", "delete")
 
@@ -2288,13 +2291,21 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                         WRITE.main(stack)
 
             with (
-                patch.object(sys, "argv", ["write_task.py", "add", "--labels", "archived", "--", "Labeled follow up"]),
+                patch.object(sys, "argv", ["write_task.py", "add", "--labels", "archived2", "--", "Labeled follow up"]),
+                patch("sys.stdout", new_callable=StringIO),
+            ):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
+
+            with (
+                patch.object(sys, "argv", ["write_task.py", "add", "--labels", "openproj", "--", "Open follow up"]),
                 patch("sys.stdout", new_callable=StringIO),
             ):
                 with ExitStack() as stack:
                     WRITE.main(stack)
 
         self.assertNotIn((), calls)
+        self.assertNotIn(("-DELETED",), calls)
         scan_calls = [c for c in calls if not (len(c) == 1 and c[0].count("-") == 4)]
         self.assertEqual(scan_calls, [
             ("(", "+PENDING", "or", "+WAITING", ")"),
@@ -2303,7 +2314,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             ("project.is:archived", "-DELETED"),
             ("(", "+PENDING", "or", "+WAITING", ")"),
             ("project.is:gone", "-DELETED"),
-            ("-DELETED",),
+            ("(", "+PENDING", "or", "+WAITING", ")"),
+            ("-DELETED", "(", "project.is:archived2", "or", "+archived2", ")"),
+            ("(", "+PENDING", "or", "+WAITING", ")"),
         ])
 
     def test_metadata_pending_scoped_snooze_validation_and_predefined_hygiene(self):
@@ -2377,6 +2390,11 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             bad_projects = MCP.projects(project="bad project!")
             bad_deps = MCP.dependencies(project="bad project!")
             bad_hygiene = MCP.hygiene(project="bad project!")
+            blank_add = MCP.add_undated("   ")
+            done_add = MCP.add_undated("Task (done)")
+            multiline_add = MCP.add_with_details("Line 1\nLine 2")
+            blank_recur = MCP.ensure_recurring_reminder(" ", "P1D", "fixed")
+            done_rename = MCP.rename_task(uid, "Done (done)")
 
         self.assertIn("Invalid project name", bad_update_proj["message"])
         self.assertIn("Invalid project name", bad_add_proj["message"])
@@ -2389,10 +2407,16 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("Invalid project name", bad_projects["message"])
         self.assertIn("Invalid project name", bad_deps["message"])
         self.assertIn("Invalid project name", bad_hygiene["message"])
+        self.assertIn("nonempty single line", blank_add["message"])
+        self.assertIn("completion status", done_add["message"])
+        self.assertIn("nonempty single line", multiline_add["message"])
+        self.assertIn("nonempty single line", blank_recur["message"])
+        self.assertIn("completion status", done_rename["message"])
         for err in (
             bad_update_proj, bad_add_proj, bad_add_label, conflict_add,
             bad_recent_proj, bad_recent_tag, bad_recent_date, reversed_recent,
             bad_projects, bad_deps, bad_hygiene,
+            blank_add, done_add, multiline_add, blank_recur, done_rename,
         ):
             self.assertEqual(err["status"], "error")
 
