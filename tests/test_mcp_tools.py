@@ -226,6 +226,14 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             include_details=True,
         )
 
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok"}) as mocked:
+            ranged = MCP.recent(start_date="2026-12-10", end_date="2026-12-15")
+        self.assertEqual(ranged, {"status": "ok"})
+        mocked.assert_called_once_with(
+            "recent", "--days", "7", "--limit", "20", "--start-date=2026-12-10", "--end-date=2026-12-15",
+            include_details=False,
+        )
+
     def test_confirmation_includes_weekday_only_for_upcoming_taskwarrior_week(self):
         from datetime import date
         from task_dates import confirmation
@@ -695,6 +703,19 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         missed = json.loads(self.run_command(*reporter, "--days", "1", "--search", "dentist"))
         self.assertEqual(missed["count"], 0)
         self.assertEqual(missed["reply_to_user"], "No recent task activity.")
+
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        today_str = datetime.now(ZoneInfo("America/Boise")).date().isoformat()
+        dated = json.loads(self.run_command(*reporter, "--start-date", today_str, "--end-date", today_str))
+        self.assertEqual(dated["count"], 2)
+        self.assertEqual(dated["start_date"], today_str)
+        self.assertEqual(dated["end_date"], today_str)
+        self.assertEqual(dated["days"], 1)
+
+        past = json.loads(self.run_command(*reporter, "--start-date", "2020-01-01", "--end-date", "2020-01-02"))
+        self.assertEqual(past["count"], 0)
+        self.assertEqual(past["reply_to_user"], "No task activity between 2020-01-01 and 2020-01-02.")
 
     def test_projects_report_summarizes_counts_next_action_blocked_and_unassigned(self):
         self.run_command("task", "add", "project:home", "due:2020-01-01", "--", "Fix leaky faucet")

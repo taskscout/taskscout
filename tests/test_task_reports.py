@@ -1192,3 +1192,73 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(rendered_inspect["ambiguous"])
         self.assertIn("completed: 2026-12-25 11:47", rendered_inspect["reply_to_user"])
         self.assertIn("deleted: 2026-12-24 09:15", rendered_inspect["reply_to_user"])
+
+    def test_recent_report_supports_date_range_and_validation(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        rows = [
+            {
+                "uuid": "20000000-0000-4000-8000-000000000001",
+                "description": "Too early",
+                "status": "completed",
+                "entry": "20261218T170000Z",
+                "end": "20261220T065959Z",  # 2026-12-19 23:59:59 -07:00
+            },
+            {
+                "uuid": "20000000-0000-4000-8000-000000000002",
+                "description": "Inside completed",
+                "status": "completed",
+                "entry": "20261220T180000Z",
+                "end": "20261221T190000Z",  # 2026-12-21 12:00 -07:00
+            },
+            {
+                "uuid": "20000000-0000-4000-8000-000000000003",
+                "description": "Started later, added inside",
+                "status": "pending",
+                "entry": "20261224T170000Z",  # 2026-12-24 10:00 -07:00
+                "start": "20261226T170000Z",  # 2026-12-26 10:00 -07:00
+            },
+        ]
+
+        with mock.patch.object(task_reports, "export_rows", return_value=rows):
+            bounded = task_reports.recent_report(
+                "task", [], zone, date(2026, 12, 26), 7, 20,
+                start_date="2026-12-20", end_date="2026-12-24",
+            )
+            rendered = task_reports.render_recent(bounded)
+            single_empty = task_reports.render_recent(
+                task_reports.recent_report(
+                    "task", [], zone, date(2026, 12, 26), 7, 20,
+                    start_date="2026-12-22", end_date="2026-12-22",
+                )
+            )
+            range_empty = task_reports.render_recent(
+                task_reports.recent_report(
+                    "task", [], zone, date(2026, 12, 26), 7, 20,
+                    start_date="2026-12-22", end_date="2026-12-23",
+                )
+            )
+            end_only = task_reports.recent_report(
+                "task", [], zone, date(2026, 12, 26), 3, 20, end_date="2026-12-21",
+            )
+
+        self.assertEqual(bounded["days"], 5)
+        self.assertEqual(bounded["start_date"], "2026-12-20")
+        self.assertEqual(bounded["end_date"], "2026-12-24")
+        self.assertEqual(bounded["count"], 2)
+        self.assertEqual([t["description"] for t in bounded["sections"]["Completed"]], ["Inside completed"])
+        self.assertEqual([t["description"] for t in bounded["sections"]["Added"]], ["Started later, added inside"])
+        self.assertEqual(rendered["start_date"], "2026-12-20")
+        self.assertEqual(rendered["end_date"], "2026-12-24")
+        self.assertEqual(single_empty["reply_to_user"], "No task activity on 2026-12-22.")
+        self.assertEqual(range_empty["reply_to_user"], "No task activity between 2026-12-22 and 2026-12-23.")
+        self.assertEqual(end_only["start_date"], "2026-12-19")
+        self.assertEqual(end_only["end_date"], "2026-12-21")
+        self.assertEqual(end_only["count"], 2)
+
+        with self.assertRaises(ValueError):
+            task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 20, start_date="2026-12-25", end_date="2026-12-20")
+        with self.assertRaises(ValueError):
+            task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 20, start_date="bad-date")

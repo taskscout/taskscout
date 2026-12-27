@@ -553,7 +553,21 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit, i
 RECENT_SECTIONS = ("Completed", "Started", "Added", "Updated", "Deleted")
 
 
-def recent_event(row, zone, start_day):
+def _parse_recent_date(value, label_text):
+    if value is None or isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        try:
+            return date.fromisoformat(cleaned)
+        except ValueError as error:
+            raise ValueError(f"{label_text} must be YYYY-MM-DD.") from error
+    raise ValueError(f"{label_text} must be YYYY-MM-DD.")
+
+
+def recent_event(row, zone, start_day, end_day=None):
     status = row.get("status")
     if status == "recurring":
         return None
@@ -565,14 +579,22 @@ def recent_event(row, zone, start_day):
     for heading, field in candidates:
         if raw := row.get(field):
             local = local_timestamp(raw, zone)
-            if local.date() >= start_day:
+            day = local.date()
+            if day >= start_day and (end_day is None or day <= end_day):
                 return heading, field, local
     return None
 
 
-def recent_report(executable, filters, zone, today, days, limit, include_records=False, search=""):
+def recent_report(executable, filters, zone, today, days, limit, include_records=False, search="", start_date=None, end_date=None):
     search_text = search.strip()
-    start_day = today - timedelta(days=days - 1)
+    start_bound = _parse_recent_date(start_date, "start_date")
+    end_bound = _parse_recent_date(end_date, "end_date")
+    has_range = start_bound is not None or end_bound is not None
+    end_day = end_bound or today
+    start_day = start_bound or (end_day - timedelta(days=days - 1))
+    if start_day > end_day:
+        raise ValueError("start_date must be on or before end_date.")
+    effective_days = (end_day - start_day).days + 1 if has_range else days
     prefilter_day = (start_day - timedelta(days=1)).isoformat()
     rows = export_rows(
         executable, ["rc.context=none", *filters],
@@ -583,7 +605,7 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
     rows = filter_rows_by_search(rows, search_text)
     events = []
     for row in rows:
-        if matched := recent_event(row, zone, start_day):
+        if matched := recent_event(row, zone, start_day, end_day if has_range else None):
             heading, field, local = matched
             events.append((heading, field, local, row))
     events.sort(key=lambda item: (-item[2].timestamp(), item[3]["description"].casefold(), item[3]["uuid"]))
@@ -597,7 +619,10 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
             details[field] = local_iso
         details.update(event_label=heading.casefold(), event_field=field, event_time=local_iso)
         grouped[heading].append(details)
-    result = {"days": days, "count": len(events), "sections": grouped}
+    result = {"days": effective_days, "count": len(events), "sections": grouped}
+    if has_range:
+        result["start_date"] = start_day.isoformat()
+        result["end_date"] = end_day.isoformat()
     if search_text:
         result["search"] = search_text
     return result
@@ -1383,6 +1408,7 @@ def read_reports(executable, args):
     if args.mode == "recent":
         return recent_report(
             executable, filters, zone, today, args.days, args.limit, args.task_records, args.search,
+            start_date=args.start, end_date=args.end,
         )
     if args.mode == "projects":
         return projects_report(
@@ -1702,14 +1728,23 @@ def render_recent(report, include_details=False):
     if hidden := report["count"] - shown:
         if sections:
             sections[-1] += f"\n- ... and {hidden} more"
+    if "start_date" in report and "end_date" in report:
+        start_d, end_d = report["start_date"], report["end_date"]
+        empty = (
+            f"No task activity on {start_d}." if start_d == end_d
+            else f"No task activity between {start_d} and {end_d}."
+        )
+    else:
+        empty = "No recent task activity."
     result = {
         "days": report["days"],
         "count": report["count"],
         "activity": records,
-        "reply_to_user": report_text(sections, "No recent task activity."),
+        "reply_to_user": report_text(sections, empty),
     }
-    if "search" in report:
-        result["search"] = report["search"]
+    for key in ("start_date", "end_date", "search"):
+        if key in report:
+            result[key] = report[key]
     return result
 
 
@@ -2046,6 +2081,10 @@ def main():
                         help="existing tag for Someday/Maybe")
     parser.add_argument("--days", type=int, choices=range(366), default=None,
                         metavar="0–365", help="days ahead for deadline/hygiene reports or back for recent activity")
+    parser.add_argument("--start-date", "--start", dest="start", type=date.fromisoformat,
+                        help="inclusive YYYY-MM-DD start date for recent activity")
+    parser.add_argument("--end-date", "--end", dest="end", type=date.fromisoformat,
+                        help="inclusive YYYY-MM-DD end date for recent activity")
     parser.add_argument("--stale-days", type=int, default=30, help="untouched days threshold for hygiene and projects")
     parser.add_argument("--flagged-only", action="store_true", help="include only projects with health flags in projects")
     parser.add_argument("--wip-limit", type=wip_choice,
@@ -2060,6 +2099,8 @@ def main():
         args.days = 7 if args.mode in {"recent", "hygiene"} else 0
     if args.mode == "recent" and args.days < 1:
         parser.error("--days must be at least 1 for recent")
+    if args.mode != "recent" and (args.start is not None or args.end is not None):
+        parser.error("--start-date and --end-date are only supported with recent")
     if args.stale_days < 1:
         parser.error("--stale-days must be at least 1")
     if args.limit is None:
