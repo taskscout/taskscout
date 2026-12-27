@@ -260,10 +260,12 @@ def task_details(row, zone, dependencies, include_uuid=False, *, include_recurre
     if include_uuid:
         details["uuid"] = row["uuid"]
         details.update({field: row[field] for field in ("status", "project", "tags", "depends", "priority") if field in row})
+        if include_meta and row.get("status") in OPEN_STATUSES and is_waiting(row, now):
+            details["waiting"] = True
     else:
         if closed:
             details["status"] = row["status"]
-        elif include_meta and row.get("status") in ("pending", "waiting") and is_waiting(row, now):
+        elif include_meta and row.get("status") in OPEN_STATUSES and is_waiting(row, now):
             details["status"] = "waiting"
         if include_meta:
             details.update({field: row[field] for field in ("project", "tags", "priority") if field in row})
@@ -1666,7 +1668,9 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
     fields = []
     status = row.get("status")
     if meta:
-        if status == "waiting" or (status in CLOSED_STATUSES and (not event or row.get("event_field") != "end")):
+        if status == "waiting" or row.get("waiting"):
+            fields.append("status: waiting")
+        elif status in CLOSED_STATUSES and (not event or row.get("event_field") != "end"):
             fields.append(f"status: {status}")
         fields.extend(_meta_fields(row))
     if recur and (rec_text := _format_recurrence(row)):

@@ -1001,6 +1001,8 @@ def change_recurrence_type(
 @mcp.tool()
 def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationRule) -> dict:
     """Replace an existing series's native iter rule (setting, extending, or removing bounds; retains interval/bounds unless changed). Uses verified current UUID and exact title; classic conversion may return a new UUID."""
+    if error := _require_expected_title(expected_title):
+        return error
     rule = iter.strip()
     try:
         zone = configured_timezone()

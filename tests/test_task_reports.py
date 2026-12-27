@@ -2079,3 +2079,67 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(closed["found"])
         self.assertNotIn("unlocks", closed["task"])
         self.assertFalse(missing["found"])
+
+    def test_waiting_iterative_and_pending_tasks_render_waiting_with_records(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        deferred_iterative = {
+            "uuid": "72000000-0000-4000-8000-000000000001",
+            "description": "Water plants",
+            "status": "iterative",
+            "project": "home",
+            "wait": "20990101T070000Z",
+            "due": "20990102T065959Z",
+            "iter": "P3D",
+            "iter_type": "chained",
+            "entry": "20261226T170000Z",
+            "urgency": 4.0,
+        }
+        active_iterative = {
+            "uuid": "72000000-0000-4000-8000-000000000002",
+            "description": "Water plants outdoor",
+            "status": "iterative",
+            "project": "home",
+            "wait": "20200101T070000Z",
+            "iter": "P1W",
+            "iter_type": "fixed",
+            "entry": "20261226T170000Z",
+            "urgency": 2.0,
+        }
+        unassigned_waiting = {
+            "uuid": "72000000-0000-4000-8000-000000000003",
+            "description": "Renew passport",
+            "status": "pending",
+            "wait": "20990101T070000Z",
+            "entry": "20261226T170000Z",
+            "urgency": 1.0,
+        }
+        with (
+            mock.patch.object(task_reports, "export_rows", return_value=[deferred_iterative, active_iterative, unassigned_waiting]),
+            mock.patch.object(task_reports, "read_glossary", return_value={"projects": {}}),
+        ):
+            queried_records = task_reports.query_report("task", "project:home", zone, 10, include_records=True)
+            rendered_query = task_reports.render_query(queried_records, include_details=True)
+            compact_query = task_reports.render_query(queried_records, include_details=False)
+            ambiguous_inspect = task_reports.render_inspect(
+                task_reports.inspect_report("task", zone, title="Water plants", include_records=True),
+            )
+            hygiene = task_reports.render_hygiene(
+                task_reports.hygiene_report("task", [], zone, date(2026, 12, 27), include_records=True),
+            )
+
+        self.assertEqual(queried_records["tasks"][0]["status"], "iterative")
+        self.assertTrue(queried_records["tasks"][0]["waiting"])
+        self.assertNotIn("waiting", queried_records["tasks"][1])
+        self.assertTrue(rendered_query["tasks"][0]["waiting"])
+        self.assertNotIn("waiting", compact_query["tasks"][0])
+        expected_line = (
+            "- Water plants — status: waiting · project: `home` · repeats: chained `P3D` "
+            "· wait: 2099-01-01 · due: 2099-01-01"
+        )
+        self.assertEqual(compact_query["reply_to_user"].splitlines()[0], expected_line)
+        self.assertNotIn("status: waiting", compact_query["reply_to_user"].splitlines()[1])
+        self.assertIn(expected_line, ambiguous_inspect["reply_to_user"])
+        self.assertIn("- Renew passport — status: waiting · wait: 2099-01-01", hygiene["reply_to_user"])

@@ -604,7 +604,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(fitness["count"], 2)
         self.assertEqual([t["description"] for t in fitness["tasks"]], ["Swim 450 yards", "Rest knees"])
         self.assertIn("Swim 450 yards — project: `fitness` · tags: `+swim` · priority: H · due: 2027-01-10", fitness["reply_to_user"])
-        self.assertIn("Rest knees — project: `fitness` · wait: 2027-01-05", fitness["reply_to_user"])
+        self.assertIn("Rest knees — status: waiting · project: `fitness` · wait: 2027-01-05", fitness["reply_to_user"])
 
         projectless = json.loads(self.run_command(*reporter, "--filter=project:"))
         self.assertEqual([t["description"] for t in projectless["tasks"]], ["Buy stamps"])
@@ -3220,6 +3220,38 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 WT.classic_to_iterative(before, "fixed", interval="FREQ=MONTHLY;UNTIL=20261220T235959Z")
         mocked_wait.assert_not_called()
         mocked_write.assert_not_called()
+
+    def test_query_renders_waiting_on_deferred_iterative_and_interval_requires_title(self):
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "Invalid/Zone"}),
+            patch.object(MCP, "run") as mocked_run,
+        ):
+            blank_title = MCP.change_recurrence_interval(
+                UUID("44444444-4444-4444-8444-444444444409"), "   ", "P1W",
+            )
+        mocked_run.assert_not_called()
+        self.assertEqual(blank_title, {"status": "error", "message": "Provide the expected task title."})
+
+        with patch.dict(os.environ, self.env):
+            added = MCP.ensure_recurring_reminder(
+                "Water orchids",
+                "P1W",
+                "chained",
+                first_due_date="2099-01-05",
+                reminder_date="2099-01-02",
+                no_auto_labels=True,
+            )
+            self.assertEqual(added["status"], "ok")
+            queried = MCP.query(filter="status:iterative")
+            detailed = MCP.query(filter="status:iterative", include_details=True)
+
+        self.assertEqual(queried["status"], "ok")
+        self.assertIn(
+            "- Water orchids — status: waiting · repeats: chained `P1W` · wait: 2099-01-02 · due: 2099-01-05",
+            queried["reply_to_user"],
+        )
+        self.assertEqual(detailed["tasks"][0]["status"], "iterative")
+        self.assertTrue(detailed["tasks"][0]["waiting"])
 
 
 
