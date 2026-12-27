@@ -2422,6 +2422,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             empty_find_open = MCP.find_open("---")
             empty_find_closed = MCP.find_closed("   ", "completed")
             punct_inspect = MCP.inspect_task(title="---")
+            empty_inspect = MCP.inspect_task()
             punct_deps = MCP.dependencies(title="---")
             same_alias = MCP.remember_lookup_alias("Buy stamps", "buy stamps")
             blank_alias = MCP.remember_lookup_alias("Buy stamps", "---")
@@ -2533,6 +2534,15 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
         ):
             self.assertEqual(err["message"], "Provide the expected task title.")
+        self.assertEqual(empty_inspect["message"], "Provide a task uuid or title.")
+        for report_err in (
+            bad_recent_proj, bad_recent_tag, bad_recent_date, reversed_recent,
+            bad_projects, bad_deps, bad_hygiene, ws_deps, ws_hygiene,
+            bad_weekly_wait, bad_weekly_someday, bad_query_filter, bad_query_quote,
+            bad_labels_filter, punct_inspect, empty_inspect, punct_deps,
+            future_recent_start, bad_recent_tz,
+        ):
+            self.assertEqual(report_err["reply_to_user"], "TaskScout couldn't generate the report.")
         for err in (
             bad_update_proj, bad_add_proj, bad_add_label, conflict_add,
             bad_recent_proj, bad_recent_tag, bad_recent_date, reversed_recent,
@@ -2540,7 +2550,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             blank_add, done_add, multiline_add, blank_recur, done_rename,
             self_link, self_unlink, bad_weekly_wait, bad_weekly_someday,
             bad_query_filter, bad_query_quote, bad_labels_filter,
-            empty_find_open, empty_find_closed, punct_inspect, punct_deps,
+            empty_find_open, empty_find_closed, punct_inspect, empty_inspect, punct_deps,
             same_alias, blank_alias, blank_iter_recur, blank_iter_change,
             bad_iter_recur, bad_iter_rolling, bad_iter_until,
             blank_expect_timing, blank_expect_modify, blank_expect_rtype,
@@ -2551,6 +2561,11 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             future_recent_start, past_snooze, bad_recent_tz, bad_snooze_tz,
         ):
             self.assertEqual(err["status"], "error")
+        with patch.object(MCP, "run", side_effect=lambda *args, **kwargs: {"status": "error", "message": "boom"}):
+            failed_labels = MCP.list_labels()
+            failed_wip = MCP.set_wip_limit(3)
+        self.assertEqual(failed_labels["reply_to_user"], "TaskScout couldn't generate the report.")
+        self.assertNotIn("reply_to_user", failed_wip)
 
     def test_shared_history_window_validation(self):
         from datetime import date
@@ -2667,8 +2682,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(
             mocked_labels.call_args_list,
             [
-                call(SCRIPTS / "task_reports.py", "labels", "--kind", "both", "--filter=-DELETED", key="inventory"),
-                call(SCRIPTS / "task_reports.py", "labels", "--kind", "tags", "--filter=+PENDING", key="inventory"),
+                call(SCRIPTS / "task_reports.py", "labels", "--kind", "both", "--filter=-DELETED", key="inventory", report_error=True),
+                call(SCRIPTS / "task_reports.py", "labels", "--kind", "tags", "--filter=+PENDING", key="inventory", report_error=True),
             ],
         )
 

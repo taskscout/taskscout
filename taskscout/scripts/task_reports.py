@@ -17,9 +17,10 @@ from find_open_tasks import (
     STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, task_sort_key, term_variants,
 )
 from lookup_aliases import (
-    LABEL_PATTERN, glossary_path, is_predefined_project, label_filter, read_glossary, task_error_detail,
+    LABEL_PATTERN, edit_glossary, glossary_path, has_complete_metadata, is_predefined_project, label_filter,
+    read_glossary, task_error_detail,
 )
-from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
+from project_metadata import closeout_cycle
 from task_dates import configured_timezone, display_iteration_rule, escape_markdown, parse_task_timestamp, validate_date_range
 
 

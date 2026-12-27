@@ -3,7 +3,7 @@
 
 import argparse
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from contextlib import ExitStack, contextmanager
 import fcntl
 import json

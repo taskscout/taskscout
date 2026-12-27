@@ -165,10 +165,20 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     return response
 
 
-def _run_with_reply(helper: Path, *args: str, key: str) -> dict:
+def _error_response(message: str, *, include_reply: bool = False) -> dict:
+    """Return a structured MCP error payload, adding reply_to_user for report tools."""
+    response = {"status": "error", "message": message}
+    if include_reply:
+        response["reply_to_user"] = "TaskScout couldn't generate the report."
+    return response
+
+
+def _run_with_reply(helper: Path, *args: str, key: str, report_error: bool = False) -> dict:
     response = run(helper, *args, key=key, expected=dict)
     if response["status"] == "ok":
         response["reply_to_user"] = response[key].pop("reply_to_user")
+    elif report_error:
+        response["reply_to_user"] = "TaskScout couldn't generate the report."
     return response
 
 
@@ -248,7 +258,7 @@ def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = 
         if raw:
             cleaned_tag, error = validate_tag_name(raw)
             if error:
-                return {"status": "error", "message": error}
+                return _error_response(error, include_reply=True)
             args.extend([flag, cleaned_tag])
     return rendered_report("weekly", *args, include_details=include_details)
 
@@ -348,25 +358,29 @@ def _local_today() -> tuple[date | None, str | None]:
     return datetime.now(zone).date(), None
 
 
-def _validate_date_range(start_date: str, end_date: str) -> tuple[date | None, date | None, dict | None]:
+def _validate_date_range(
+    start_date: str, end_date: str, *, include_reply: bool = False,
+) -> tuple[date | None, date | None, dict | None]:
     try:
         start_bound, end_bound = validate_date_range(start_date, end_date)
     except ValueError as error:
-        return None, None, {"status": "error", "message": str(error)}
+        return None, None, _error_response(str(error), include_reply=include_reply)
     return start_bound, end_bound, None
 
 
-def _validate_scope_args(project: str = "", tags: tuple[str, ...] = ()) -> tuple[str, list[str], dict | None]:
+def _validate_scope_args(
+    project: str = "", tags: tuple[str, ...] = (), *, include_reply: bool = False,
+) -> tuple[str, list[str], dict | None]:
     cleaned_project = ""
     if project:
         cleaned_project, error = validate_project_name(project)
         if error:
-            return "", [], {"status": "error", "message": error}
+            return "", [], _error_response(error, include_reply=include_reply)
     cleaned_tags = []
     for tag in tags:
         cleaned_tag, error = validate_tag_name(tag)
         if error:
-            return "", [], {"status": "error", "message": error}
+            return "", [], _error_response(error, include_reply=include_reply)
         cleaned_tags.append(cleaned_tag)
     return cleaned_project, cleaned_tags, None
 
@@ -453,10 +467,7 @@ def _validate_filter(expression: str, *, include_reply: bool = False) -> dict | 
     try:
         label_filter(expression)
     except ValueError as error:
-        response = {"status": "error", "message": str(error)}
-        if include_reply:
-            response["reply_to_user"] = "TaskScout couldn't generate the report."
-        return response
+        return _error_response(str(error), include_reply=include_reply)
     return None
 
 
@@ -490,18 +501,18 @@ def recent(
     event: Literal["", "completed", "started", "added", "updated", "deleted"] = "",
 ) -> dict:
     """List recent completions, starts, adds, updates, or deletions in the last N local days (1 for today) or inclusive YYYY-MM-DD start_date/end_date range, with optional event, project, tags, or search. Use this (not history) to check what changed or whether/when a task was done."""
-    cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags)
+    cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags, include_reply=True)
     if scope_error is not None:
         return scope_error
-    start_bound, end_bound, date_error = _validate_date_range(start_date, end_date)
+    start_bound, end_bound, date_error = _validate_date_range(start_date, end_date, include_reply=True)
     if date_error is not None:
         return date_error
     if start_bound is not None and end_bound is None:
         today, tz_error = _local_today()
         if tz_error is not None:
-            return {"status": "error", "message": tz_error}
+            return _error_response(tz_error, include_reply=True)
         if start_bound > today:
-            return {"status": "error", "message": "start_date must be on or before end_date."}
+            return _error_response("start_date must be on or before end_date.", include_reply=True)
     args = ["--days", str(days), "--limit", str(limit)]
     if cleaned_project:
         args.extend(["--project", cleaned_project])
@@ -527,7 +538,7 @@ def projects(
     include_details: IncludeDetails = False,
 ) -> dict:
     """Summarize open projects (counts, health flags, next action). Pass project for one project's metadata, earliest entry, first-observed date, and completed count, or flagged_only to focus on issues."""
-    cleaned_project, _, scope_error = _validate_scope_args(project)
+    cleaned_project, _, scope_error = _validate_scope_args(project, include_reply=True)
     if scope_error is not None:
         return scope_error
     args = ["--limit", str(limit)]
@@ -543,10 +554,7 @@ def projects(
 def _validate_phrase(phrase: str, *, include_reply: bool = False) -> dict | None:
     if words(phrase):
         return None
-    error = {"status": "error", "message": "phrase must contain at least one word or number"}
-    if include_reply:
-        error["reply_to_user"] = "TaskScout couldn't generate the report."
-    return error
+    return _error_response("phrase must contain at least one word or number", include_reply=include_reply)
 
 
 @mcp.tool(name="inspect")
@@ -559,7 +567,7 @@ def inspect_task(
     """Inspect one task's status, project, tags, priority, urgency, timing, recurrence, dependencies/unlocks, timeline, and annotations. Pass uuid or title; set include_closed=true for completed/deleted tasks."""
     phrase = title.strip()
     if uuid is None and not phrase:
-        return {"status": "error", "message": "Provide a task uuid or title."}
+        return _error_response("Provide a task uuid or title.", include_reply=True)
     if uuid is None and (error := _validate_phrase(phrase, include_reply=True)):
         return error
     args = ["--uuid", str(uuid)] if uuid is not None else ["--title", phrase]
@@ -585,7 +593,7 @@ def dependencies(
             return error
         args.extend(["--title", phrase])
     elif project:
-        cleaned_project, _, scope_error = _validate_scope_args(project)
+        cleaned_project, _, scope_error = _validate_scope_args(project, include_reply=True)
         if scope_error is not None:
             return scope_error
         args.extend(["--project", cleaned_project])
@@ -603,7 +611,7 @@ def hygiene(
     """Audit open tasks read-only: due soon without scheduled date, scheduled without deadline, unassigned (with project suggestions), stale, and exact duplicates."""
     args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit)]
     if project:
-        cleaned_project, _, scope_error = _validate_scope_args(project)
+        cleaned_project, _, scope_error = _validate_scope_args(project, include_reply=True)
         if scope_error is not None:
             return scope_error
         args.extend(["--project", cleaned_project])
@@ -614,11 +622,11 @@ def hygiene(
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
     """List project/tag names (use query for tasks) matching a Taskwarrior filter (default +PENDING; e.g. +COMPLETED end.after:sow, or "" / -DELETED for all non-deleted). Works regardless of auto-labeling."""
     expression = filter.strip() or "-DELETED"
-    if error := _validate_filter(expression):
+    if error := _validate_filter(expression, include_reply=True):
         return error
     return _run_with_reply(
         SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={expression}",
-        key="inventory",
+        key="inventory", report_error=True,
     )
 
 
@@ -933,21 +941,15 @@ def change_recurrence_type(
     uuid: UUID, expected_title: str, recurrence_type: Literal["chained", "fixed", "fixed+"],
 ) -> dict:
     """Change an existing recurring series's type (using verified current UUID and exact stored title; 'I meant fixed' suffices). Preserves interval and deadline; classic-to-iterative conversion may return a new UUID. On error, report without adding."""
-    if error := _require_expected_title(expected_title):
-        return error
-    return run(WRITE, "change-recurrence-type", f"--expect-title={expected_title}",
-               str(uuid), recurrence_type, key="task", expected=dict)
+    return _title_checked_write("change-recurrence-type", uuid, expected_title, recurrence_type)
 
 
 @mcp.tool()
 def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationRule) -> dict:
     """Replace an existing series's native iter rule (setting, extending, or removing bounds; retains interval/bounds unless changed). Uses verified current UUID and exact title; classic conversion may return a new UUID."""
-    if error := _require_expected_title(expected_title):
-        return error
     if error := _validate_iteration_rule(iter):
         return error
-    return run(WRITE, "change-recurrence-interval", f"--expect-title={expected_title}",
-               f"--iter={iter}", str(uuid), key="task", expected=dict)
+    return _title_checked_write("change-recurrence-interval", uuid, expected_title, f"--iter={iter}")
 
 
 @mcp.tool()
@@ -1057,11 +1059,16 @@ def update_timing(
     return run(WRITE, *args, key="task", expected=dict)
 
 
-def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
-    """Run a title-checked Taskwarrior modify operation for one verified open task."""
+def _title_checked_write(operation: str, uuid: UUID, expected_title: str, *args: str) -> dict:
+    """Run a title-checked Taskwarrior write operation for one verified task."""
     if error := _require_expected_title(expected_title):
         return error
-    return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", *args, key="task", expected=dict)
+    return run(WRITE, operation, str(uuid), f"--expect-title={expected_title}", *args, key="task", expected=dict)
+
+
+def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
+    """Run a title-checked Taskwarrior modify operation for one verified open task."""
+    return _title_checked_write("modify", uuid, expected_title, *args)
 
 
 @mcp.tool()
@@ -1174,20 +1181,22 @@ def rename_task(uuid: UUID, title: str) -> dict:
     return run(WRITE, "modify", str(uuid), f"--title={title}", key="task", expected=dict)
 
 
+def _dependency_write(operation: str, uuid: UUID, prerequisite_uuid: UUID) -> dict:
+    if uuid == prerequisite_uuid:
+        return {"status": "error", "message": "A task cannot depend on itself."}
+    return run(WRITE, operation, str(uuid), str(prerequisite_uuid), key="task", expected=dict)
+
+
 @mcp.tool()
 def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
     """Make an existing open task wait on prerequisite_uuid (verified UUIDs; preserves existing links). Link only when one clearly requires the other."""
-    if uuid == prerequisite_uuid:
-        return {"status": "error", "message": "A task cannot depend on itself."}
-    return run(WRITE, "link-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
+    return _dependency_write("link-dependency", uuid, prerequisite_uuid)
 
 
 @mcp.tool()
 def unlink_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
     """Remove a prerequisite link from an open task while preserving any other dependencies. Use verified UUIDs."""
-    if uuid == prerequisite_uuid:
-        return {"status": "error", "message": "A task cannot depend on itself."}
-    return run(WRITE, "unlink-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
+    return _dependency_write("unlink-dependency", uuid, prerequisite_uuid)
 
 
 @mcp.tool(name="complete")
@@ -1243,10 +1252,7 @@ def stop_task(uuid: UUID, expected_title: str) -> dict:
 @mcp.tool(name="delete")
 def delete_task(uuid: UUID, expected_title: str) -> dict:
     """Delete a verified open task only on explicit request. For recurring tasks, clarify series vs occurrence first."""
-    if error := _require_expected_title(expected_title):
-        return error
-    return run(WRITE, "delete", str(uuid), f"--expect-title={expected_title}",
-               key="task", expected=dict)
+    return _title_checked_write("delete", uuid, expected_title)
 
 
 @mcp.tool()
@@ -1265,10 +1271,7 @@ def reopen_task(
     uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed",
 ) -> dict:
     """Undo completion or deletion (from_status='deleted') of an ordinary task. Inspect series before reversing recurring tasks."""
-    if error := _require_expected_title(expected_title):
-        return error
-    return run(WRITE, "reopen", str(uuid), f"--expect-title={expected_title}",
-               "--from-status", from_status, key="task", expected=dict)
+    return _title_checked_write("reopen", uuid, expected_title, "--from-status", from_status)
 
 
 @mcp.tool(name="save_alias")

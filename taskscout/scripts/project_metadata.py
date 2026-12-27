@@ -5,13 +5,12 @@ import argparse
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
-import os
 import re
 import subprocess
 from zoneinfo import ZoneInfoNotFoundError
 
 from lookup_aliases import (
-    edit_glossary, glossary_path, has_complete_metadata, project_prompt_suppressed, read_glossary,
+    edit_glossary, glossary_path, project_prompt_suppressed, read_glossary,
     validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 from task_dates import configured_timezone, resolve_snooze_until
