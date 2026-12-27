@@ -611,6 +611,9 @@ def recent(
     event: Literal["", "completed", "started", "added", "updated", "deleted"] = "",
 ) -> dict:
     """List recent completions, starts, adds, updates, or deletions in the last N local days (1 for today) or inclusive YYYY-MM-DD start_date/end_date range, with optional event, project, tags, or search. Use this (not history) to check what changed or whether/when a task was done."""
+    event_filter = event.strip().casefold()
+    if event_filter and event_filter not in ("completed", "started", "added", "updated", "deleted"):
+        return _error_response("event must be one of: completed, started, added, updated, deleted.", include_reply=True)
     if error := _validate_int_arg(days, "days", maximum=365, include_reply=True):
         return error
     if error := _validate_int_arg(limit, "limit", include_reply=True):
@@ -637,8 +640,8 @@ def recent(
         args.append(f"--start-date={start_bound.isoformat()}")
     if end_bound is not None:
         args.append(f"--end-date={end_bound.isoformat()}")
-    if event:
-        args.append(f"--event={event}")
+    if event_filter:
+        args.append(f"--event={event_filter}")
     return rendered_report("recent", *args, include_details=include_details)
 
 
@@ -938,6 +941,17 @@ def _validate_title(title: str) -> tuple[str, dict | None]:
         return "", _error_response(str(error))
 
 
+def _validate_priority(priority: str, *, allow_clear: bool = False) -> tuple[str, dict | None]:
+    cleaned = priority.strip()
+    if allow_clear and is_clear_value(cleaned):
+        return "clear", None
+    upper = cleaned.upper()
+    if upper in {"H", "M", "L"}:
+        return upper, None
+    choices = "H, M, L, or 'clear'" if allow_clear else "H, M, or L"
+    return "", _error_response(f"Priority must be {choices}.")
+
+
 def _build_add_args(
     *, no_auto_labels: bool = False, labels: list[str] | None = None,
     project: str = "", priority: str = "", note: str = "", extra: tuple[str, ...] | list[str] = (),
@@ -950,6 +964,10 @@ def _build_add_args(
         project, project_error = validate_project_name(project)
         if project_error:
             return None, _error_response(project_error)
+    if priority:
+        priority, priority_error = _validate_priority(priority)
+        if priority_error is not None:
+            return None, priority_error
     if labels:
         cleaned_labels = []
         for raw_label in labels:
@@ -1246,7 +1264,10 @@ def update_priority(
     priority: Annotated[Literal["H", "M", "L", "clear"], Field(description="Priority (H, M, L) or 'clear'.")],
 ) -> dict:
     """Set, change, or 'clear' priority on one verified open task (ordinary or iterative)."""
-    return _modify_task(uuid, expected_title, f"--priority={priority}")
+    cleaned_priority, error = _validate_priority(priority, allow_clear=True)
+    if error is not None:
+        return error
+    return _modify_task(uuid, expected_title, f"--priority={cleaned_priority}")
 
 
 @mcp.tool()

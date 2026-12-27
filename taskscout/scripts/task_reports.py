@@ -1278,6 +1278,13 @@ def _suggestion_tokens(text, *, split_delims=False):
     return tokens
 
 
+def _task_suggestion_tokens(row):
+    tokens = _suggestion_tokens(row.get("description", ""))
+    for tag in row.get("tags", ()):
+        tokens |= _suggestion_tokens(tag, split_delims=True)
+    return tokens
+
+
 def build_project_suggestion_index(open_rows, glossary):
     """Build per-project keyword evidence from project names, glossary meanings, and open tasks."""
     glossary_projects = glossary.get("projects", {})
@@ -1305,10 +1312,7 @@ def build_project_suggestion_index(open_rows, glossary):
         proj = row.get("project")
         if not proj:
             continue
-        tokens = _suggestion_tokens(row.get("description", ""))
-        for tag in row.get("tags", ()):
-            tokens |= _suggestion_tokens(tag, split_delims=True)
-        task_tokens[proj].update(tokens)
+        task_tokens[proj].update(_task_suggestion_tokens(row))
     task_doc_freq = Counter()
     for tokens in task_tokens.values():
         task_doc_freq.update(tokens)
@@ -1325,9 +1329,7 @@ def suggest_project_for_task(row, index):
     """Return read-only project suggestion metadata for an unassigned task, if well supported."""
     if not index["candidates"]:
         return {}
-    row_tokens = _suggestion_tokens(row.get("description", ""))
-    for tag in row.get("tags", ()):
-        row_tokens |= _suggestion_tokens(tag, split_delims=True)
+    row_tokens = _task_suggestion_tokens(row)
     if not row_tokens:
         return {}
     ranked = []

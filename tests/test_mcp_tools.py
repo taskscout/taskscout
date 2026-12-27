@@ -3792,5 +3792,24 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertIn("must be an integer", err["message"])
             self.assertEqual(err["reply_to_user"], "TaskScout couldn't generate the report.")
 
+    def test_upfront_priority_and_recent_event_validation(self):
+        uid = UUID("11111111-2222-3333-4444-555555555555")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            bad_add = MCP.add_undated("Buy stamps", no_auto_labels=True, priority="urgent")
+            bad_details = MCP.add_with_details("Buy stamps", no_auto_labels=True, priority=" ")
+            bad_rec = MCP.ensure_recurring_reminder("Play chess", "P1D", "chained", no_auto_labels=True, priority="clear")
+            bad_update = MCP.update_priority(uid, "Buy stamps", "urgent")
+            bad_event = MCP.recent(event="bogus")
+        for err in (bad_add, bad_details, bad_rec, bad_update):
+            self.assertEqual(err["status"], "error")
+            self.assertIn("Priority must be", err["message"])
+        self.assertEqual(bad_event["status"], "error")
+        self.assertIn("event must be one of:", bad_event["message"])
+        self.assertEqual(bad_event["reply_to_user"], "TaskScout couldn't generate the report.")
+
+
 
 
