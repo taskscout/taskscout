@@ -3074,6 +3074,29 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             # 2026-12-27T01:00:00Z is 2026-12-26T18:00:00-07:00 in Boise, before 2026-12-27T00:00:00-07:00.
             WT.validate_iteration_change({"due": "20261227T010000Z"}, "FREQ=DAILY;UNTIL=20261227")
 
+    def test_report_error_reply_and_project_scope_helper(self):
+        with patch.object(
+            MCP, "run",
+            return_value={"status": "error", "message": "Taskwarrior sync failed: timeout"},
+        ):
+            labels_err = MCP.list_labels()
+        self.assertEqual(labels_err["status"], "error")
+        self.assertEqual(labels_err["reply_to_user"], "Taskwarrior sync failed. I couldn't generate the report.")
+
+        with patch.object(
+            MCP, "run",
+            return_value={"status": "error", "message": "Other error"},
+        ):
+            other_err = MCP.list_labels()
+        self.assertEqual(other_err["reply_to_user"], "TaskScout couldn't generate the report.")
+
+        self.assertEqual(MCP._project_scope_args(""), ([], None))
+        self.assertEqual(MCP._project_scope_args(" home "), (["--project", "home"], None))
+        bad_args, bad_err = MCP._project_scope_args("bad project")
+        self.assertEqual(bad_args, [])
+        self.assertEqual(bad_err["status"], "error")
+        self.assertEqual(bad_err["reply_to_user"], "TaskScout couldn't generate the report.")
+
 
 
 

@@ -120,7 +120,7 @@ def _needs_project_definition_check(project: str) -> bool:
 
 def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     if helper.name not in ("task_reports.py", "lookup_aliases.py", HISTORY.name, PROJECT_METADATA.name) and os.environ.get("TASKSCOUT_SYNC") == "off":
-        return {"status": "error", "message": "This helper requires configured sync. Use the skill’s local-only CLI workflow."}
+        return _error_response("This helper requires configured sync. Use the skill’s local-only CLI workflow.")
     try:
         command = [sys.executable]
         if helper == HISTORY:
@@ -134,13 +134,13 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         )
         if result.returncode:
             detail = result.stderr.strip() or result.stdout.strip()
-            return {"status": "error", "message": detail or "TaskScout command failed."}
+            return _error_response(detail or "TaskScout command failed.")
         data = json.loads(result.stdout)
         data = display_task_dates(data, configured_timezone())
         if not isinstance(data, expected):
             raise ValueError("Unexpected TaskScout response.")
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, ZoneInfoNotFoundError) as error:
-        return {"status": "error", "message": str(error)}
+        return _error_response(str(error))
     response = {"status": "ok", key: data}
     if key == "task":
         confirmation = data.pop("confirmation")
@@ -169,11 +169,18 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     return response
 
 
+def _report_failure_reply(message: str) -> str:
+    """Return the user-facing fallback reply for a failed report command."""
+    if message.startswith("Taskwarrior sync failed"):
+        return "Taskwarrior sync failed. I couldn't generate the report."
+    return "TaskScout couldn't generate the report."
+
+
 def _error_response(message: str, *, include_reply: bool = False) -> dict:
     """Return a structured MCP error payload, adding reply_to_user for report tools."""
     response = {"status": "error", "message": message}
     if include_reply:
-        response["reply_to_user"] = "TaskScout couldn't generate the report."
+        response["reply_to_user"] = _report_failure_reply(message)
     return response
 
 
@@ -182,7 +189,7 @@ def _run_with_reply(helper: Path, *args: str, key: str, report_error: bool = Fal
     if response["status"] == "ok":
         response["reply_to_user"] = response[key].pop("reply_to_user")
     elif report_error:
-        response["reply_to_user"] = "TaskScout couldn't generate the report."
+        response["reply_to_user"] = _report_failure_reply(response["message"])
     return response
 
 
@@ -198,10 +205,8 @@ def rendered_report(mode, *args, include_details=False):
                    key="report", expected=dict)
     if response["status"] == "ok":
         response.update(response.pop("report"))
-    elif response["message"].startswith("Taskwarrior sync failed"):
-        response["reply_to_user"] = "Taskwarrior sync failed. I couldn't generate the report."
     else:
-        response["reply_to_user"] = "TaskScout couldn't generate the report."
+        response["reply_to_user"] = _report_failure_reply(response["message"])
     return response
 
 
@@ -338,10 +343,10 @@ if ORDERED_CHARTS:
 def _validate_closeout_args(name: str, event: str) -> tuple[str, str, dict | None]:
     cleaned_name, error = validate_project_name(name)
     if error:
-        return "", "", {"status": "error", "message": error}
+        return "", "", _error_response(error)
     cleaned_event = event.strip()
     if not cleaned_event:
-        return "", "", {"status": "error", "message": "Provide the project closeout event."}
+        return "", "", _error_response("Provide the project closeout event.")
     return cleaned_name, cleaned_event, None
 
 
@@ -401,7 +406,7 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
         try:
             resume = resolve_snooze_until(days, until_date)
         except (ValueError, ZoneInfoNotFoundError) as error:
-            return {"status": "error", "message": str(error)}
+            return _error_response(str(error))
         args.append(f"--days={days}" if days is not None else f"--until-date={resume.isoformat()}")
     return run(PROJECT_METADATA, "snooze-closeout", *args, "--", cleaned_name, cleaned_event,
                key="closeout", expected=dict)
@@ -431,9 +436,9 @@ def save_project_metadata(
     """
     cleaned_name, name_error = validate_project_name(name)
     if name_error:
-        return {"status": "error", "message": name_error}
+        return _error_response(name_error)
     if error := validate_project_metadata_fields(meaning, intention, finish_condition):
-        return {"status": "error", "message": error}
+        return _error_response(error)
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
     if intention is not None:
         args.append(f"--intention={intention}")
@@ -451,7 +456,7 @@ def delete_project_metadata(
     """Delete saved metadata for an unused project (no non-deleted tasks). Render reply_to_user as Markdown."""
     cleaned_name, error = validate_project_name(name)
     if error:
-        return {"status": "error", "message": error}
+        return _error_response(error)
     return _run_with_reply(PROJECT_METADATA, "delete", "--", cleaned_name, key="definition")
 
 
@@ -460,9 +465,9 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
     """Defer a definition prompt for the user-requested interval."""
     cleaned_name, error = validate_project_name(name)
     if error:
-        return {"status": "error", "message": error}
+        return _error_response(error)
     if days < 1:
-        return {"status": "error", "message": "Snooze for at least one day."}
+        return _error_response("Snooze for at least one day.")
     return run(PROJECT_METADATA, "snooze", f"--days={days}", "--", cleaned_name,
                key="definition", expected=dict)
 
@@ -533,6 +538,14 @@ def recent(
     return rendered_report("recent", *args, include_details=include_details)
 
 
+def _project_scope_args(project: str) -> tuple[list[str], dict | None]:
+    """Validate an optional report project filter and return its CLI flags."""
+    cleaned_project, _, scope_error = _validate_scope_args(project, include_reply=True)
+    if scope_error is not None:
+        return [], scope_error
+    return (["--project", cleaned_project] if cleaned_project else []), None
+
+
 @mcp.tool()
 def projects(
     project: str = "",
@@ -542,12 +555,10 @@ def projects(
     include_details: IncludeDetails = False,
 ) -> dict:
     """Summarize open projects (counts, health flags, next action). Pass project for one project's metadata, earliest entry, first-observed date, and completed count, or flagged_only to focus on issues."""
-    cleaned_project, _, scope_error = _validate_scope_args(project, include_reply=True)
+    project_args, scope_error = _project_scope_args(project)
     if scope_error is not None:
         return scope_error
-    args = ["--limit", str(limit)]
-    if cleaned_project:
-        args.extend(["--project", cleaned_project])
+    args = ["--limit", str(limit), *project_args]
     if stale_days != 30:
         args.extend(["--stale-days", str(stale_days)])
     if flagged_only:
@@ -597,10 +608,10 @@ def dependencies(
             return error
         args.extend(["--title", phrase])
     elif project:
-        cleaned_project, _, scope_error = _validate_scope_args(project, include_reply=True)
+        project_args, scope_error = _project_scope_args(project)
         if scope_error is not None:
             return scope_error
-        args.extend(["--project", cleaned_project])
+        args.extend(project_args)
     return rendered_report("dependencies", *args, include_details=include_details)
 
 
@@ -613,12 +624,10 @@ def hygiene(
     include_details: IncludeDetails = False,
 ) -> dict:
     """Audit open tasks read-only: due soon without scheduled date, scheduled without deadline, unassigned (with project suggestions), stale, and exact duplicates."""
-    args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit)]
-    if project:
-        cleaned_project, _, scope_error = _validate_scope_args(project, include_reply=True)
-        if scope_error is not None:
-            return scope_error
-        args.extend(["--project", cleaned_project])
+    project_args, scope_error = _project_scope_args(project)
+    if scope_error is not None:
+        return scope_error
+    args = ["--days", str(due_days), "--stale-days", str(stale_days), "--limit", str(limit), *project_args]
     return rendered_report("hygiene", *args, include_details=include_details)
 
 
@@ -649,16 +658,16 @@ def save_tag_meaning(
     """
     cleaned_name, name_error = validate_tag_name(name)
     if name_error:
-        return {"status": "error", "message": name_error}
+        return _error_response(name_error)
     cleaned_meaning = meaning.strip()
     if not cleaned_meaning:
-        return {"status": "error", "message": "Provide a tag name and a meaning."}
+        return _error_response("Provide a tag name and a meaning.")
     if inferred:
         glossary, glossary_error = _read_glossary_or_error()
         if glossary_error is not None:
             return glossary_error
         if glossary.get("auto_labeling") is not True:
-            return {"status": "error", "message": "Automatic labeling is disabled in the private glossary."}
+            return _error_response("Automatic labeling is disabled in the private glossary.")
         tags = glossary.get("tags")
         entry = tags.get(cleaned_name) if isinstance(tags, dict) else None
         if isinstance(entry, dict) and entry.get("observed") is True and (existing := (entry.get("meaning") or "").strip()):
@@ -675,7 +684,7 @@ def _read_glossary_or_error() -> tuple[dict | None, dict | None]:
     try:
         return read_glossary(glossary_path()), None
     except (OSError, ValueError):
-        return None, {"status": "error", "message": "Could not read the private label glossary."}
+        return None, _error_response("Could not read the private label glossary.")
 
 
 @mcp.tool(name="labels")
@@ -709,7 +718,7 @@ def pending_label_selection(labels, no_auto_labels, project=""):
         return choices if labels else None
     if not choices.get("enabled"):
         return (
-            {"status": "error", "message": "Judgment-based labeling is disabled in the private glossary."}
+            _error_response("Judgment-based labeling is disabled in the private glossary.")
             if labels else None
         )
     projects = {entry["name"] for entry in choices.get("projects", [])}
@@ -746,7 +755,7 @@ def _resolve_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> t
                     raise ValueError("time must be local with whole seconds")
                 resolved.append(None)
     except (ValueError, ZoneInfoNotFoundError) as error:
-        return [None] * len(entries), {"status": "error", "message": str(error)}
+        return [None] * len(entries), _error_response(str(error))
     return resolved, None
 
 
@@ -763,9 +772,9 @@ def _timing_cli_args(
             clock and (not day or is_clear_value(day))
             for _, day, clock, _ in normalized
         ):
-            return [], [], {"status": "error", "message": "Provide at least one changed date; a clock time needs a non-clear date."}
+            return [], [], _error_response("Provide at least one changed date; a clock time needs a non-clear date.")
     elif any(clock and not day for _, day, clock, _ in normalized):
-        return [], [], {"status": "error", "message": "A clock time needs a corresponding date."}
+        return [], [], _error_response("A clock time needs a corresponding date.")
     dated = [
         (day, clock, default)
         for _, day, clock, default in normalized
@@ -792,13 +801,13 @@ def _timing_cli_args(
 def _require_timezone(message: str) -> tuple[str, dict | None]:
     zone = os.environ.get("TASKSCOUT_TIMEZONE")
     if not zone:
-        return "", {"status": "error", "message": message}
+        return "", _error_response(message)
     return zone, None
 
 
 def _require_expected_title(expected_title: str) -> dict | None:
     if not expected_title.strip():
-        return {"status": "error", "message": "Provide the expected task title."}
+        return _error_response("Provide the expected task title.")
     return None
 
 
@@ -806,7 +815,7 @@ def _validate_title(title: str) -> dict | None:
     try:
         validate_write_title(title)
     except ValueError as error:
-        return {"status": "error", "message": str(error)}
+        return _error_response(str(error))
     return None
 
 
@@ -817,19 +826,19 @@ def _build_add_args(
     if title is not None and (title_error := _validate_title(title)):
         return None, title_error
     if note and not note.strip():
-        return None, {"status": "error", "message": "Provide non-empty note text."}
+        return None, _error_response("Provide non-empty note text.")
     if no_auto_labels and labels:
-        return None, {"status": "error", "message": "Choose labels or disable automatic labeling."}
+        return None, _error_response("Choose labels or disable automatic labeling.")
     if project:
         project, project_error = validate_project_name(project)
         if project_error:
-            return None, {"status": "error", "message": project_error}
+            return None, _error_response(project_error)
     if labels:
         cleaned_labels = []
         for raw_label in labels:
             cleaned_label, label_error = validate_label_name(raw_label, "label")
             if label_error:
-                return None, {"status": "error", "message": label_error}
+                return None, _error_response(label_error)
             cleaned_labels.append(cleaned_label)
         labels = cleaned_labels
     if selection := pending_label_selection(labels, no_auto_labels, project):
@@ -893,7 +902,7 @@ def _validate_iteration_rule(rule: str, zone: ZoneInfo | None = None) -> tuple[d
     try:
         return validate_iteration_rule(rule, zone), None
     except (ValueError, ZoneInfoNotFoundError) as error:
-        return None, {"status": "error", "message": str(error)}
+        return None, _error_response(str(error))
 
 
 @mcp.tool()
@@ -924,7 +933,7 @@ def ensure_recurring_reminder(
     if title_error := _validate_title(title):
         return title_error
     if wait_clock and not wait_day:
-        return {"status": "error", "message": "A clock time needs a corresponding date."}
+        return _error_response("A clock time needs a corresponding date.")
     zone, error = _require_timezone("TASKSCOUT_TIMEZONE is required for the first deadline.")
     if error is not None:
         return error
@@ -940,9 +949,9 @@ def ensure_recurring_reminder(
         if error is not None:
             return error
     if cutoff is not None and due_dt is not None and cutoff < due_dt:
-        return {"status": "error", "message": "The recurrence end date precedes the first deadline."}
+        return _error_response("The recurrence end date precedes the first deadline.")
     if wait_dt is not None and due_dt is not None and wait_dt > due_dt:
-        return {"status": "error", "message": "The initial reminder/wait date cannot be after the first deadline."}
+        return _error_response("The initial reminder/wait date cannot be after the first deadline.")
     common_args, error = _build_add_args(
         no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
@@ -989,7 +998,7 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
     try:
         zone = configured_timezone()
     except ZoneInfoNotFoundError as error:
-        return {"status": "error", "message": str(error)}
+        return _error_response(str(error))
     _, error = _validate_iteration_rule(rule, zone)
     if error is not None:
         return error
@@ -1086,13 +1095,13 @@ def update_project(
     """Set, change, or 'clear' the project on one verified open task (ordinary or iterative). To drop a project from open tasks, query(filter='project:<name>') and clear each."""
     target = project.strip()
     if not target:
-        return {"status": "error", "message": "Provide a project name or 'clear'."}
+        return _error_response("Provide a project name or 'clear'.")
     if is_clear_value(target):
         value = "clear"
     else:
         value, error = validate_project_name(target)
         if error:
-            return {"status": "error", "message": error}
+            return _error_response(error)
     return _modify_task(uuid, expected_title, f"--project={value}")
 
 
@@ -1119,7 +1128,7 @@ def update_tags(
         add_tags, remove_tags, clear_tags, require_change=True,
     )
     if tag_error:
-        return {"status": "error", "message": tag_error}
+        return _error_response(tag_error)
     args = ["--clear-tags"] if clear_tags else []
     for tag in cleaned_add:
         args.extend(["--add-tag", tag])
@@ -1131,7 +1140,7 @@ def update_tags(
 def _modify_note(uuid: UUID, expected_title: str, flag: str, note: str, empty_message: str) -> dict:
     cleaned = note.strip()
     if not cleaned:
-        return {"status": "error", "message": empty_message}
+        return _error_response(empty_message)
     return _modify_task(uuid, expected_title, flag, cleaned)
 
 
@@ -1188,7 +1197,7 @@ def rename_task(uuid: UUID, title: str) -> dict:
 
 def _dependency_write(operation: str, uuid: UUID, prerequisite_uuid: UUID) -> dict:
     if uuid == prerequisite_uuid:
-        return {"status": "error", "message": "A task cannot depend on itself."}
+        return _error_response("A task cannot depend on itself.")
     return run(WRITE, operation, str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
 
@@ -1223,7 +1232,7 @@ def complete_task(
         try:
             resolve_completion_date(day, zone)
         except (ValueError, ZoneInfoNotFoundError) as error:
-            return {"status": "error", "message": str(error)}
+            return _error_response(str(error))
         args.extend(["--date", day, "--timezone", zone])
     response = run(WRITE, *args, key="task", expected=dict)
     if response["status"] == "ok" and (task := response.get("task")):
@@ -1286,7 +1295,7 @@ def remember_lookup_alias(canonical: str, alias: str) -> dict:
     """Save equivalent action phrases in the private glossary only after the user explicitly approves the alias."""
     target, source = words(canonical), words(alias)
     if not target or not source or source == target:
-        return {"status": "error", "message": "Provide two distinct action phrases."}
+        return _error_response("Provide two distinct action phrases.")
     return run(SCRIPTS / "lookup_aliases.py", "--", canonical, alias, key="alias", expected=dict)
 
 
