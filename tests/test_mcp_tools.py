@@ -2399,6 +2399,23 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self_unlink = MCP.unlink_dependency(uid, uid)
             bad_weekly_wait = MCP.weekly_review(waiting_for_tag="+bad")
             bad_weekly_someday = MCP.weekly_review(someday_tag="bad tag")
+            bad_query_filter = MCP.query(filter="rc.hooks=off")
+            bad_query_quote = MCP.query(filter='project:"unclosed')
+            bad_labels_filter = MCP.list_labels(filter="bareword")
+            empty_find_open = MCP.find_open("---")
+            empty_find_closed = MCP.find_closed("   ", "completed")
+            punct_inspect = MCP.inspect_task(title="---")
+            punct_deps = MCP.dependencies(title="---")
+            same_alias = MCP.remember_lookup_alias("Buy stamps", "buy stamps")
+            blank_alias = MCP.remember_lookup_alias("Buy stamps", "---")
+            blank_iter_recur = MCP.ensure_recurring_reminder("Water plant", "   ", "fixed")
+            blank_iter_change = MCP.change_recurrence_interval(uid, "Water plant", "   ")
+            blank_expect_timing = MCP.update_timing(uid, "   ", deadline_date="today")
+            blank_expect_modify = MCP.start_task(uid, " ")
+            blank_expect_rtype = MCP.change_recurrence_type(uid, " ", "fixed")
+            blank_expect_rrule = MCP.change_recurrence_interval(uid, " ", "P1D")
+            blank_expect_delete = MCP.delete_task(uid, " ")
+            blank_expect_reopen = MCP.reopen_task(uid, " ")
             with self.assertRaisesRegex(MCP.ToolError, "Invalid project name"):
                 MCP.history(project="bad project!")
             with self.assertRaisesRegex(MCP.ToolError, "Invalid tag name"):
@@ -2428,12 +2445,34 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(self_unlink["message"], "A task cannot depend on itself.")
         self.assertIn("Invalid tag name", bad_weekly_wait["message"])
         self.assertIn("Invalid tag name", bad_weekly_someday["message"])
+        self.assertIn("Unsupported filter term", bad_query_filter["message"])
+        self.assertEqual(bad_query_filter["reply_to_user"], "TaskScout couldn't generate the report.")
+        self.assertIn("Unclosed quote", bad_query_quote["message"])
+        self.assertIn("Unsupported filter term", bad_labels_filter["message"])
+        self.assertIn("word or number", empty_find_open["message"])
+        self.assertIn("word or number", empty_find_closed["message"])
+        self.assertIn("word or number", punct_inspect["message"])
+        self.assertIn("word or number", punct_deps["message"])
+        self.assertEqual(same_alias["message"], "Provide two distinct action phrases.")
+        self.assertEqual(blank_alias["message"], "Provide two distinct action phrases.")
+        self.assertEqual(blank_iter_recur["message"], "Provide a nonempty iteration rule.")
+        self.assertEqual(blank_iter_change["message"], "Provide a nonempty iteration rule.")
+        for err in (
+            blank_expect_timing, blank_expect_modify, blank_expect_rtype,
+            blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
+        ):
+            self.assertEqual(err["message"], "Provide the expected task title.")
         for err in (
             bad_update_proj, bad_add_proj, bad_add_label, conflict_add,
             bad_recent_proj, bad_recent_tag, bad_recent_date, reversed_recent,
             bad_projects, bad_deps, bad_hygiene,
             blank_add, done_add, multiline_add, blank_recur, done_rename,
             self_link, self_unlink, bad_weekly_wait, bad_weekly_someday,
+            bad_query_filter, bad_query_quote, bad_labels_filter,
+            empty_find_open, empty_find_closed, punct_inspect, punct_deps,
+            same_alias, blank_alias, blank_iter_recur, blank_iter_change,
+            blank_expect_timing, blank_expect_modify, blank_expect_rtype,
+            blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
         ):
             self.assertEqual(err["status"], "error")
 

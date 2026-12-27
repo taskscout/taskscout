@@ -18,8 +18,8 @@ from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
-    LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary,
-    validate_label_name, validate_project_metadata_fields, validate_project_name, validate_tag_name,
+    LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, label_filter, read_glossary,
+    validate_label_name, validate_project_metadata_fields, validate_project_name, validate_tag_name, words,
 )
 from task_dates import display_iteration_rule, display_task_dates
 from task_titles import validate_write_title
@@ -427,6 +427,17 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
                key="definition", expected=dict)
 
 
+def _validate_filter(expression: str, *, include_reply: bool = False) -> dict | None:
+    try:
+        label_filter(expression)
+    except ValueError as error:
+        response = {"status": "error", "message": str(error)}
+        if include_reply:
+            response["reply_to_user"] = "TaskScout couldn't generate the report."
+        return response
+    return None
+
+
 @mcp.tool()
 def query(
     filter: str = "( +PENDING or +WAITING )",
@@ -435,6 +446,9 @@ def query(
     search: SearchText = "",
 ) -> dict:
     """List tasks matching a Taskwarrior filter (e.g. project:home, +fun, +WAITING, +BLOCKED, +ANNOTATED, iter.any: or recur.any:, project:, priority:H, status:completed) and/or search keywords. Defaults to open tasks by urgency; closed tasks sort newest first."""
+    expression = "( +PENDING or +WAITING )" if not filter.strip() else filter
+    if error := _validate_filter(expression, include_reply=True):
+        return error
     args = [f"--filter={filter}", "--limit", str(limit)]
     if phrase := search.strip():
         args.append(f"--search={phrase}")
@@ -509,6 +523,12 @@ def inspect_task(
     phrase = title.strip()
     if uuid is None and not phrase:
         return {"status": "error", "message": "Provide a task uuid or title."}
+    if uuid is None and not words(phrase):
+        return {
+            "status": "error",
+            "message": "phrase must contain at least one word or number",
+            "reply_to_user": "TaskScout couldn't generate the report.",
+        }
     args = ["--uuid", str(uuid)] if uuid is not None else ["--title", phrase]
     if include_closed:
         args.append("--include-closed")
@@ -528,6 +548,12 @@ def dependencies(
     if uuid is not None:
         args.extend(["--uuid", str(uuid)])
     elif phrase := title.strip():
+        if not words(phrase):
+            return {
+                "status": "error",
+                "message": "phrase must contain at least one word or number",
+                "reply_to_user": "TaskScout couldn't generate the report.",
+            }
         args.extend(["--title", phrase])
     elif proj := project.strip():
         cleaned_project, _, scope_error = _validate_scope_args(proj)
@@ -558,6 +584,9 @@ def hygiene(
 @mcp.tool()
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
     """List project/tag names (use query for tasks) matching a Taskwarrior filter (default +PENDING; e.g. +COMPLETED end.after:sow, or "" / -DELETED for all non-deleted). Works regardless of auto-labeling."""
+    expression = filter.strip() or "-DELETED"
+    if error := _validate_filter(expression):
+        return error
     return _run_with_reply(
         SCRIPTS / "task_reports.py", "labels", "--kind", kind, f"--filter={filter}",
         key="inventory",
@@ -649,6 +678,12 @@ def _require_timezone(message: str) -> tuple[str, dict | None]:
     if not zone:
         return "", {"status": "error", "message": message}
     return zone, None
+
+
+def _require_expected_title(expected_title: str) -> dict | None:
+    if not expected_title.strip():
+        return {"status": "error", "message": "Provide the expected task title."}
+    return None
 
 
 def _validate_title(title: str) -> dict | None:
@@ -757,6 +792,8 @@ def ensure_recurring_reminder(
 
     Existing matching series keep their deadline; conflicts stop before writing. Default 'every <Month>' to the 1st. Use reminder_date when the first occurrence waits before a later first_due_date (first_due_date defaults to reminder_date or today). Leave first_due_time unset unless a clock time is requested. On needs_labels, retry with selected labels or []. For bounded series, state the requested end date after reply_to_user.
     """
+    if not iter.strip():
+        return {"status": "error", "message": "Provide a nonempty iteration rule."}
     if error := _validate_clock_pairs((reminder_date, reminder_time)):
         return error
     common_args, error = _build_add_args(
@@ -799,6 +836,8 @@ def change_recurrence_type(
     uuid: UUID, expected_title: str, recurrence_type: Literal["chained", "fixed", "fixed+"],
 ) -> dict:
     """Change an existing recurring series's type (using verified current UUID and exact stored title; 'I meant fixed' suffices). Preserves interval and deadline; classic-to-iterative conversion may return a new UUID. On error, report without adding."""
+    if error := _require_expected_title(expected_title):
+        return error
     return run(WRITE, "change-recurrence-type", f"--expect-title={expected_title}",
                str(uuid), recurrence_type, key="task", expected=dict)
 
@@ -806,6 +845,10 @@ def change_recurrence_type(
 @mcp.tool()
 def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationRule) -> dict:
     """Replace an existing series's native iter rule (setting, extending, or removing bounds; retains interval/bounds unless changed). Uses verified current UUID and exact title; classic conversion may return a new UUID."""
+    if error := _require_expected_title(expected_title):
+        return error
+    if not iter.strip():
+        return {"status": "error", "message": "Provide a nonempty iteration rule."}
     return run(WRITE, "change-recurrence-interval", f"--expect-title={expected_title}",
                f"--iter={iter}", str(uuid), key="task", expected=dict)
 
@@ -873,6 +916,8 @@ def update_timing(
     scheduled_time: LocalTime = "",
 ) -> dict:
     """Set or 'clear' timing (deadline_date=due, reminder_date=wait, scheduled_date=scheduled) on one verified ordinary task, passing only changed fields and preserving others."""
+    if error := _require_expected_title(expected_title):
+        return error
     dates = (("--due", deadline_date, deadline_time), ("--wait", reminder_date, reminder_time),
              ("--scheduled", scheduled_date, scheduled_time))
     if not any(day for _, day, _ in dates) or any(
@@ -896,6 +941,8 @@ def update_timing(
 
 def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
     """Run a title-checked Taskwarrior modify operation for one verified open task."""
+    if error := _require_expected_title(expected_title):
+        return error
     return run(WRITE, "modify", str(uuid), f"--expect-title={expected_title}", *args, key="task", expected=dict)
 
 
@@ -985,6 +1032,8 @@ def denotate(
 
 
 def _lookup_tasks(title: str, *extra_args: str, ambiguous_message: str) -> dict:
+    if not words(title):
+        return {"status": "error", "message": "phrase must contain at least one word or number"}
     result = run(SCRIPTS / "find_open_tasks.py", *extra_args, "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {
@@ -1078,6 +1127,8 @@ def stop_task(uuid: UUID, expected_title: str) -> dict:
 @mcp.tool(name="delete")
 def delete_task(uuid: UUID, expected_title: str) -> dict:
     """Delete a verified open task only on explicit request. For recurring tasks, clarify series vs occurrence first."""
+    if error := _require_expected_title(expected_title):
+        return error
     return run(WRITE, "delete", str(uuid), f"--expect-title={expected_title}",
                key="task", expected=dict)
 
@@ -1098,6 +1149,8 @@ def reopen_task(
     uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed",
 ) -> dict:
     """Undo completion or deletion (from_status='deleted') of an ordinary task. Inspect series before reversing recurring tasks."""
+    if error := _require_expected_title(expected_title):
+        return error
     return run(WRITE, "reopen", str(uuid), f"--expect-title={expected_title}",
                "--from-status", from_status, key="task", expected=dict)
 
@@ -1105,6 +1158,9 @@ def reopen_task(
 @mcp.tool(name="save_alias")
 def remember_lookup_alias(canonical: str, alias: str) -> dict:
     """Save equivalent action phrases in the private glossary only after the user explicitly approves the alias."""
+    target, source = words(canonical), words(alias)
+    if not target or not source or source == target:
+        return {"status": "error", "message": "Provide two distinct action phrases."}
     return run(SCRIPTS / "lookup_aliases.py", "--", canonical, alias, key="alias", expected=dict)
 
 
