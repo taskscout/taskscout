@@ -24,6 +24,7 @@ from lookup_aliases import (
 )
 from task_dates import (
     display_iteration_rule, display_task_dates, local_datetime, resolve_completion_date,
+    resolve_history_window,
 )
 from task_titles import validate_write_title
 
@@ -127,7 +128,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         data = display_task_dates(data, ZoneInfo(zone) if zone else None)
         if not isinstance(data, expected):
             raise ValueError("Unexpected TaskScout response.")
-    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, ZoneInfoNotFoundError) as error:
         return {"status": "error", "message": str(error)}
     response = {"status": "ok", key: data}
     if key == "task":
@@ -251,6 +252,13 @@ def history(
     start_bound, end_bound, date_error = _validate_date_range(start_date, end_date)
     if date_error is not None:
         raise ToolError(date_error["message"])
+    today, tz_error = _local_today()
+    if tz_error is not None:
+        raise ToolError(tz_error)
+    try:
+        resolve_history_window(start_bound, end_bound, group, today)
+    except ValueError as error:
+        raise ToolError(str(error))
     args = [f"--group={group}"]
     if start_bound is not None:
         args.append(f"--start-date={start_bound.isoformat()}")
@@ -324,6 +332,15 @@ def _parse_iso_date(value: str, field_name: str) -> tuple[date | None, str | Non
         return date.fromisoformat(cleaned), None
     except ValueError:
         return None, f"Provide {field_name} as YYYY-MM-DD."
+
+
+def _local_today() -> tuple[date | None, str | None]:
+    zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
+    try:
+        zone = ZoneInfo(zone_name) if zone_name else None
+    except ZoneInfoNotFoundError as error:
+        return None, str(error)
+    return datetime.now(zone).date(), None
 
 
 def _validate_date_range(start_date: str, end_date: str) -> tuple[date | None, date | None, dict | None]:
@@ -477,6 +494,12 @@ def recent(
     start_bound, end_bound, date_error = _validate_date_range(start_date, end_date)
     if date_error is not None:
         return date_error
+    if start_bound is not None and end_bound is None:
+        today, tz_error = _local_today()
+        if tz_error is not None:
+            return {"status": "error", "message": tz_error}
+        if start_bound > today:
+            return {"status": "error", "message": "start_date must be on or before end_date."}
     args = ["--days", str(days), "--limit", str(limit)]
     if cleaned_project:
         args.extend(["--project", cleaned_project])

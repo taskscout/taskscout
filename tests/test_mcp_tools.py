@@ -2427,6 +2427,17 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 bad_timing_time = MCP.update_timing(uid, "Task", deadline_date="today", deadline_time="25:00")
                 future_complete = MCP.complete_task(uid, completed_date="2099-01-01")
                 bad_complete_date = MCP.complete_task(uid, completed_date="bad-date")
+                future_recent_start = MCP.recent(start_date="2099-01-01")
+                with self.assertRaisesRegex(MCP.ToolError, r"expected start <= end <= today"):
+                    MCP.history(end_date="2099-01-01")
+                with self.assertRaisesRegex(MCP.ToolError, r"expected start <= end <= today"):
+                    MCP.history(start_date="2099-01-01")
+                with self.assertRaisesRegex(MCP.ToolError, "at most 366 chart periods"):
+                    MCP.history(start_date="2020-01-01", end_date="2026-12-26", group="daily")
+            with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "Invalid/Zone"}):
+                bad_recent_tz = MCP.recent(start_date="2026-12-20")
+                with self.assertRaises(MCP.ToolError):
+                    MCP.history(start_date="2026-12-20")
             with self.assertRaisesRegex(MCP.ToolError, "Invalid project name"):
                 MCP.history(project="bad project!")
             with self.assertRaisesRegex(MCP.ToolError, "Invalid tag name"):
@@ -2478,6 +2489,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("Invalid isoformat string", bad_recur_time["message"])
         self.assertIn("YYYY-MM-DD", bad_timing_date["message"])
         self.assertIn("hour must be in 0..23", bad_timing_time["message"])
+        self.assertEqual(future_recent_start["message"], "start_date must be on or before end_date.")
+        self.assertIn("Invalid/Zone", bad_recent_tz["message"])
         for err in (
             blank_expect_timing, blank_expect_modify, blank_expect_rtype,
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
@@ -2496,8 +2509,27 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
             bad_add_date, bad_add_time, bad_recur_date, bad_recur_time,
             bad_timing_date, bad_timing_time, future_complete, bad_complete_date,
+            future_recent_start, bad_recent_tz,
         ):
             self.assertEqual(err["status"], "error")
+
+    def test_shared_history_window_validation(self):
+        from datetime import date
+        from io import StringIO
+        import task_dates
+        import task_history
+
+        self.assertEqual(
+            task_dates.resolve_history_window(date(2024, 1, 1), date(2026, 12, 26), "weekly", date(2026, 12, 26)),
+            (date(2024, 1, 1), date(2026, 12, 26)),
+        )
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}), \
+             patch.object(sys, "argv", ["task_history.py", "--start-date", "2020-01-01", "--end-date", "2026-12-26"]), \
+             patch("sys.stderr", new_callable=StringIO) as stderr:
+            with self.assertRaises(SystemExit) as exc:
+                task_history.main()
+        self.assertEqual(exc.exception.code, 2)
+        self.assertIn("at most 366 chart periods", stderr.getvalue())
 
     def test_done_scopes_blocked_dependent_exports(self):
         from contextlib import ExitStack

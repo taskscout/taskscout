@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 from zoneinfo import ZoneInfo
 
-from task_dates import parse_task_timestamp
+from task_dates import parse_task_timestamp, resolve_history_window, week_start
 from task_reports import label, run_task, sync_before_report, task_filters
 
 
@@ -65,10 +65,6 @@ def native_history(executable, filters):
     if result.returncode:
         raise RuntimeError(f"Taskwarrior history.daily failed. {result.stderr.strip()}")
     return parse_history(result.stdout)
-
-
-def week_start(day):
-    return day - timedelta(days=(day.weekday() + 1) % 7)
 
 
 def activity_rows(history, start, end, weekly, today):
@@ -281,15 +277,11 @@ def main():
         today = datetime.now(zone).date()
         if zone_name:
             os.environ["TZ"] = zone_name
-        end = args.end or today
         weekly = args.group == "weekly"
-        default_start = (week_start(end) - 7 * WEEK) if weekly else end - 13 * DAY
-        start = args.start or default_start
-        if not start <= end <= today:
-            parser.error("expected start <= end <= today")
-        slots = ((week_start(end) - week_start(start)).days // 7 if weekly else (end - start).days) + 1
-        if slots > 366:
-            parser.error("choose at most 366 chart periods, or group daily results by week")
+        try:
+            start, end = resolve_history_window(args.start, args.end, args.group, today)
+        except ValueError as error:
+            parser.error(str(error))
         executable = shutil.which("task")
         if not executable:
             raise RuntimeError("Taskwarrior executable 'task' was not found on PATH.")

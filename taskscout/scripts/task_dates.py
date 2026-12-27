@@ -74,6 +74,25 @@ def resolve_completion_date(day_text, timezone_name):
     return zone, target, end_ts
 
 
+def week_start(day):
+    """Return the Sunday starting the calendar week containing day."""
+    return day - timedelta(days=(day.weekday() + 1) % 7)
+
+
+def resolve_history_window(start_bound, end_bound, group, today):
+    """Resolve and validate an inclusive history window and chart period count."""
+    end = end_bound or today
+    weekly = group == "weekly"
+    default_start = (week_start(end) - timedelta(days=49)) if weekly else end - timedelta(days=13)
+    start = start_bound or default_start
+    if not start <= end <= today:
+        raise ValueError("expected start <= end <= today")
+    slots = ((week_start(end) - week_start(start)).days // 7 if weekly else (end - start).days) + 1
+    if slots > 366:
+        raise ValueError("choose at most 366 chart periods, or group daily results by week")
+    return start, end
+
+
 def verified_timing(row, zone):
     """Return the stored timestamps in the requested zone for a final reply."""
     if zone is None:
