@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import (
     LABEL_PATTERN, alias_key, alias_map, defined_projects, glossary_path, is_clear_value,
-    read_glossary, task_error_detail, validate_tag_updates, words,
+    read_glossary, task_error_detail, validate_project_name, validate_tag_updates, words,
 )
 from task_dates import (
     DAY_HELP, configured_timezone, confirmation, display_iteration_rule, escape_markdown,
@@ -438,15 +438,17 @@ def main(stack):
     date_only = set()
     if args.operation in ("add", "modify"):
         if args.title is not None:
-            validate_write_title(args.title)
+            args.title = validate_write_title(args.title)
             expected["description"] = args.title
         if args.project is not None:
-            if args.operation == "modify" and is_clear_value(args.project, allow_empty=True):
+            cleaned_project = args.project.strip()
+            if args.operation == "modify" and is_clear_value(cleaned_project, allow_empty=True):
                 expected["project"] = ""
-            elif not LABEL_PATTERN.fullmatch(args.project):
-                parser.error("invalid project")
             else:
-                expected["project"] = args.project
+                cleaned_project, project_error = validate_project_name(args.project)
+                if project_error:
+                    parser.error("invalid project")
+                expected["project"] = cleaned_project
         if args.priority is not None:
             cleaned_priority = args.priority.strip()
             if args.operation == "modify" and is_clear_value(cleaned_priority, allow_empty=True):
@@ -523,7 +525,8 @@ def main(stack):
                 parser.error("--repeat-days requires a positive interval")
             interval = f"P{args.repeat_days}D"
         if interval is not None:
-            if not interval.strip() or "due" not in expected:
+            interval = interval.strip()
+            if not interval or "due" not in expected:
                 parser.error("--iter requires a nonempty iteration rule and a first deadline")
             cutoff = validate_iteration_rule(interval, zone)
             if cutoff is not None and cutoff < parse_task_timestamp(expected["due"]):
@@ -673,7 +676,7 @@ def main(stack):
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
-        if getattr(args, "expect_title", None) is not None and before["description"] != args.expect_title:
+        if getattr(args, "expect_title", None) is not None and before["description"] != args.expect_title.strip():
             raise ValueError("Title does not match the supplied UUID.")
         if args.operation == "modify" and args.expect_title is not None:
             if any(field in expected for field in ("due", "wait", "scheduled")) and (

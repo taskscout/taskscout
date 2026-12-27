@@ -872,26 +872,24 @@ def _require_timezone(message: str) -> tuple[str, dict | None]:
     return zone, None
 
 
-def _require_expected_title(expected_title: str) -> dict | None:
-    if not expected_title.strip():
-        return _error_response("Provide the expected task title.")
-    return None
+def _require_expected_title(expected_title: str) -> tuple[str, dict | None]:
+    cleaned = expected_title.strip()
+    if not cleaned:
+        return "", _error_response("Provide the expected task title.")
+    return cleaned, None
 
 
-def _validate_title(title: str) -> dict | None:
+def _validate_title(title: str) -> tuple[str, dict | None]:
     try:
-        validate_write_title(title)
+        return validate_write_title(title), None
     except ValueError as error:
-        return _error_response(str(error))
-    return None
+        return "", _error_response(str(error))
 
 
 def _build_add_args(
-    title: str | None = None, *, no_auto_labels: bool = False, labels: list[str] | None = None,
+    *, no_auto_labels: bool = False, labels: list[str] | None = None,
     project: str = "", priority: str = "", note: str = "", extra: tuple[str, ...] | list[str] = (),
 ) -> tuple[list[str] | None, dict | None]:
-    if title is not None and (title_error := _validate_title(title)):
-        return None, title_error
     if note and not note.strip():
         return None, _error_response("Provide non-empty note text.")
     if no_auto_labels and labels:
@@ -936,12 +934,15 @@ def add_undated(
 
     Never create a task from a past-tense completion statement. On needs_labels, retry with identical details and selected labels (or []). Follow with link_dependency if preparing for an existing task.
     """
+    cleaned_title, title_error = _validate_title(title)
+    if title_error is not None:
+        return title_error
     args, error = _build_add_args(
-        title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
     if error is not None:
         return error
-    return run(WRITE, "add", *args, "--", title, key="task", expected=dict)
+    return run(WRITE, "add", *args, "--", cleaned_title, key="task", expected=dict)
 
 
 @mcp.tool()
@@ -997,7 +998,8 @@ def ensure_recurring_reminder(
     cutoff, error = _validate_iteration_rule(rule)
     if error is not None:
         return error
-    if title_error := _validate_title(title):
+    cleaned_title, title_error = _validate_title(title)
+    if title_error is not None:
         return title_error
     if wait_clock and not wait_day:
         return _error_response("A clock time needs a corresponding date.")
@@ -1035,7 +1037,7 @@ def ensure_recurring_reminder(
     if wait_clock:
         args.extend(["--wait-time", wait_clock])
     args.extend(common_args)
-    response = run(WRITE, "add", *args, "--", title, key="task", expected=dict)
+    response = run(WRITE, "add", *args, "--", cleaned_title, key="task", expected=dict)
     if response["status"] == "ok":
         cadence = {
             "chained": "from completion",
@@ -1061,7 +1063,8 @@ def change_recurrence_type(
 @mcp.tool()
 def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationRule) -> dict:
     """Replace an existing series's native iter rule (setting, extending, or removing bounds; retains interval/bounds unless changed). Uses verified current UUID and exact title; classic conversion may return a new UUID."""
-    if error := _require_expected_title(expected_title):
+    cleaned_expected, error = _require_expected_title(expected_title)
+    if error is not None:
         return error
     rule = iter.strip()
     try:
@@ -1071,7 +1074,7 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
     _, error = _validate_iteration_rule(rule, zone)
     if error is not None:
         return error
-    return _title_checked_write("change-recurrence-interval", uuid, expected_title, f"--iter={rule}")
+    return _title_checked_write("change-recurrence-interval", uuid, cleaned_expected, f"--iter={rule}")
 
 
 @mcp.tool()
@@ -1094,7 +1097,8 @@ def add_with_details(
 
     deadline_date sets due ('by tonight' -> deadline_date='today'); reminder_date sets wait ('wait until' or 'remind me on DATE' -> omit deadline); scheduled_date sets planned work. Pass dates (today, tomorrow, weekday verbatim, eoy, YYYY-MM-DD) and ask if day or AM/PM is unclear ('Remind me' alone has no date -> use add). On needs_labels, retry with selected labels or []. On timed-write error, report and stop.
     """
-    if title_error := _validate_title(title):
+    cleaned_title, title_error = _validate_title(title)
+    if title_error is not None:
         return title_error
     tz_args, date_args, error = _timing_cli_args(
         (
@@ -1112,7 +1116,7 @@ def add_with_details(
     )
     if error is not None:
         return error
-    return run(WRITE, "add", *tz_args, *common_args, "--", title, key="task", expected=dict)
+    return run(WRITE, "add", *tz_args, *common_args, "--", cleaned_title, key="task", expected=dict)
 
 
 @mcp.tool()
@@ -1127,7 +1131,8 @@ def update_timing(
     scheduled_time: LocalTime = "",
 ) -> dict:
     """Set or 'clear' timing (deadline_date=due, reminder_date=wait, scheduled_date=scheduled) on one verified ordinary task, passing only changed fields and preserving others."""
-    if error := _require_expected_title(expected_title):
+    cleaned_expected, error = _require_expected_title(expected_title)
+    if error is not None:
         return error
     tz_args, date_args, error = _timing_cli_args(
         (
@@ -1140,14 +1145,15 @@ def update_timing(
     )
     if error is not None:
         return error
-    return run(WRITE, "modify", str(uuid), *_option_args("--expect-title", expected_title), *tz_args, *date_args, key="task", expected=dict)
+    return run(WRITE, "modify", str(uuid), *_option_args("--expect-title", cleaned_expected), *tz_args, *date_args, key="task", expected=dict)
 
 
 def _title_checked_write(operation: str, uuid: UUID, expected_title: str, *args: str) -> dict:
     """Run a title-checked Taskwarrior write operation for one verified task."""
-    if error := _require_expected_title(expected_title):
+    cleaned_expected, error = _require_expected_title(expected_title)
+    if error is not None:
         return error
-    return run(WRITE, operation, str(uuid), f"--expect-title={expected_title}", *args, key="task", expected=dict)
+    return run(WRITE, operation, str(uuid), f"--expect-title={cleaned_expected}", *args, key="task", expected=dict)
 
 
 def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
@@ -1171,11 +1177,13 @@ def update_project(
         value, error = validate_project_name(target)
         if error:
             return _error_response(error)
-        if error := _require_expected_title(expected_title):
+        cleaned_expected, error = _require_expected_title(expected_title)
+        if error is not None:
             return error
         _, glossary_error = _read_glossary_or_error()
         if glossary_error is not None:
             return glossary_error
+        expected_title = cleaned_expected
     return _modify_task(uuid, expected_title, f"--project={value}")
 
 
@@ -1264,9 +1272,10 @@ def find_open(title: str) -> dict:
 @mcp.tool(name="rename")
 def rename_task(uuid: UUID, title: str) -> dict:
     """Rename an open task by its verified UUID, then sync and verify the new title."""
-    if error := _validate_title(title):
+    cleaned_title, error = _validate_title(title)
+    if error is not None:
         return error
-    return run(WRITE, "modify", str(uuid), f"--title={title}", key="task", expected=dict)
+    return run(WRITE, "modify", str(uuid), f"--title={cleaned_title}", key="task", expected=dict)
 
 
 def _dependency_write(operation: str, uuid: UUID, prerequisite_uuid: UUID) -> dict:

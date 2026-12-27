@@ -39,7 +39,7 @@ def main():
     clock = args.time or time.min
     if clock.tzinfo or clock.microsecond:
         parser.error("--time must be a local time with whole seconds")
-    validate_write_title(args.title)
+    args.title = validate_write_title(args.title)
     try:
         zone = ZoneInfo(args.timezone)
     except (ValueError, ZoneInfoNotFoundError):

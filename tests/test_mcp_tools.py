@@ -3550,3 +3550,49 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         )
         self.assertEqual([row["description"] for row in filtered], ["Buy milk"])
 
+    def test_padded_titles_and_cli_project_iter_normalization(self):
+        import io
+        import write_task as WT
+
+        with patch.dict(os.environ, self.env):
+            padded_add = MCP.add_undated("  Check filters  ", no_auto_labels=True)
+            self.assertEqual(padded_add["status"], "ok")
+            self.assertEqual(padded_add["task"]["description"], "Check filters")
+            self.assertEqual(padded_add["reply_to_user"], "Added *Check filters*.")
+            padded_uid = padded_add["task"]["uuid"]
+
+            padded_retry = MCP.add_undated(" Check filters ", no_auto_labels=True)
+            self.assertEqual(padded_retry["status"], "ok")
+            self.assertFalse(padded_retry["task"]["created"])
+            self.assertEqual(padded_retry["task"]["uuid"], padded_uid)
+
+            padded_rename = MCP.rename_task(padded_uid, "  Clean filters  ")
+            self.assertEqual(padded_rename["status"], "ok")
+            self.assertEqual(padded_rename["task"]["description"], "Clean filters")
+
+            padded_expect = MCP.update_priority(padded_uid, "  Clean filters  ", "M")
+            self.assertEqual(padded_expect["status"], "ok")
+            self.assertEqual(padded_expect["task"]["priority"], "M")
+
+            with (
+                patch.object(sys, "argv", [
+                    "write_task.py", "add", "  Water ferns  ",
+                    "--iter", " P1W ", "--due", "today", "--timezone", "America/Boise",
+                    "--no-auto-labels", "--project", " home ",
+                ]),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                with WT.ExitStack() as stack:
+                    WT.main(stack)
+            fern_row = json.loads(out.getvalue())
+            self.assertEqual(fern_row["description"], "Water ferns")
+            self.assertEqual(fern_row["iter"], "P1W")
+            self.assertEqual(fern_row["project"], "home")
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            cr_title = MCP.add_undated("Check filters\r", no_auto_labels=True)
+        self.assertEqual(cr_title, {"status": "error", "message": "Title must be a nonempty single line."})
+
