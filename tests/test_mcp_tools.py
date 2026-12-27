@@ -1703,7 +1703,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 PM.update("service", snooze_days=7)
             with self.assertRaises(ValueError):
                 PM.save_tag_meaning("obsolete", "Deleted only")
-            saved = PM.save_tag_meaning("milestone", "Completed milestone")
+            with patch.object(PM, "task_rows", side_effect=AssertionError("unexpected export")):
+                with self.assertRaisesRegex(ValueError, "omit '\\+'"):
+                    PM.save_tag_meaning("+milestone", "Completed milestone")
+            with patch.object(PM, "task_rows", wraps=PM.task_rows) as wrapped_rows:
+                saved = PM.save_tag_meaning("milestone", "Completed milestone")
+            wrapped_rows.assert_called_once_with("+milestone", "-DELETED")
             self.assertEqual(saved["meaning"], "Completed milestone")
 
     def test_inspect_includes_urgency_for_open_tasks_only(self):
@@ -1882,6 +1887,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             )
             bad_finite = MCP.save_project_metadata("trip", "Pack bags", "finite", "   ")
             bad_meaning = MCP.save_project_metadata("service", "   ", "perpetual")
+            bad_tag_prefix = MCP.save_tag_meaning("+fun", "Recreation", False)
+            bad_tag_name = MCP.save_tag_meaning("bad tag", "Recreation", False)
+            bad_tag_meaning = MCP.save_tag_meaning("fun", "   ", False)
         mocked_run.assert_not_called()
         self.assertEqual(bad_empty["status"], "error")
         self.assertEqual(bad_name["status"], "error")
@@ -1889,6 +1897,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(bad_perpetual["status"], "error")
         self.assertEqual(bad_finite["status"], "error")
         self.assertEqual(bad_meaning["status"], "error")
+        self.assertEqual(bad_tag_prefix["status"], "error")
+        self.assertEqual(bad_tag_name["status"], "error")
+        self.assertEqual(bad_tag_meaning["status"], "error")
         for tool in (MCP.agenda, MCP.query, MCP.inspect_task, MCP.hygiene):
             self.assertIs(tool.__annotations__["include_details"], MCP.IncludeDetails)
             meta = tool.__annotations__["include_details"].__metadata__[0]

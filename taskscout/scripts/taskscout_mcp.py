@@ -18,7 +18,7 @@ from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
     LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary,
-    validate_project_metadata_fields, validate_project_name,
+    validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 from task_dates import display_iteration_rule, display_task_dates
 
@@ -477,7 +477,11 @@ def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str 
 
 
 @mcp.tool()
-def save_tag_meaning(name: str, meaning: str, inferred: bool) -> dict:
+def save_tag_meaning(
+    name: Annotated[str, Field(min_length=1, description="Exact tag name (without '+').")],
+    meaning: Annotated[str, Field(min_length=1, description="Concise plain-language meaning of the tag.")],
+    inferred: bool,
+) -> dict:
     """Save a plain-language meaning for an exact tag used on a Taskwarrior task.
 
     Use inferred=true when automatic labeling is enabled and actual tag usage
@@ -485,11 +489,17 @@ def save_tag_meaning(name: str, meaning: str, inferred: bool) -> dict:
     and meanings that only restate the tag name. Inference fills empty meanings.
     Use inferred=false only when the user explicitly supplies or corrects a meaning.
     """
+    cleaned_name, name_error = validate_tag_name(name)
+    if name_error:
+        return {"status": "error", "message": name_error}
+    cleaned_meaning = meaning.strip()
+    if not cleaned_meaning:
+        return {"status": "error", "message": "Provide a tag name and a meaning."}
     args = ["--inferred"] if inferred else []
-    response = run(PROJECT_METADATA, "save-tag", *args, "--", name, meaning,
+    response = run(PROJECT_METADATA, "save-tag", *args, "--", cleaned_name, cleaned_meaning,
                    key="tag", expected=dict)
     if response["status"] == "ok" and response["tag"]["saved"]:
-        response["reply_to_user"] = f"Saved the meaning for `+{name}` — {response['tag']['meaning']}"
+        response["reply_to_user"] = f"Saved the meaning for `+{cleaned_name}` — {response['tag']['meaning']}"
     return response
 
 

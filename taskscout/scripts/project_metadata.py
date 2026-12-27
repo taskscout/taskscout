@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import (
     edit_glossary, glossary_path, has_complete_metadata, read_glossary,
-    validate_project_metadata_fields, validate_project_name,
+    validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 
 
@@ -89,6 +89,14 @@ def resolve_finish_condition(condition, today=None):
     return f"End of day on {date(today.year, 12, 31).isoformat()}"
 
 
+def _has_non_deleted_project_task(name):
+    """Return whether any non-deleted Taskwarrior task currently belongs to project name."""
+    return any(
+        row.get("project") == name and row.get("status") != "deleted"
+        for row in task_rows("project.is:" + name, "-DELETED")
+    )
+
+
 def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_days=None):
     name, name_error = validate_project_name(name)
     if name_error:
@@ -98,10 +106,7 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
     if snooze_days is None:
         if error := validate_project_metadata_fields(meaning, intention, finish_condition):
             raise ValueError(error)
-    has_task = any(
-        row.get("project") == name and row.get("status") != "deleted"
-        for row in task_rows("project.is:" + name)
-    )
+    has_task = _has_non_deleted_project_task(name)
     if snooze_days is not None and not has_task:
         raise ValueError(f"No task uses project {name!r}. Look up the exact existing project name.")
 
@@ -137,10 +142,7 @@ def delete(name):
     name, name_error = validate_project_name(name)
     if name_error:
         raise ValueError(name_error)
-    if any(
-        row.get("project") == name and row.get("status") != "deleted"
-        for row in task_rows("project.is:" + name)
-    ):
+    if _has_non_deleted_project_task(name):
         raise ValueError(f"Project {name!r} still has non-deleted tasks. Clear or move them first.")
     with edit_glossary() as glossary:
         projects = glossary.get("projects")
@@ -151,19 +153,25 @@ def delete(name):
 
 
 def save_tag_meaning(name, meaning, *, inferred=False):
+    cleaned_name, name_error = validate_tag_name(name)
     meaning = meaning.strip()
-    if not name.strip() or not meaning:
+    if name_error:
+        raise ValueError(name_error)
+    if not meaning:
         raise ValueError("Provide a tag name and a meaning.")
-    if not any(row.get("status") != "deleted" and name in row.get("tags", ()) for row in task_rows()):
-        raise ValueError(f"No task uses tag {name!r}. Look up the exact existing tag name.")
+    if not any(
+        row.get("status") != "deleted" and cleaned_name in row.get("tags", ())
+        for row in task_rows(f"+{cleaned_name}", "-DELETED")
+    ):
+        raise ValueError(f"No task uses tag {cleaned_name!r}. Look up the exact existing tag name.")
     with edit_glossary() as glossary:
         if inferred and glossary.get("auto_labeling") is not True:
             raise ValueError("Automatic labeling is disabled in the private glossary.")
-        entry = glossary.setdefault("tags", {}).setdefault(name, {})
+        entry = glossary.setdefault("tags", {}).setdefault(cleaned_name, {})
         if inferred and (entry.get("meaning") or "").strip():
-            return {"name": name, "meaning": entry["meaning"], "saved": False}
+            return {"name": cleaned_name, "meaning": entry["meaning"], "saved": False}
         entry.update(meaning=meaning, observed=True)
-    return {"name": name, "meaning": meaning, "saved": True}
+    return {"name": cleaned_name, "meaning": meaning, "saved": True}
 
 
 def closeout_cycle(rows):
