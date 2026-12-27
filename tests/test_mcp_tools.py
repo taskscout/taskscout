@@ -2700,5 +2700,77 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(empty_labels_add["status"], "ok")
         mock_run.assert_called_once()
 
+    def test_write_task_batches_multi_step_sync_and_validates_denotate_upfront(self):
+        from contextlib import ExitStack
+        from io import StringIO
+        import write_task as WRITE
+
+        real_task = WRITE.task
+        task_calls = []
+
+        def traced_task(*args, **kwargs):
+            task_calls.append(args)
+            return real_task(*args, **kwargs)
+
+        add_out = StringIO()
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(WRITE, "task", side_effect=traced_task),
+            patch.object(
+                sys,
+                "argv",
+                ["write_task.py", "add", "--no-auto-labels", "--start", "--annotate", "https://example.com", "--", "Check portal"],
+            ),
+            patch("sys.stdout", add_out),
+        ):
+            with ExitStack() as stack:
+                WRITE.main(stack)
+
+        added = json.loads(add_out.getvalue())
+        uid = added["uuid"]
+        self.assertTrue(added["start"])
+        self.assertEqual([n["description"] for n in added["annotations"]], ["https://example.com"])
+        self.assertEqual(sum(1 for args in task_calls if args == ("sync",)), 2)
+        self.assertEqual(sum(1 for args in task_calls if args[-1] == "export"), 2)
+
+        task_calls.clear()
+        mod_out = StringIO()
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(WRITE, "task", side_effect=traced_task),
+            patch.object(
+                sys,
+                "argv",
+                ["write_task.py", "modify", uid, "--expect-title", "Check portal", "--priority", "H", "--denotate", "https://example.com"],
+            ),
+            patch("sys.stdout", mod_out),
+        ):
+            with ExitStack() as stack:
+                WRITE.main(stack)
+
+        modified = json.loads(mod_out.getvalue())
+        self.assertEqual(modified["priority"], "H")
+        self.assertEqual(modified.get("annotations", []), [])
+        self.assertEqual(sum(1 for args in task_calls if args == ("sync",)), 2)
+        self.assertEqual(sum(1 for args in task_calls if args[-1] == "export"), 2)
+
+        task_calls.clear()
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(WRITE, "task", side_effect=traced_task),
+            patch.object(
+                sys,
+                "argv",
+                ["write_task.py", "modify", uid, "--expect-title", "Check portal", "--priority", "L", "--denotate", "missing"],
+            ),
+        ):
+            with ExitStack() as stack, self.assertRaisesRegex(ValueError, "No matching annotation found"):
+                WRITE.main(stack)
+
+        self.assertEqual(sum(1 for args in task_calls if args == ("sync",)), 1)
+        stored = json.loads(self.run_command("task", uid, "export"))[0]
+        self.assertEqual(stored["priority"], "H")
+
+
 
 

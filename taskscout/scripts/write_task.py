@@ -4,7 +4,7 @@
 import argparse
 from collections import Counter
 from datetime import date, datetime, time, timedelta
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import fcntl
 import json
 import os
@@ -73,17 +73,39 @@ def record(task_uuid):
     return matches[0]
 
 
-def write(*args, input_data=None):
+def _sync_after_writes(write_error=None):
+    """Run Taskwarrior sync and surface any write and/or sync failure."""
+    sync_result = task("sync", capture=True)
+    if sync_result.returncode:
+        sync_error = _task_detail(sync_result, "Taskwarrior sync failed.")
+        raise ValueError(f"{write_error}\n{sync_error}" if write_error else sync_error)
+
+
+@contextmanager
+def _batched_sync(enabled):
+    """Defer Taskwarrior sync until a multi-step local write sequence finishes."""
+    if not enabled:
+        yield
+        return
+    write_error = None
+    try:
+        yield
+    except Exception as error:
+        write_error = str(error)
+        raise
+    finally:
+        _sync_after_writes(write_error)
+
+
+def write(*args, input_data=None, sync=True):
     write_error = None
     try:
         result = task("rc.confirmation=off", "rc.verbose=new-uuid,footnote", *args, capture=True, input_data=input_data)
         if result.returncode:
             write_error = _task_detail(result)
     finally:
-        sync = task("sync", capture=True)
-        if sync.returncode:
-            sync_error = _task_detail(sync, "Taskwarrior sync failed.")
-            raise ValueError(f"{write_error}\n{sync_error}" if write_error else sync_error)
+        if sync:
+            _sync_after_writes(write_error)
     if write_error:
         raise ValueError(write_error)
     return result
@@ -273,6 +295,19 @@ def _require_known_project(name, glossary, rows=None):
 
 def task_notes(row):
     return [item.get("description", "") for item in row.get("annotations", ()) if isinstance(item, dict)]
+
+
+def _resolve_denotate_note(before_notes, denotate_note):
+    """Return the unique annotation text matching denotate_note, or raise ValueError."""
+    exact = [text for text in before_notes if text == denotate_note]
+    if exact:
+        return exact[0]
+    matches = [text for text in before_notes if denotate_note.casefold() in text.casefold()]
+    if not matches:
+        raise ValueError("No matching annotation found on this task.")
+    if len(set(matches)) > 1:
+        raise ValueError("Multiple annotations match; pass a more specific phrase.")
+    return matches[0]
 
 
 def _find_iterative_successor(prior_iterative, description):
@@ -599,12 +634,22 @@ def main(stack):
         modifiers.extend(f"+{tag}" for tag in expected.get("tags", ()))
         if args.depends:
             modifiers.append("depends:" + ",".join(expected["depends"]))
-        result = write("add", *modifiers, "--", args.title)
-        result.check_returncode()
-        match = re.search(r"^Created task ([0-9a-f-]{36})(?: \(recurrence template\))?\.$", result.stdout, re.MULTILINE)
-        if not match:
-            raise ValueError("Creation could not be verified. Check synced tasks before retrying.")
-        task_uuid = str(UUID(match[1]))
+        extra_writes = bool(args.start) or annotate_note is not None
+        with _batched_sync(extra_writes):
+            result = write("add", *modifiers, "--", args.title, sync=not extra_writes)
+            result.check_returncode()
+            match = re.search(r"^Created task ([0-9a-f-]{36})(?: \(recurrence template\))?\.$", result.stdout, re.MULTILINE)
+            if not match:
+                raise ValueError("Creation could not be verified. Check synced tasks before retrying.")
+            task_uuid = str(UUID(match[1]))
+            if args.start:
+                write(task_uuid, "start", sync=False).check_returncode()
+            if annotate_note is not None:
+                write(task_uuid, "annotate", "--", annotate_note, sync=False).check_returncode()
+        already_annotated = False
+        removed_note = None
+        expected_notes = Counter([annotate_note]) if annotate_note is not None else None
+        row = record(task_uuid)
     else:
         task_uuid = str(args.uuid)
         before = record(task_uuid)
@@ -804,6 +849,15 @@ def main(stack):
             current_tags = set(before.get("tags", ()))
             base_tags = set() if args.clear_tags else current_tags
             expected["tags"] = sorted((base_tags - set(remove_tags)) | set(add_tags))
+        before_notes = task_notes(before)
+        already_annotated = annotate_note is not None and annotate_note in before_notes
+        removed_note = _resolve_denotate_note(before_notes, denotate_note) if denotate_note is not None else None
+        expected_notes = None
+        if annotate_note is not None:
+            expected_notes = Counter(before_notes) if already_annotated else Counter([*before_notes, annotate_note])
+        elif removed_note is not None:
+            expected_notes = Counter(before_notes) - Counter([removed_note])
+        commands = []
         if not fields(before, expected):
             modifiers = []
             current_tags = set(before.get("tags", ()))
@@ -814,45 +868,28 @@ def main(stack):
                     modifiers.extend(f"+{tag}" for tag in sorted(desired_tags - current_tags))
                 else:
                     modifiers.append(f"{key}:{value}")
-            write(task_uuid, "modify", *modifiers)
+            commands.append((task_uuid, "modify", *modifiers))
+        if args.start and not before.get("start"):
+            commands.append((task_uuid, "start"))
+        if getattr(args, "stop", False) and before.get("start"):
+            commands.append((task_uuid, "stop"))
+        if annotate_note is not None and not already_annotated:
+            commands.append((task_uuid, "annotate", "--", annotate_note))
+        if removed_note is not None:
+            commands.append((task_uuid, "denotate", "--", removed_note))
+        if commands:
+            batch_sync = len(commands) > 1
+            with _batched_sync(batch_sync):
+                for cmd in commands:
+                    write(*cmd, sync=not batch_sync).check_returncode()
+            row = record(task_uuid)
+        else:
+            row = before
 
-    row = record(task_uuid)
     if row["status"] not in OPEN or not fields(row, expected):
         raise ValueError(f"Stored fields for {task_uuid} differ from the request. Inspect the record before retrying.")
-    if args.start and not row.get("start"):
-        write(task_uuid, "start")
-        row = record(task_uuid)
-    if getattr(args, "stop", False) and row.get("start"):
-        write(task_uuid, "stop")
-        row = record(task_uuid)
-    already_annotated = False
-    removed_note = None
-    expected_notes = None
-    if has_annotation_change:
-        before_notes = [] if args.operation == "add" else task_notes(before)
-        if annotate_note is not None:
-            already_annotated = annotate_note in before_notes
-            if not already_annotated:
-                write(task_uuid, "annotate", "--", annotate_note).check_returncode()
-                row = record(task_uuid)
-            expected_notes = Counter(before_notes) if already_annotated else Counter([*before_notes, annotate_note])
-        else:
-            exact = [text for text in before_notes if text == denotate_note]
-            if exact:
-                removed_note = exact[0]
-            else:
-                matches = [text for text in before_notes if denotate_note.casefold() in text.casefold()]
-                if not matches:
-                    raise ValueError("No matching annotation found on this task.")
-                if len(set(matches)) > 1:
-                    raise ValueError("Multiple annotations match; pass a more specific phrase.")
-                removed_note = matches[0]
-            write(task_uuid, "denotate", "--", removed_note).check_returncode()
-            row = record(task_uuid)
-            expected_notes = Counter(before_notes) - Counter([removed_note])
-        after_notes = task_notes(row)
-        if Counter(after_notes) != expected_notes:
-            raise ValueError(f"Could not verify the requested state of {task_uuid}.")
+    if has_annotation_change and Counter(task_notes(row)) != expected_notes:
+        raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     preserved_ok = True
     if args.operation == "modify":
         excluded = {"status", *expected}
