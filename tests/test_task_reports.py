@@ -1419,6 +1419,54 @@ class ReportTests(unittest.TestCase):
         self.assertIn("next: *Mail tax packet copy* (scheduled: 2026-12-27)", proj["reply_to_user"])
         self.assertIn("status: waiting · project: `finance` · tags: `+errands` · priority: H · wait: 2026-12-28 · scheduled: 2026-12-29 · due: 2026-12-30", ambiguous["reply_to_user"])
 
+    def test_pending_future_wait_and_ambiguous_recurrence_render_consistently(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        deferred_recurring = {
+            "uuid": "50000000-0000-4000-8000-000000000011",
+            "description": "Water plants",
+            "status": "pending",
+            "project": "home",
+            "wait": "20990101T070000Z",
+            "due": "20990102T065959Z",
+            "iter": "P3D",
+            "iter_type": "chained",
+            "entry": "20261226T170000Z",
+            "urgency": 4.0,
+        }
+        expired_wait_task = {
+            "uuid": "50000000-0000-4000-8000-000000000012",
+            "description": "Water plants outdoor",
+            "status": "pending",
+            "project": "home",
+            "wait": "20200101T070000Z",
+            "entry": "20261226T170000Z",
+            "urgency": 2.0,
+        }
+
+        with (
+            mock.patch.object(task_reports, "export_rows", return_value=[deferred_recurring, expired_wait_task]),
+            mock.patch.object(task_reports, "read_glossary", return_value={"projects": {}}),
+        ):
+            queried = task_reports.render_query(task_reports.query_report("task", "project:home", zone, 10))
+            ambiguous_inspect = task_reports.render_inspect(task_reports.inspect_report("task", zone, title="Water plants"))
+            ambiguous_deps = task_reports.render_dependencies(task_reports.dependencies_report("task", zone, title="Water plants"))
+
+        query_lines = queried["reply_to_user"].splitlines()
+        self.assertEqual(
+            query_lines[0],
+            "- Water plants — status: waiting · project: `home` · repeats: chained `P3D` · wait: 2099-01-01 · due: 2099-01-01",
+        )
+        self.assertEqual(
+            query_lines[1],
+            "- Water plants outdoor — project: `home` · wait: 2020-01-01",
+        )
+        for report in (ambiguous_inspect, ambiguous_deps):
+            self.assertIn(query_lines[0], report["reply_to_user"])
+            self.assertIn(query_lines[1], report["reply_to_user"])
+
     def test_recent_report_filters_by_event_type_and_isolates_limit(self):
         from unittest import mock
         import task_reports
