@@ -1550,6 +1550,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertFalse(repeat["created"])
         self.assertIn("Found existing recurring reminder *Review budget*", repeat["confirmation"])
         self.assertIn("note: https://portal.example.com", repeat["confirmation"])
+        self.assertTrue(repeat["confirmation"].endswith("due: 2027-02-01."))
 
         different_note = subprocess.run(
             [*writer, "add", "--iter=P1M", "--repeat-type", "fixed",
@@ -3349,6 +3350,98 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["due_local"], "2099-04-15T23:59:59-06:00")
         self.assertEqual(payload["confirmation"], "Reopened *File taxes* — due: 2099-04-15.")
+
+    def test_date_only_due_confirmations_suppress_23_59_59_across_writes(self):
+        import io
+        import write_task as WT
+
+        task_uuid = "11111111-1111-4111-8111-111111111188"
+        template_uuid = "55555555-5555-4555-8555-555555555581"
+        child_uuid = "55555555-5555-4555-8555-555555555582"
+        child = {
+            "uuid": child_uuid,
+            "parent": template_uuid,
+            "description": "Pay rent",
+            "status": "pending",
+            "recur": "monthly",
+            "due": "20990116T065959Z",  # 2099-01-15T23:59:59-07:00
+        }
+        template = {
+            "uuid": template_uuid,
+            "description": "Pay rent",
+            "status": "recurring",
+            "recur": "monthly",
+            "rtype": "periodic",
+        }
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(WT, "run_checked"),
+            patch.object(WT, "record", side_effect=[child, template]),
+            patch.object(WT, "export", return_value=[child]),
+            patch("sys.argv", ["write_task.py", "change-recurrence-type", child_uuid, "fixed", "--expect-title", "Pay rent"]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            with WT.ExitStack() as stack:
+                WT.main(stack)
+        fixed_payload = json.loads(out.getvalue())
+        self.assertEqual(fixed_payload["confirmation"], "Found existing fixed reminder *Pay rent* — due: 2099-01-15.")
+
+        before = {"uuid": task_uuid, "description": "File taxes", "status": "pending", "due": "20990416T055959Z"}
+        after = {**before, "scheduled": "20990410T060000Z"}
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(WT, "run_checked"),
+            patch.object(WT, "write"),
+            patch.object(WT, "record", side_effect=[before, after]),
+            patch("sys.argv", [
+                "write_task.py", "modify", task_uuid, "--expect-title", "File taxes",
+                "--timezone", "America/Boise", "--scheduled", "2099-04-10",
+            ]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            with WT.ExitStack() as stack:
+                WT.main(stack)
+        updated_payload = json.loads(out.getvalue())
+        self.assertEqual(
+            updated_payload["confirmation"],
+            "Updated *File taxes* — scheduled: 2099-04-10; due: 2099-04-15.",
+        )
+
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(WT, "run_checked"),
+            patch.object(WT, "write"),
+            patch.object(WT, "record", side_effect=[before, {**before, "due": "20990416T055959Z"}]),
+            patch("sys.argv", [
+                "write_task.py", "modify", task_uuid, "--expect-title", "File taxes",
+                "--timezone", "America/Boise", "--due", "2099-04-15", "--due-time", "23:59:59",
+            ]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            with WT.ExitStack() as stack:
+                WT.main(stack)
+        explicit_payload = json.loads(out.getvalue())
+        self.assertEqual(explicit_payload["confirmation"], "Updated *File taxes* — due: 2099-04-15 at 23:59:59.")
+
+        completed = {**before, "status": "completed", "end": "20261227T065959Z"}
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(WT, "run_checked"),
+            patch.object(WT, "write"),
+            patch.object(WT, "record", side_effect=[before, completed]),
+            patch.object(WT, "export", return_value=[]),
+            patch("sys.argv", [
+                "write_task.py", "done", task_uuid, "--date", "2026-12-26", "--timezone", "America/Boise",
+            ]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            with WT.ExitStack() as stack:
+                WT.main(stack)
+        done_payload = json.loads(out.getvalue())
+        self.assertEqual(
+            done_payload["confirmation"],
+            "Completed *File taxes* — completed: 2026-12-26; due: 2099-04-15.",
+        )
 
 
 

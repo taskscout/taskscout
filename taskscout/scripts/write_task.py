@@ -324,8 +324,18 @@ def _find_iterative_successor(prior_iterative, description):
     )
 
 
-def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, show_tags=False, extra_labels=()):
+def print_verified(
+    row, action, zone=None, *, date_only=(), explicit_due_time=False,
+    show_project=False, show_priority=False, show_tags=False, extra_labels=(),
+):
     timing = verified_timing(row, zone)
+    effective_date_only = set(date_only)
+    if (
+        not explicit_due_time
+        and (due_local := timing.get("due_local"))
+        and datetime.fromisoformat(due_local).time() == time(23, 59, 59)
+    ):
+        effective_date_only.add("due_local")
     labels = list(extra_labels)
     include_present = action in {"Added", "Found existing task"}
     for show, key, formatter in (
@@ -338,7 +348,7 @@ def print_verified(row, action, zone=None, *, date_only=(), show_project=False, 
                 labels.append(f"{key}: {formatter(value)}")
         elif show:
             labels.append(f"{key}: cleared")
-    message = confirmation(action, row["description"], timing, date_only=date_only, labels=labels)
+    message = confirmation(action, row["description"], timing, date_only=effective_date_only, labels=labels)
     if row.get("unblocked"):
         unblocked = ", ".join(task_title_in_prose(title) for title in row["unblocked"])
         message += f" Newly unblocked {unblocked}."
@@ -349,9 +359,12 @@ def print_verified(row, action, zone=None, *, date_only=(), show_project=False, 
     }, ensure_ascii=False))
 
 
-def _print_existing_match(row, action, zone, *, annotate_note=None, date_only=()):
+def _print_existing_match(row, action, zone, *, annotate_note=None, date_only=(), explicit_due_time=False):
     extra = [f"note: {escape_markdown(annotate_note)}"] if annotate_note is not None else ()
-    print_verified({**row, "created": False}, action, zone, date_only=date_only, extra_labels=extra)
+    print_verified(
+        {**row, "created": False}, action, zone,
+        date_only=date_only, explicit_due_time=explicit_due_time, extra_labels=extra,
+    )
 
 
 def _print_row_confirmation(row, message):
@@ -625,7 +638,10 @@ def main(stack):
                 and (not args.start or existing[0].get("start"))
                 and (annotate_note is None or annotate_note in existing_notes)
             ):
-                _print_existing_match(existing[0], "Found existing task", zone, annotate_note=annotate_note, date_only=date_only)
+                _print_existing_match(
+                    existing[0], "Found existing task", zone,
+                    annotate_note=annotate_note, date_only=date_only, explicit_due_time=args.due_time is not None,
+                )
                 return
             raise ValueError("An open task already has this title with different or ambiguous fields. Inspect it before retrying.")
         if cadence:
@@ -839,12 +855,7 @@ def main(stack):
             if row["status"] != "pending" or row.get("end"):
                 raise ValueError("Reopening could not be verified after sync.")
             zone = configured_timezone("TASKSCOUT_TIMEZONE", "TZ")
-            reopen_date_only = (
-                ("due_local",)
-                if zone is not None and row.get("due") and parse_task_timestamp(row["due"], zone).time() == time(23, 59, 59)
-                else ()
-            )
-            print_verified(row, "Reopened", zone, date_only=reopen_date_only)
+            print_verified(row, "Reopened", zone)
             return
         if args.operation == "delete":
             if before["status"] != "deleted":
@@ -942,6 +953,7 @@ def main(stack):
         elif removed_note is not None:
             action = "Removed note from"
     print_verified(row, action, zone, date_only=date_only,
+                   explicit_due_time=(args.operation in ("add", "modify") and args.due_time is not None),
                    show_project=(args.operation == "modify" and args.project is not None),
                    show_priority=(args.operation == "modify" and args.priority is not None),
                    show_tags=(args.operation == "modify" and has_tag_change),
