@@ -778,7 +778,7 @@ def main(stack):
             if before["status"] not in OPEN:
                 raise ValueError("The selected task is not open.")
             dependents = [
-                row for row in export("+BLOCKED")
+                row for row in export("+BLOCKED", f"depends.contains:{task_uuid}")
                 if task_uuid in row.get("depends", ())
             ]
             is_iterative = before.get("status") == "iterative"
@@ -835,7 +835,11 @@ def main(stack):
                     "uuid": successor["uuid"],
                     **{k: successor[k] for k in ("due", "wait", "scheduled") if successor.get(k)},
                 }
-            still_blocked = {task["uuid"] for task in export("+BLOCKED")} if dependents else set()
+            if dependents:
+                uuid_filter = [token for dep in dependents for token in ("or", f"uuid:{dep['uuid']}")][1:]
+                still_blocked = {task["uuid"] for task in export("+BLOCKED", "(", *uuid_filter, ")")}
+            else:
+                still_blocked = set()
             row["unblocked"] = [
                 current["description"] for dependent in dependents
                 if dependent["uuid"] not in still_blocked

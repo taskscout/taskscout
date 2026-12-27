@@ -224,10 +224,12 @@ def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = 
                   include_details: IncludeDetails = False) -> dict:
     """Weekly review (deadlines, deferred, next-action gaps, finite closeouts). Pass waiting/someday tags when known."""
     args = []
-    if waiting_for_tag:
-        args.extend(["--waiting-for-tag", waiting_for_tag])
-    if someday_tag:
-        args.extend(["--someday-tag", someday_tag])
+    for flag, raw in (("--waiting-for-tag", waiting_for_tag), ("--someday-tag", someday_tag)):
+        if raw:
+            cleaned_tag, error = validate_tag_name(raw)
+            if error:
+                return {"status": "error", "message": error}
+            args.extend([flag, cleaned_tag])
     return rendered_report("weekly", *args, include_details=include_details)
 
 
@@ -240,10 +242,20 @@ def history(
     tags: tuple[str, ...] = (),
 ) -> list[TextContent | Image]:
     """History, burndown, and progress (default 14 days or 8 weeks through today; inclusive YYYY-MM-DD dates). Copy the activity-summary sentence verbatim; if a chart ID is returned, emit the sentence before calling show_chart and end the turn. Otherwise use the attached image (add a local link labeled 'Task burndown' only if the client lacks inline image display)."""
+    cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags)
+    if scope_error is not None:
+        raise ToolError(scope_error["message"])
+    start_bound, end_bound, date_error = _validate_date_range(start_date, end_date)
+    if date_error is not None:
+        raise ToolError(date_error["message"])
     args = [f"--group={group}"]
-    args.extend(f"--{key}={value}" for key, value in
-                (("start-date", start_date), ("end-date", end_date), ("project", project)) if value)
-    args.extend(f"--tag={tag}" for tag in tags)
+    if start_bound is not None:
+        args.append(f"--start-date={start_bound.isoformat()}")
+    if end_bound is not None:
+        args.append(f"--end-date={end_bound.isoformat()}")
+    if cleaned_project:
+        args.append(f"--project={cleaned_project}")
+    args.extend(f"--tag={tag}" for tag in cleaned_tags)
     result = run(HISTORY, *args, key="report", expected=dict)
     if result["status"] == "error":
         raise ToolError(result["message"])
@@ -309,6 +321,18 @@ def _parse_iso_date(value: str, field_name: str) -> tuple[date | None, str | Non
         return date.fromisoformat(cleaned), None
     except ValueError:
         return None, f"Provide {field_name} as YYYY-MM-DD."
+
+
+def _validate_date_range(start_date: str, end_date: str) -> tuple[date | None, date | None, dict | None]:
+    start_bound, start_error = _parse_iso_date(start_date, "start_date")
+    if start_error:
+        return None, None, {"status": "error", "message": start_error}
+    end_bound, end_error = _parse_iso_date(end_date, "end_date")
+    if end_error:
+        return None, None, {"status": "error", "message": end_error}
+    if start_bound is not None and end_bound is not None and start_bound > end_bound:
+        return None, None, {"status": "error", "message": "start_date must be on or before end_date."}
+    return start_bound, end_bound, None
 
 
 def _validate_scope_args(project: str = "", tags: tuple[str, ...] = ()) -> tuple[str, list[str], dict | None]:
@@ -433,14 +457,9 @@ def recent(
     cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags)
     if scope_error is not None:
         return scope_error
-    start_bound, start_error = _parse_iso_date(start_date, "start_date")
-    if start_error:
-        return {"status": "error", "message": start_error}
-    end_bound, end_error = _parse_iso_date(end_date, "end_date")
-    if end_error:
-        return {"status": "error", "message": end_error}
-    if start_bound is not None and end_bound is not None and start_bound > end_bound:
-        return {"status": "error", "message": "start_date must be on or before end_date."}
+    start_bound, end_bound, date_error = _validate_date_range(start_date, end_date)
+    if date_error is not None:
+        return date_error
     args = ["--days", str(days), "--limit", str(limit)]
     if cleaned_project:
         args.extend(["--project", cleaned_project])
@@ -997,12 +1016,16 @@ def rename_task(uuid: UUID, title: str) -> dict:
 @mcp.tool()
 def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
     """Make an existing open task wait on prerequisite_uuid (verified UUIDs; preserves existing links). Link only when one clearly requires the other."""
+    if uuid == prerequisite_uuid:
+        return {"status": "error", "message": "A task cannot depend on itself."}
     return run(WRITE, "link-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
 
 @mcp.tool()
 def unlink_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
     """Remove a prerequisite link from an open task while preserving any other dependencies. Use verified UUIDs."""
+    if uuid == prerequisite_uuid:
+        return {"status": "error", "message": "A task cannot depend on itself."}
     return run(WRITE, "unlink-dependency", str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
 

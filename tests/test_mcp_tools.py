@@ -2395,6 +2395,18 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             multiline_add = MCP.add_with_details("Line 1\nLine 2")
             blank_recur = MCP.ensure_recurring_reminder(" ", "P1D", "fixed")
             done_rename = MCP.rename_task(uid, "Done (done)")
+            self_link = MCP.link_dependency(uid, uid)
+            self_unlink = MCP.unlink_dependency(uid, uid)
+            bad_weekly_wait = MCP.weekly_review(waiting_for_tag="+bad")
+            bad_weekly_someday = MCP.weekly_review(someday_tag="bad tag")
+            with self.assertRaisesRegex(MCP.ToolError, "Invalid project name"):
+                MCP.history(project="bad project!")
+            with self.assertRaisesRegex(MCP.ToolError, "Invalid tag name"):
+                MCP.history(tags=("+bad",))
+            with self.assertRaisesRegex(MCP.ToolError, "Provide start_date as YYYY-MM-DD."):
+                MCP.history(start_date="2026-13-01")
+            with self.assertRaisesRegex(MCP.ToolError, "start_date must be on or before end_date."):
+                MCP.history(start_date="2026-12-30", end_date="2026-12-20")
 
         self.assertIn("Invalid project name", bad_update_proj["message"])
         self.assertIn("Invalid project name", bad_add_proj["message"])
@@ -2412,12 +2424,60 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("nonempty single line", multiline_add["message"])
         self.assertIn("nonempty single line", blank_recur["message"])
         self.assertIn("completion status", done_rename["message"])
+        self.assertEqual(self_link["message"], "A task cannot depend on itself.")
+        self.assertEqual(self_unlink["message"], "A task cannot depend on itself.")
+        self.assertIn("Invalid tag name", bad_weekly_wait["message"])
+        self.assertIn("Invalid tag name", bad_weekly_someday["message"])
         for err in (
             bad_update_proj, bad_add_proj, bad_add_label, conflict_add,
             bad_recent_proj, bad_recent_tag, bad_recent_date, reversed_recent,
             bad_projects, bad_deps, bad_hygiene,
             blank_add, done_add, multiline_add, blank_recur, done_rename,
+            self_link, self_unlink, bad_weekly_wait, bad_weekly_someday,
         ):
             self.assertEqual(err["status"], "error")
+
+    def test_done_scopes_blocked_dependent_exports(self):
+        from contextlib import ExitStack
+        from io import StringIO
+        import write_task as WRITE
+
+        self.run_command("task", "add", "--", "First prerequisite")
+        self.run_command("task", "add", "--", "Second prerequisite")
+        rows = json.loads(self.run_command("task", "export"))
+        p1 = next(r["uuid"] for r in rows if r["description"] == "First prerequisite")
+        p2 = next(r["uuid"] for r in rows if r["description"] == "Second prerequisite")
+        self.run_command("task", "add", f"depends:{p1}", "--", "Unblocked by first")
+        self.run_command("task", "add", f"depends:{p1},{p2}", "--", "Needs both prerequisites")
+        self.run_command("task", "add", f"depends:{p2}", "--", "Unrelated blocked task")
+        rows = json.loads(self.run_command("task", "export"))
+        u_one = next(r["uuid"] for r in rows if r["description"] == "Unblocked by first")
+        u_both = next(r["uuid"] for r in rows if r["description"] == "Needs both prerequisites")
+
+        calls = []
+        real_export = WRITE.export
+
+        def traced_export(*filters):
+            calls.append(filters)
+            return real_export(*filters)
+
+        out = StringIO()
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(WRITE, "export", side_effect=traced_export),
+            patch.object(sys, "argv", ["write_task.py", "done", p1]),
+            patch("sys.stdout", out),
+        ):
+            with ExitStack() as stack:
+                WRITE.main(stack)
+
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["unblocked"], ["Unblocked by first"])
+        self.assertNotIn(("+BLOCKED",), calls)
+        self.assertIn(("+BLOCKED", f"depends.contains:{p1}"), calls)
+        post_blocked = [c for c in calls if len(c) > 2 and c[:2] == ("+BLOCKED", "(")]
+        self.assertEqual(len(post_blocked), 1)
+        self.assertEqual(set(post_blocked[0][2:-1]) - {"or"}, {f"uuid:{u_one}", f"uuid:{u_both}"})
+
 
 
