@@ -330,15 +330,18 @@ def _closed_sort_key(row):
     return (row.get("end") or row.get("modified") or "", row["uuid"])
 
 
-def task_details(row, zone, dependencies, include_uuid=False, *, include_recurrence=False):
+def task_details(row, zone, dependencies, include_uuid=False, *, include_recurrence=False, include_meta=False):
     details = {"description": row["description"]}
     closed = row.get("status") in CLOSED_STATUSES
     if include_uuid:
         details["uuid"] = row["uuid"]
         details.update({field: row[field] for field in ("status", "project", "tags", "depends", "priority") if field in row})
-    elif closed:
-        details["status"] = row["status"]
-    fields = ("due", "wait", "scheduled", "start") if include_uuid else ("due", "wait")
+    else:
+        if closed or (include_meta and row.get("status") == "waiting"):
+            details["status"] = row["status"]
+        if include_meta:
+            details.update({field: row[field] for field in ("project", "tags", "priority") if field in row})
+    fields = ("due", "wait", "scheduled", "start") if include_uuid else ("due", "wait", "scheduled")
     if closed:
         fields = (*fields, "end")
     for field in fields:
@@ -533,8 +536,6 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit, i
     for row in sorted(rows, key=lambda row: (row["start"], row["uuid"])):
         started = local_timestamp(row["start"], zone)
         details = task_details(row, zone, dependencies, include_records)
-        if scheduled := row.get("scheduled"):
-            details["scheduled"] = local_timestamp(scheduled, zone).isoformat()
         tasks.append({
             **details,
             "started": started.isoformat(),
@@ -624,7 +625,7 @@ def recent_report(executable, filters, zone, today, days, limit, include_records
     dependencies = dependency_titles(executable, [row for _, _, _, row in selected], known_titles=known_titles)
     grouped = {heading: [] for heading in RECENT_SECTIONS}
     for heading, field, local, row in selected:
-        details = task_details(row, zone, dependencies, include_records)
+        details = task_details(row, zone, dependencies, include_records, include_meta=True)
         local_iso = local.isoformat()
         if include_records:
             details[field] = local_iso
@@ -714,7 +715,7 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
     result = {
         "filter": expression,
         "count": len(rows),
-        "tasks": [task_details(row, zone, dependencies, include_records, include_recurrence=True) for row in selected],
+        "tasks": [task_details(row, zone, dependencies, include_records, include_recurrence=True, include_meta=True) for row in selected],
     }
     if search_text:
         result["search"] = search_text
@@ -893,7 +894,7 @@ def resolve_task_target(
             "found": False,
             "ambiguous": True,
             "candidates": [row["description"] for row in matches],
-            "matches": [task_details(row, zone, open_titles, include_records) for row in matches],
+            "matches": [task_details(row, zone, open_titles, include_records, include_meta=True) for row in matches],
         }
     return matches[0], None
 
@@ -1329,7 +1330,7 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
     scoped_project = _scoped_project(filters)
 
     def details(row, **extra):
-        item = task_details(row, zone, {}, include_records)
+        item = task_details(row, zone, {}, include_records, include_meta=True)
         if extra:
             item.update(extra)
         return item

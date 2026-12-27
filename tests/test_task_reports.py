@@ -1346,7 +1346,9 @@ class ReportTests(unittest.TestCase):
             return [iterative_row, classic_row]
 
         with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            compact_report = task_reports.query_report("task", "iter.any: or recur.any:", zone, 10)
             report = task_reports.query_report("task", "iter.any: or recur.any:", zone, 10, include_records=True)
+            rendered_default = task_reports.render_query(compact_report, include_details=False)
             rendered_compact = task_reports.render_query(report, include_details=False)
             rendered_full = task_reports.render_query(report, include_details=True)
 
@@ -1354,13 +1356,65 @@ class ReportTests(unittest.TestCase):
             exported[0],
             ["rc.context=none", "(", "+PENDING", "or", "+WAITING", ")", "(", "iter.any:", "or", "recur.any:", ")"],
         )
-        self.assertEqual(
-            rendered_compact["reply_to_user"],
-            "\n".join([
-                "- Water Christmas tree — project: `home` · repeats: chained `FREQ=DAILY;UNTIL=2027-01-03T23:59:59` · due: 2026-12-27",
-                "- Pay rent — repeats: `1mo` · due: 2026-12-31",
-            ]),
-        )
+        expected_reply = "\n".join([
+            "- Water Christmas tree — project: `home` · repeats: chained `FREQ=DAILY;UNTIL=2027-01-03T23:59:59` · due: 2026-12-27",
+            "- Pay rent — repeats: `1mo` · due: 2026-12-31",
+        ])
+        self.assertEqual(rendered_default["reply_to_user"], expected_reply)
+        self.assertEqual(rendered_compact["reply_to_user"], expected_reply)
         self.assertNotIn("iter", rendered_compact["tasks"][0])
         self.assertEqual(rendered_full["tasks"][0]["iter"], "FREQ=DAILY;UNTIL=2027-01-03T23:59:59")
         self.assertEqual(rendered_full["tasks"][1]["recur"], "1mo")
+
+    def test_compact_reports_preserve_metadata_and_scheduled_dates_in_markdown(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        waiting_row = {
+            "uuid": "50000000-0000-4000-8000-000000000001",
+            "description": "Mail tax packet",
+            "status": "waiting",
+            "project": "finance",
+            "tags": ["errands"],
+            "priority": "H",
+            "wait": "20261228T070000Z",
+            "scheduled": "20261229T070000Z",
+            "due": "20261231T065959Z",
+            "entry": "20261226T170000Z",
+            "urgency": 9.0,
+        }
+        ready_row = {
+            "uuid": "50000000-0000-4000-8000-000000000002",
+            "description": "Mail tax packet copy",
+            "status": "pending",
+            "project": "finance",
+            "scheduled": "20261227T070000Z",
+            "entry": "20261226T180000Z",
+            "urgency": 5.0,
+        }
+
+        def fake_export(executable, filters, *command):
+            if "+READY" in command:
+                return [ready_row]
+            if "+OVERDUE" in command:
+                return []
+            return [waiting_row, ready_row]
+
+        with (
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_export),
+            mock.patch.object(task_reports, "read_glossary", return_value={"projects": {}}),
+        ):
+            queried = task_reports.render_query(task_reports.query_report("task", "project:finance", zone, 10))
+            recent = task_reports.render_recent(task_reports.recent_report("task", [], zone, date(2026, 12, 26), 7, 10))
+            proj = task_reports.render_projects(task_reports.projects_report("task", ["project:finance"], zone, date(2026, 12, 26)))
+            ambiguous = task_reports.render_inspect(task_reports.inspect_report("task", zone, title="Mail tax packet"))
+
+        self.assertEqual(
+            queried["reply_to_user"].splitlines()[0],
+            "- Mail tax packet — status: waiting · project: `finance` · tags: `+errands` · priority: H · wait: 2026-12-28 · scheduled: 2026-12-29 · due: 2026-12-30",
+        )
+        self.assertEqual(queried["tasks"][0], {"description": "Mail tax packet"})
+        self.assertIn("project: `finance` · tags: `+errands` · priority: H", recent["reply_to_user"])
+        self.assertIn("next: *Mail tax packet copy* (scheduled: 2026-12-27)", proj["reply_to_user"])
+        self.assertIn("status: waiting · project: `finance` · tags: `+errands` · priority: H · wait: 2026-12-28 · scheduled: 2026-12-29 · due: 2026-12-30", ambiguous["reply_to_user"])

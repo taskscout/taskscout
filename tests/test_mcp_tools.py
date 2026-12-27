@@ -987,8 +987,10 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         reply = full["reply_to_user"]
         self.assertIn("**Due soon without scheduled work**", reply)
         self.assertIn("Pay utility bill", reply)
+        self.assertIn("project: `home`", reply)
         self.assertIn("**Scheduled without a deadline**", reply)
         self.assertIn("Paint porch", reply)
+        self.assertIn("scheduled:", reply)
         self.assertIn("**Unassigned (no project)**", reply)
         self.assertIn("Unassigned future item", reply)
         self.assertIn("**Stale (30+ days untouched)**", reply)
