@@ -33,6 +33,12 @@ def local_datetime(day, clock, zone, now=None):
     return local
 
 
+def parse_task_timestamp(value, zone=timezone.utc):
+    """Parse a Taskwarrior UTC timestamp into UTC or the target time zone."""
+    parsed = datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
+    return parsed if zone is timezone.utc else parsed.astimezone(zone)
+
+
 def task_timestamp(local):
     return local.astimezone(timezone.utc).strftime(TASK_TIMESTAMP)
 
@@ -42,12 +48,7 @@ def verified_timing(row, zone):
     if zone is None:
         return {}
     return {
-        f"{field}_local": (
-            datetime.strptime(row[field], TASK_TIMESTAMP)
-            .replace(tzinfo=timezone.utc)
-            .astimezone(zone)
-            .isoformat()
-        )
+        f"{field}_local": parse_task_timestamp(row[field], zone).isoformat()
         for field in ("wait", "scheduled", "due") if row.get(field)
     }
 
@@ -88,7 +89,7 @@ def display_timestamp(value, zone):
     if not isinstance(value, str):
         return value
     if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", value):
-        local = datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
+        local = parse_task_timestamp(value, zone)
     elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T.*", value):
         local = datetime.fromisoformat(value)
         if local.tzinfo is not None:

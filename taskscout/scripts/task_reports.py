@@ -21,7 +21,7 @@ from find_open_tasks import (
 )
 from lookup_aliases import LABEL_PATTERN, glossary_path, is_predefined_project, read_glossary
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
-from task_dates import TASK_TIMESTAMP, display_iteration_rule, escape_markdown
+from task_dates import display_iteration_rule, escape_markdown, parse_task_timestamp
 
 
 REPORTS = {
@@ -300,7 +300,7 @@ def overdue_rows(executable, filters):
 
 
 def local_timestamp(value, zone):
-    return datetime.strptime(value, TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
+    return parse_task_timestamp(value, zone)
 
 
 def is_waiting(row, now=None):
@@ -311,7 +311,7 @@ def is_waiting(row, now=None):
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             current = current.replace(tzinfo=timezone.utc)
-        return datetime.strptime(wait, TASK_TIMESTAMP).replace(tzinfo=timezone.utc) > current
+        return parse_task_timestamp(wait) > current
     return False
 
 

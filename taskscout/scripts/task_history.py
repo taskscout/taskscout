@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 from zoneinfo import ZoneInfo
 
+from task_dates import parse_task_timestamp
 from task_reports import label, run_task, sync_before_report, task_filters
 
 
@@ -143,9 +144,7 @@ def burndown_series(tasks, rows, zone):
     chart_start = rows[0][0]
 
     def local_day(timestamp):
-        return datetime.strptime(timestamp, "%Y%m%dT%H%M%SZ").replace(
-            tzinfo=timezone.utc
-        ).astimezone(zone).date()
+        return parse_task_timestamp(timestamp, zone).date()
 
     for task in tasks:
         status = task["status"]

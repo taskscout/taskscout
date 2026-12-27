@@ -20,7 +20,8 @@ from lookup_aliases import (
     LABEL_PATTERN, alias_key, alias_map, defined_projects, glossary_path, is_clear_value, read_glossary, words,
 )
 from task_dates import (
-    DAY_HELP, TASK_TIMESTAMP, confirmation, display_iteration_rule, escape_markdown, local_datetime, task_timestamp, task_title_in_prose, verified_timing,
+    DAY_HELP, confirmation, display_iteration_rule, escape_markdown, local_datetime,
+    parse_task_timestamp, task_timestamp, task_title_in_prose, verified_timing,
 )
 from task_titles import validate_write_title
 
@@ -111,8 +112,8 @@ def initial_iteration_wait(due, interval, zone):
         successors = json.loads(probe("status:iterative", "export"))
     if len(successors) != 1:
         raise ValueError("Could not determine the native recurrence interval for the initial wait date.")
-    first_due = datetime.strptime(due, TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
-    next_due = datetime.strptime(successors[0]["due"], TASK_TIMESTAMP).replace(tzinfo=timezone.utc).astimezone(zone)
+    first_due = parse_task_timestamp(due, zone)
+    next_due = parse_task_timestamp(successors[0]["due"], zone)
     spacing = next_due.replace(tzinfo=None) - first_due.replace(tzinfo=None)
     initial = first_due.replace(tzinfo=None) - spacing + timedelta(seconds=1)
     return task_timestamp(initial.replace(tzinfo=zone) if zone else initial.astimezone())
@@ -200,11 +201,11 @@ def validate_iteration_change(before, interval):
         raise ValueError("The recurrence COUNT must be a positive 32-bit unsigned integer.")
     if until := fields.get("UNTIL"):
         if until.endswith("Z"):
-            cutoff = datetime.strptime(until, TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
+            cutoff = parse_task_timestamp(until)
         else:
             cutoff = datetime.strptime(until, "%Y%m%dT%H%M%S" if "T" in until else "%Y%m%d").astimezone()
         anchor = next((before[key] for key in ("due", "scheduled", "wait") if before.get(key)), None)
-        if anchor and cutoff < datetime.strptime(anchor, TASK_TIMESTAMP).replace(tzinfo=timezone.utc):
+        if anchor and cutoff < parse_task_timestamp(anchor):
             raise ValueError("The recurrence end date precedes the current occurrence.")
 
 
@@ -335,6 +336,17 @@ def resolve_completion_date(day_text, timezone_name):
 
 def task_notes(row):
     return [item.get("description", "") for item in row.get("annotations", ()) if isinstance(item, dict)]
+
+
+def _find_iterative_successor(prior_iterative, description):
+    """Return the newly spawned iterative occurrence matching a completed task, if any."""
+    return next(
+        (
+            item for item in export("status:iterative")
+            if item["uuid"] not in prior_iterative and item["description"] == description
+        ),
+        None,
+    )
 
 
 def print_verified(row, action, zone=None, *, date_only=(), show_project=False, show_priority=False, show_tags=False, extra_labels=()):
@@ -753,20 +765,17 @@ def main(stack):
                 try:
                     run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "done")
                     if chained_backdate:
-                        actual_end = datetime.strptime(record(task_uuid)["end"], TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
-                        target_end = datetime.strptime(backdated_end, TASK_TIMESTAMP).replace(tzinfo=timezone.utc)
+                        actual_end = parse_task_timestamp(record(task_uuid)["end"])
+                        target_end = parse_task_timestamp(backdated_end)
                         delta = target_end - actual_end
-                        for successor in export("status:iterative"):
-                            if successor["uuid"] not in prior_iterative and successor["description"] == before["description"]:
-                                successor_uuid = successor["uuid"]
-                                shifts = []
-                                for field in ("due", "wait"):
-                                    if raw := successor.get(field):
-                                        shifted = datetime.strptime(raw, TASK_TIMESTAMP).replace(tzinfo=timezone.utc) + delta
-                                        shifts.append(f"{field}:{task_timestamp(shifted)}")
-                                if shifts:
-                                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor_uuid, "modify", *shifts)
-                                break
+                        if successor := _find_iterative_successor(prior_iterative, before["description"]):
+                            successor_uuid = successor["uuid"]
+                            shifts = [
+                                f"{field}:{task_timestamp(parse_task_timestamp(raw) + delta)}"
+                                for field in ("due", "wait") if (raw := successor.get(field))
+                            ]
+                            if shifts:
+                                run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor_uuid, "modify", *shifts)
                     run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "modify", f"end:{backdated_end}")
                 finally:
                     run_checked("sync", fallback="Taskwarrior sync failed.")
@@ -776,13 +785,8 @@ def main(stack):
             successor = None
             if is_iterative:
                 successor = (
-                    record(successor_uuid) if successor_uuid is not None else next(
-                        (
-                            item for item in export("status:iterative")
-                            if item["uuid"] not in prior_iterative and item["description"] == before["description"]
-                        ),
-                        None,
-                    )
+                    record(successor_uuid) if successor_uuid is not None
+                    else _find_iterative_successor(prior_iterative, before["description"])
                 )
                 if successor is None:
                     row["series_ended"] = True

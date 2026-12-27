@@ -184,12 +184,16 @@ def overdue(include_due_today: bool = False, include_details: IncludeDetails = F
     return rendered_report("agenda", "--reports", *reports, include_details=include_details)
 
 
+def _wip_args(wip_limit: PositiveInt | Literal["unlimited"] | None) -> list[str]:
+    """Return CLI arguments for an explicit WIP limit override."""
+    return ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
+
+
 @mcp.tool(name="next")
 def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None,
                include_details: IncludeDetails = False) -> dict:
     """Available next actions with overdue count and WIP status. Pass wip_limit only for a one-off override."""
-    capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
-    return rendered_report("next", "--limit", str(limit), *capacity, include_details=include_details)
+    return rendered_report("next", "--limit", str(limit), *_wip_args(wip_limit), include_details=include_details)
 
 
 @mcp.tool()
@@ -205,8 +209,7 @@ def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
 def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None,
                  include_details: IncludeDetails = False) -> dict:
     """For 'What should I finish?', list started tasks, age, blockers, and suggested action."""
-    capacity = ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
-    return rendered_report("finish", *capacity, include_details=include_details)
+    return rendered_report("finish", *_wip_args(wip_limit), include_details=include_details)
 
 
 @mcp.tool(name="review")

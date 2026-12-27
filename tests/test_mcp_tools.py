@@ -2109,3 +2109,22 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             bounded_done["reply_to_user"],
             "Completed *Open door*. Series complete (no further occurrences).",
         )
+
+    def test_shared_timestamp_parsing_and_wip_helpers(self):
+        from datetime import timezone
+        from zoneinfo import ZoneInfo
+        import task_dates as DATES
+
+        utc_dt = DATES.parse_task_timestamp("20261227T065959Z")
+        self.assertEqual(utc_dt.tzinfo, timezone.utc)
+        self.assertEqual((utc_dt.hour, utc_dt.minute, utc_dt.second), (6, 59, 59))
+
+        boise_dt = DATES.parse_task_timestamp("20261227T065959Z", ZoneInfo("America/Boise"))
+        self.assertEqual((boise_dt.year, boise_dt.month, boise_dt.day, boise_dt.hour), (2026, 12, 26, 23))
+
+        local_dt = DATES.parse_task_timestamp("20261227T065959Z", None)
+        self.assertIsNotNone(local_dt.tzinfo)
+
+        self.assertEqual(MCP._wip_args(None), [])
+        self.assertEqual(MCP._wip_args(3), ["--wip-limit", "3"])
+        self.assertEqual(MCP._wip_args("unlimited"), ["--wip-limit", "unlimited"])
