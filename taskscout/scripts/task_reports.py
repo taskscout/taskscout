@@ -563,6 +563,12 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit, i
 
 RECENT_SECTIONS = ("Completed", "Started", "Added", "Updated", "Deleted")
 RECENT_EVENTS = tuple(name.casefold() for name in RECENT_SECTIONS)
+RECENT_EVENT_SPECS = {
+    "completed": ("Completed", "end"),
+    "deleted": ("Deleted", "end"),
+    "started": ("Started", "start"),
+    "added": ("Added", "entry"),
+}
 
 
 def _parse_recent_date(value, label_text):
@@ -623,6 +629,8 @@ def recent_report(
     prefilter_day = (start_day - timedelta(days=1)).isoformat()
     if event_filter in {"completed", "deleted"}:
         time_filters = [f"status:{event_filter}", f"end.after:{prefilter_day}"]
+    elif spec := RECENT_EVENT_SPECS.get(event_filter):
+        time_filters = [f"{spec[1]}.after:{prefilter_day}"]
     elif event_filter == "updated":
         time_filters = ["(", "+PENDING", "or", "+WAITING", ")", f"modified.after:{prefilter_day}"]
     else:
@@ -642,11 +650,15 @@ def recent_report(
             if (raw_mod := row.get("modified")) and raw_mod != row.get("entry"):
                 if local := _in_recent_window(raw_mod, zone, start_day, window_end):
                     events.append(("Updated", "modified", local, row))
-            continue
-        if matched := recent_event(row, zone, start_day, window_end):
-            heading, field, local = matched
-            if not event_filter or heading.casefold() == event_filter:
+        elif spec := RECENT_EVENT_SPECS.get(event_filter):
+            heading, field = spec
+            status = row.get("status")
+            if status == "recurring" or (event_filter in CLOSED_STATUSES and status != event_filter):
+                continue
+            if local := _in_recent_window(row.get(field), zone, start_day, window_end):
                 events.append((heading, field, local, row))
+        elif matched := recent_event(row, zone, start_day, window_end):
+            events.append((*matched, row))
     events.sort(key=lambda item: (-item[2].timestamp(), item[3]["description"].casefold(), item[3]["uuid"]))
     selected = events[:limit]
     dependencies = dependency_titles(executable, [row for _, _, _, row in selected], known_titles=known_titles)
@@ -1655,7 +1667,7 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
     fields = []
     status = row.get("status")
     if meta:
-        if status == "waiting" or (not event and status in CLOSED_STATUSES):
+        if status == "waiting" or (status in CLOSED_STATUSES and (not event or row.get("event_field") != "end")):
             fields.append(f"status: {status}")
         fields.extend(_meta_fields(row))
     if recur and (rec_text := _format_recurrence(row)):

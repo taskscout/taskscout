@@ -1,5 +1,6 @@
 """Expose TaskScout reports and verified writes to OpenCode."""
 
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -280,22 +281,43 @@ if ORDERED_CHARTS:
         ]
 
 
+def _validate_closeout_args(name: str, event: str) -> tuple[str, str, dict | None]:
+    cleaned_name, error = validate_project_name(name)
+    if error:
+        return "", "", {"status": "error", "message": error}
+    cleaned_event = event.strip()
+    if not cleaned_event:
+        return "", "", {"status": "error", "message": "Provide the project closeout event."}
+    return cleaned_name, cleaned_event, None
+
+
 @mcp.tool()
 def confirm_project_closeout(name: str, event: str) -> dict:
     """Record the user's confirmation that a reported finite project reached its finish condition."""
-    return run(PROJECT_METADATA, "closeout", "--", name, event, key="closeout", expected=dict)
+    cleaned_name, cleaned_event, error = _validate_closeout_args(name, event)
+    if error is not None:
+        return error
+    return run(PROJECT_METADATA, "closeout", "--", cleaned_name, cleaned_event, key="closeout", expected=dict)
 
 
 @mcp.tool()
 def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = None,
                             until_date: str | None = None) -> dict:
     """On user request, snooze this closeout for seven days, a number of days, or until YYYY-MM-DD."""
-    args = []
-    if days is not None:
-        args.append(f"--days={days}")
+    cleaned_name, cleaned_event, error = _validate_closeout_args(name, event)
+    if error is not None:
+        return error
+    if days is not None and until_date is not None:
+        return {"status": "error", "message": "Choose either a number of days or a date."}
+    args = [f"--days={days}"] if days is not None else []
     if until_date is not None:
-        args.append(f"--until-date={until_date}")
-    return run(PROJECT_METADATA, "snooze-closeout", *args, "--", name, event,
+        cleaned_until = until_date.strip()
+        try:
+            date.fromisoformat(cleaned_until)
+        except ValueError:
+            return {"status": "error", "message": "Provide until_date as YYYY-MM-DD."}
+        args.append(f"--until-date={cleaned_until}")
+    return run(PROJECT_METADATA, "snooze-closeout", *args, "--", cleaned_name, cleaned_event,
                key="closeout", expected=dict)
 
 

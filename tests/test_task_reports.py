@@ -1531,7 +1531,10 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(completed["count"], 1)
         self.assertEqual([t["description"] for t in completed["activity"]["Completed"]], ["Earlier finished task"])
         self.assertEqual([t["description"] for t in started["sections"]["Started"]], ["Active started task"])
-        self.assertEqual([t["description"] for t in added["sections"]["Added"]], ["Newer added task"])
+        self.assertEqual(
+            [t["description"] for t in added["sections"]["Added"]],
+            ["Newer added task", "Active started task", "Earlier finished task"],
+        )
         self.assertEqual(empty_deleted["event"], "deleted")
         self.assertEqual(empty_deleted["reply_to_user"], "No recent deleted tasks.")
         self.assertEqual(single_deleted["reply_to_user"], "No deleted tasks on 2026-12-22.")
@@ -1660,3 +1663,54 @@ class ReportTests(unittest.TestCase):
             "task": {"uuid": u_clean, "description": "Clean task", "status": "pending", "project": "clean", "urgency": 1.0},
         }, include_details=True)
         self.assertIn("project", detailed["task"])
+
+    def test_recent_report_event_added_and_started_scope_exports_and_include_later_progressed_tasks(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        rows = [
+            {
+                "uuid": "21000000-0000-4000-8000-000000000041",
+                "description": "Added and started today",
+                "status": "pending",
+                "entry": "20261226T160000Z",
+                "start": "20261226T170000Z",
+            },
+            {
+                "uuid": "21000000-0000-4000-8000-000000000042",
+                "description": "Added and completed today",
+                "status": "completed",
+                "entry": "20261226T150000Z",
+                "start": "20261226T153000Z",
+                "end": "20261226T180000Z",
+            },
+        ]
+        seen = []
+
+        def fake_export(executable, filters, *command):
+            seen.append(command)
+            return rows
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            added = task_reports.render_recent(
+                task_reports.recent_report("task", [], zone, date(2026, 12, 26), 1, 10, event="added")
+            )
+            started = task_reports.render_recent(
+                task_reports.recent_report("task", [], zone, date(2026, 12, 26), 1, 10, event="started")
+            )
+
+        self.assertEqual(seen, [
+            ("entry.after:2026-12-25", "export"),
+            ("start.after:2026-12-25", "export"),
+        ])
+        self.assertEqual(
+            [t["description"] for t in added["activity"]["Added"]],
+            ["Added and started today", "Added and completed today"],
+        )
+        self.assertEqual(
+            [t["description"] for t in started["activity"]["Started"]],
+            ["Added and started today", "Added and completed today"],
+        )
+        self.assertIn("Added and completed today — status: completed · added:", added["reply_to_user"])
+        self.assertIn("Added and completed today — status: completed · started:", started["reply_to_user"])

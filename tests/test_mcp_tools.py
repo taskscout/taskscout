@@ -2352,4 +2352,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         unassigned = [item for item in hygiene["no_project"] if item["description"] == "Buy lockpicking practice kit"]
         self.assertEqual(unassigned[0]["suggested_project"], "sec.locksport")
 
+        with patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")):
+            bad_closeout = MCP.confirm_project_closeout("bad name!", "2026-12-26T00:00:00Z/abc")
+            empty_event = MCP.confirm_project_closeout("home", " ")
+            both_snooze = MCP.snooze_project_closeout("home", "ev", days=3, until_date="2026-12-30")
+            bad_date = MCP.snooze_project_closeout("home", "ev", until_date="not-a-date")
+        for err in (bad_closeout, empty_event, both_snooze, bad_date):
+            self.assertEqual(err["status"], "error")
+
 
