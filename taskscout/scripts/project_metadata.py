@@ -94,7 +94,7 @@ def _has_non_deleted_project_task(name):
     )
 
 
-def _merged_project_metadata(entry, *, meaning=None, intention=None, finish_condition=None):
+def merged_project_metadata(entry, *, meaning=None, intention=None, finish_condition=None):
     """Merge and validate supplied project metadata fields against an existing entry."""
     entry = entry if isinstance(entry, dict) else {}
     resolved_meaning = entry.get("meaning", "") if meaning is None else meaning.strip()
@@ -124,7 +124,7 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
             raise ValueError(error)
         projects = read_glossary(glossary_path()).get("projects")
         existing = projects.get(name, {}) if isinstance(projects, dict) else {}
-        _merged_project_metadata(
+        merged_project_metadata(
             existing, meaning=meaning, intention=intention, finish_condition=finish_condition,
         )
     has_task = _has_non_deleted_project_task(name)
@@ -138,7 +138,7 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
         else:
             entry.pop("observed", None)
         if snooze_days is None:
-            meaning, intention, finish_condition = _merged_project_metadata(
+            meaning, intention, finish_condition = merged_project_metadata(
                 entry, meaning=meaning, intention=intention, finish_condition=finish_condition,
             )
             entry.update(meaning=meaning, intention=intention)

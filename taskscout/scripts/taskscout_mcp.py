@@ -22,6 +22,7 @@ from lookup_aliases import (
     read_glossary, validate_label_name, validate_project_metadata_fields, validate_project_name,
     validate_tag_name, validate_tag_updates, words,
 )
+from project_metadata import merged_project_metadata
 from task_dates import (
     configured_timezone, display_iteration_rule, display_task_dates, local_datetime,
     resolve_completion_date, resolve_history_window, resolve_snooze_until,
@@ -447,6 +448,17 @@ def save_project_metadata(
         return _error_response(name_error)
     if error := validate_project_metadata_fields(meaning, intention, finish_condition):
         return _error_response(error)
+    glossary, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
+    projects = glossary.get("projects")
+    existing = projects.get(cleaned_name, {}) if isinstance(projects, dict) else {}
+    try:
+        merged_project_metadata(
+            existing, meaning=meaning, intention=intention, finish_condition=finish_condition,
+        )
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        return _error_response(str(error))
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
     if intention is not None:
         args.append(f"--intention={intention}")

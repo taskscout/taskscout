@@ -3253,6 +3253,60 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(detailed["tasks"][0]["status"], "iterative")
         self.assertTrue(detailed["tasks"][0]["waiting"])
 
+    def test_save_project_metadata_validates_merged_upfront_and_fixed_reminder_includes_due(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            labels = Path(tmpdir) / "labels.json"
+            labels.write_text(json.dumps({
+                "projects": {
+                    "perpetual_proj": {"meaning": "Ongoing help", "intention": "perpetual"},
+                }
+            }), encoding="utf-8")
+            with (
+                patch.dict(os.environ, {"TASKSCOUT_LABELS": str(labels)}),
+                patch.object(MCP, "run") as mocked_run,
+            ):
+                bad_new = MCP.save_project_metadata("brand_new", meaning="Missing intention")
+                bad_switch = MCP.save_project_metadata("perpetual_proj", intention="finite")
+            mocked_run.assert_not_called()
+            self.assertEqual(bad_new["status"], "error")
+            self.assertIn("purpose and a finite or perpetual intention", bad_new["message"])
+            self.assertEqual(bad_switch["status"], "error")
+            self.assertIn("finish condition", bad_switch["message"])
+
+        import io
+        import write_task as WT
+
+        template_uuid = "55555555-5555-4555-8555-555555555501"
+        child_uuid = "55555555-5555-4555-8555-555555555502"
+        child = {
+            "uuid": child_uuid,
+            "parent": template_uuid,
+            "description": "Pay rent",
+            "status": "pending",
+            "recur": "monthly",
+            "due": "20990115T070000Z",
+        }
+        template = {
+            "uuid": template_uuid,
+            "description": "Pay rent",
+            "status": "recurring",
+            "recur": "monthly",
+            "rtype": "periodic",
+        }
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(WT, "run_checked"),
+            patch.object(WT, "record", side_effect=[child, template]),
+            patch.object(WT, "export", return_value=[child]),
+            patch("sys.argv", ["write_task.py", "change-recurrence-type", child_uuid, "fixed", "--expect-title", "Pay rent"]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            with WT.ExitStack() as stack:
+                WT.main(stack)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["due_local"], "2099-01-15T00:00:00-07:00")
+        self.assertEqual(payload["confirmation"], "Found existing fixed reminder *Pay rent* — due: 2099-01-15.")
+
 
 
 

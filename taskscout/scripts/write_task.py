@@ -682,7 +682,7 @@ def main(stack):
                     occurrences = [child for child in export("parent:" + template["uuid"])
                                    if child["status"] in OPEN]
                     current = min(occurrences, key=lambda row: row["due"], default=template)
-                    print_verified(current, "Found existing fixed reminder")
+                    print_verified(current, "Found existing fixed reminder", configured_timezone("TASKSCOUT_TIMEZONE", "TZ"))
                     return
                 if change_type:
                     row = classic_to_iterative(before, args.recurrence_type)
