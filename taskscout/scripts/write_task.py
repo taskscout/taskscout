@@ -221,8 +221,11 @@ def validate_iteration_change(before, interval):
 
 
 def classic_to_iterative(before, recurrence_type, *, interval=None):
-    rows = export()
     template_uuid = before.get("parent", before["uuid"])
+    replacement_uuid = str(uuid5(UUID(template_uuid), "taskscout-iterative-replacement"))
+    rows = export(
+        "(", "+PENDING", "or", "+WAITING", "or", f"uuid:{template_uuid}", "or", f"uuid:{replacement_uuid}", ")",
+    )
     template = next((row for row in rows if row["uuid"] == template_uuid), None)
     if not template or template["status"] not in {"recurring", "deleted"} or template.get("rtype", "periodic") != "periodic":
         raise ValueError("The selected task does not belong to a classic fixed series.")
@@ -231,7 +234,6 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
             raise ValueError("The classic series has an end date. Supply an explicit bounded iter rule with change-recurrence-interval before changing its type.")
         interval = template["recur"]
     children = [row for row in rows if row.get("parent") == template_uuid and row["status"] in OPEN]
-    replacement_uuid = str(uuid5(UUID(template_uuid), "taskscout-iterative-replacement"))
     replacements = [row for row in rows if row["uuid"] == replacement_uuid]
     retired = {template_uuid, *(row["uuid"] for row in children)}
     if any(retired.intersection(row.get("depends", ())) for row in rows if row["status"] in OPEN):
@@ -305,7 +307,7 @@ def selected_labels(rows, requested, glossary=None):
 def _require_known_project(name, glossary, rows=None):
     if not name or not glossary or glossary.get("auto_labeling") is not True or name in defined_projects(glossary):
         return
-    source = export("project.is:" + name) if rows is None else rows
+    source = export("project.is:" + name, "-DELETED") if rows is None else rows
     if any(row.get("project") == name and row.get("status") != "deleted" for row in source):
         return
     raise ValueError(
@@ -568,7 +570,17 @@ def main(stack):
             raise ValueError(f"Prerequisite {uuid} is not open.")
 
     if args.operation == "add":
-        rows = export()
+        if args.labels and args.no_auto_labels:
+            raise ValueError("Choose labels or disable automatic labeling.")
+        glossary = read_glossary(glossary_path()) if (args.labels or ("project" in expected and not args.no_auto_labels)) else None
+        if args.labels and glossary.get("auto_labeling") is not True:
+            raise ValueError("Judgment-based labeling is disabled in the private glossary.")
+        if args.labels:
+            rows = export("-DELETED")
+        elif cadence:
+            rows = export("(", "+PENDING", "or", "+WAITING", "or", "status:recurring", ")")
+        else:
+            rows = export("(", "+PENDING", "or", "+WAITING", ")")
         if cadence:
             title_words = words(args.title)
             matches = [
@@ -600,12 +612,7 @@ def main(stack):
                     _print_existing_match(current, "Found existing recurring reminder", zone, annotate_note=annotate_note)
                     return
                 raise ValueError("An active task with this title already exists. Inspect it before changing or adding a series.")
-        if args.labels and args.no_auto_labels:
-            raise ValueError("Choose labels or disable automatic labeling.")
-        glossary = read_glossary(glossary_path()) if (args.labels or ("project" in expected and not args.no_auto_labels)) else None
         if args.labels:
-            if glossary.get("auto_labeling") is not True:
-                raise ValueError("Judgment-based labeling is disabled in the private glossary.")
             projects, tags, unseen = selected_labels(rows, args.labels, glossary=glossary)
             if unseen:
                 raise ValueError(
@@ -625,7 +632,13 @@ def main(stack):
             if tags:
                 expected["tags"] = tags
         if not args.no_auto_labels:
-            _require_known_project(expected.get("project"), glossary, rows=rows)
+            project_name = expected.get("project")
+            project_rows = (
+                rows
+                if args.labels or any(row.get("project") == project_name for row in rows)
+                else None
+            )
+            _require_known_project(project_name, glossary, rows=project_rows)
         open_tasks = [row for row in rows if row["status"] in OPEN]
         existing = [row for row in open_tasks if row["description"].casefold() == args.title.casefold()]
         aliases = alias_map({})

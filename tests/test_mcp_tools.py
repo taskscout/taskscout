@@ -2236,3 +2236,73 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "prerequisite removal could not be verified"):
                 with ExitStack() as stack:
                     WRITE.main(stack)
+
+    def test_add_scopes_exports_and_verifies_completed_only_project(self):
+        import write_task as WRITE
+        from contextlib import ExitStack
+        from io import StringIO
+
+        glossary_path = Path(self.env["TASKSCOUT_LABELS"])
+        glossary_path.write_text(json.dumps({"auto_labeling": True, "projects": {}, "tags": {}}), encoding="utf-8")
+
+        self.run_command("task", "add", "project:archived", "--", "Finished earlier")
+        self.run_command("task", "project:archived", "done")
+        self.run_command("task", "add", "project:gone", "--", "Deleted earlier")
+        self.run_command("task", "project:gone", "delete")
+
+        calls = []
+        real_export = WRITE.export
+
+        def traced_export(*filters):
+            calls.append(filters)
+            return real_export(*filters)
+
+        with patch.dict(os.environ, self.env), patch.object(WRITE, "export", side_effect=traced_export):
+            with (
+                patch.object(sys, "argv", ["write_task.py", "add", "--no-auto-labels", "--", "Buy stamps"]),
+                patch("sys.stdout", new_callable=StringIO),
+            ):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
+
+            with (
+                patch.object(sys, "argv", [
+                    "write_task.py", "add", "--iter", "P1D", "--due", "today", "--timezone", "America/Boise",
+                    "--no-auto-labels", "--", "Water plants",
+                ]),
+                patch("sys.stdout", new_callable=StringIO),
+            ):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
+
+            with (
+                patch.object(sys, "argv", ["write_task.py", "add", "--project", "archived", "--", "Follow up"]),
+                patch("sys.stdout", new_callable=StringIO),
+            ):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
+
+            with patch.object(sys, "argv", ["write_task.py", "add", "--project", "gone", "--", "Should fail"]):
+                with self.assertRaisesRegex(ValueError, "save_project_metadata"):
+                    with ExitStack() as stack:
+                        WRITE.main(stack)
+
+            with (
+                patch.object(sys, "argv", ["write_task.py", "add", "--labels", "archived", "--", "Labeled follow up"]),
+                patch("sys.stdout", new_callable=StringIO),
+            ):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
+
+        self.assertNotIn((), calls)
+        scan_calls = [c for c in calls if not (len(c) == 1 and c[0].count("-") == 4)]
+        self.assertEqual(scan_calls, [
+            ("(", "+PENDING", "or", "+WAITING", ")"),
+            ("(", "+PENDING", "or", "+WAITING", "or", "status:recurring", ")"),
+            ("(", "+PENDING", "or", "+WAITING", ")"),
+            ("project.is:archived", "-DELETED"),
+            ("(", "+PENDING", "or", "+WAITING", ")"),
+            ("project.is:gone", "-DELETED"),
+            ("-DELETED",),
+        ])
+
