@@ -259,6 +259,11 @@ def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimit
 @mcp.tool()
 def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
     """Save the user's chosen advisory WIP limit (positive int or 'unlimited') across chats."""
+    if isinstance(limit, bool) or (limit != "unlimited" and (not isinstance(limit, int) or limit < 1)):
+        return _error_response("Choose a positive integer or unlimited for the WIP limit.")
+    _, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
     return _run_with_reply(
         SCRIPTS / "task_reports.py", "set-wip-limit", "--wip-limit", str(limit),
         key="preference",

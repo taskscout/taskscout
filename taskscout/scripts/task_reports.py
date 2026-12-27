@@ -645,7 +645,7 @@ def has_status_filter(tokens):
 
 def filter_rows_by_search(rows, search_text):
     raw_terms = fold_text(search_text).split()
-    if not raw_terms:
+    if not raw_terms or not rows:
         return rows
     aliases = load_aliases()
     search_words = accent_folded_words(search_text)

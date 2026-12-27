@@ -3489,12 +3489,19 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             corrupt_alias = MCP.remember_lookup_alias("Buy stamps", "pick up stamps")
             corrupt_add_project = MCP.add_undated("Buy stamps", project="home")
             corrupt_update_project = MCP.update_project(uid, dash_title, "home")
+            corrupt_wip = MCP.set_wip_limit(3)
+            bad_wip_zero = MCP.set_wip_limit(0)
+            bad_wip_bool = MCP.set_wip_limit(True)
+            bad_wip_text = MCP.set_wip_limit("bad")
         for response in (
             corrupt_delete, corrupt_snooze, corrupt_pending, corrupt_tag,
-            corrupt_alias, corrupt_add_project, corrupt_update_project,
+            corrupt_alias, corrupt_add_project, corrupt_update_project, corrupt_wip,
         ):
             self.assertEqual(response["status"], "error")
             self.assertIn("Could not read the private label glossary", response["message"])
+        for response in (bad_wip_zero, bad_wip_bool, bad_wip_text):
+            self.assertEqual(response["status"], "error")
+            self.assertIn("WIP limit", response["message"])
 
         labels_file.write_text(
             json.dumps({"lookup_aliases": {"buy stamps": ["get stamps"]}, "projects": {}}),
@@ -3511,6 +3518,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("different action", conflict_alias["message"])
 
         import task_reports as REPORTS
+        with patch.object(REPORTS, "load_aliases", side_effect=AssertionError("unexpected glossary read")):
+            self.assertEqual(REPORTS.filter_rows_by_search([], "milk"), [])
         filtered = REPORTS.filter_rows_by_search(
             [{"description": "Buy milk", "project": None, "tags": None, "annotations": [{"description": None}]}],
             "milk",
