@@ -14,7 +14,7 @@ from lookup_aliases import (
     edit_glossary, glossary_path, has_complete_metadata, read_glossary,
     validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
-from task_dates import configured_timezone, parse_iso_date
+from task_dates import configured_timezone, resolve_snooze_until
 
 
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
@@ -187,19 +187,7 @@ def closeout_cycle(rows):
 
 
 def update_closeout(name, event, *, snooze=False, days=None, until=None):
-    resume = None
-    if snooze:
-        if days is not None and until is not None:
-            raise ValueError("Choose either a number of days or a date.")
-        today = datetime.now(configured_timezone()).date()
-        if until is not None:
-            resume = parse_iso_date(until, "until_date")
-            if resume is None:
-                raise ValueError("Provide until_date as YYYY-MM-DD.")
-        else:
-            resume = today + timedelta(days=7 if days is None else days)
-        if resume <= today:
-            raise ValueError("Choose a future snooze date.")
+    resume = resolve_snooze_until(days, until) if snooze else None
 
     with edit_glossary() as glossary:
         entry = glossary.get("projects", {}).get(name, {})

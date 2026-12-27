@@ -24,8 +24,8 @@ from lookup_aliases import (
 )
 from task_dates import (
     configured_timezone, display_iteration_rule, display_task_dates, local_datetime,
-    parse_iso_date, resolve_completion_date, resolve_history_window, validate_date_range,
-    validate_iteration_rule,
+    resolve_completion_date, resolve_history_window, resolve_snooze_until,
+    validate_date_range, validate_iteration_rule,
 )
 from task_titles import validate_write_title
 
@@ -362,22 +362,13 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
     cleaned_name, cleaned_event, error = _validate_closeout_args(name, event)
     if error is not None:
         return error
-    if days is not None and until_date is not None:
-        return {"status": "error", "message": "Choose either a number of days or a date."}
-    args = [f"--days={days}"] if days is not None else []
-    if until_date is not None:
+    args = []
+    if days is not None or until_date is not None:
         try:
-            parsed_until = parse_iso_date(until_date, "until_date")
-        except ValueError as error:
+            resume = resolve_snooze_until(days, until_date)
+        except (ValueError, ZoneInfoNotFoundError) as error:
             return {"status": "error", "message": str(error)}
-        if parsed_until is None:
-            return {"status": "error", "message": "Provide until_date as YYYY-MM-DD."}
-        today, tz_error = _local_today()
-        if tz_error is not None:
-            return {"status": "error", "message": tz_error}
-        if parsed_until <= today:
-            return {"status": "error", "message": "Choose a future snooze date."}
-        args.append(f"--until-date={parsed_until.isoformat()}")
+        args.append(f"--days={days}" if days is not None else f"--until-date={resume.isoformat()}")
     return run(PROJECT_METADATA, "snooze-closeout", *args, "--", cleaned_name, cleaned_event,
                key="closeout", expected=dict)
 
@@ -436,6 +427,8 @@ def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
     cleaned_name, error = validate_project_name(name)
     if error:
         return {"status": "error", "message": error}
+    if days < 1:
+        return {"status": "error", "message": "Snooze for at least one day."}
     return run(PROJECT_METADATA, "snooze", f"--days={days}", "--", cleaned_name,
                key="definition", expected=dict)
 

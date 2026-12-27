@@ -107,6 +107,23 @@ def validate_date_range(start_date, end_date):
     return start_bound, end_bound
 
 
+def resolve_snooze_until(days=None, until_date=None, today=None):
+    """Resolve and validate a closeout snooze target date."""
+    if days is not None and until_date is not None:
+        raise ValueError("Choose either a number of days or a date.")
+    if today is None:
+        today = datetime.now(configured_timezone()).date()
+    if until_date is not None:
+        resume = parse_iso_date(until_date, "until_date")
+        if resume is None:
+            raise ValueError("Provide until_date as YYYY-MM-DD.")
+    else:
+        resume = today + timedelta(days=7 if days is None else days)
+    if resume <= today:
+        raise ValueError("Choose a future snooze date.")
+    return resume
+
+
 def week_start(day):
     """Return the Sunday starting the calendar week containing day."""
     return day - timedelta(days=(day.weekday() + 1) % 7)

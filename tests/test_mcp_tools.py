@@ -2355,8 +2355,11 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         with patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")):
             bad_snooze = MCP.snooze_project_metadata("bad name!")
+            zero_snooze_meta = MCP.snooze_project_metadata("home", days=0)
         self.assertEqual(bad_snooze["status"], "error")
         self.assertIn("Invalid project name", bad_snooze["message"])
+        self.assertEqual(zero_snooze_meta["status"], "error")
+        self.assertEqual(zero_snooze_meta["message"], "Snooze for at least one day.")
 
         with patch.dict(os.environ, self.env):
             gone_proj = task_reports.projects_report("task", ["project:gone"], ZoneInfo("America/Boise"), date(2026, 12, 26))
@@ -2370,8 +2373,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             empty_event = MCP.confirm_project_closeout("home", " ")
             both_snooze = MCP.snooze_project_closeout("home", "ev", days=3, until_date="2026-12-30")
             bad_date = MCP.snooze_project_closeout("home", "ev", until_date="not-a-date")
-        for err in (bad_closeout, empty_event, both_snooze, bad_date):
+            zero_snooze = MCP.snooze_project_closeout("home", "ev", days=0)
+            neg_snooze = MCP.snooze_project_closeout("home", "ev", days=-1)
+        for err in (bad_closeout, empty_event, both_snooze, bad_date, zero_snooze, neg_snooze):
             self.assertEqual(err["status"], "error")
+        self.assertEqual(zero_snooze["message"], "Choose a future snooze date.")
+        self.assertEqual(neg_snooze["message"], "Choose a future snooze date.")
 
     def test_upfront_mcp_validation_rejects_invalid_project_labels_and_report_scopes(self):
         uid = UUID("33333333-3333-4333-8333-333333333399")
@@ -2627,6 +2634,13 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             task_dates.parse_iso_date(datetime(2026, 12, 20), "until_date")
         with self.assertRaisesRegex(ValueError, "Provide until_date as YYYY-MM-DD."):
             project_metadata.update_closeout("home", "ev", snooze=True, until="")
+        self.assertEqual(task_dates.resolve_snooze_until(days=3, today=date(2026, 12, 27)), date(2026, 12, 30))
+        self.assertEqual(
+            task_dates.resolve_snooze_until(until_date="2026-12-30", today=date(2026, 12, 27)),
+            date(2026, 12, 30),
+        )
+        with self.assertRaisesRegex(ValueError, "Choose a future snooze date."):
+            task_dates.resolve_snooze_until(days=0, today=date(2026, 12, 27))
         with patch.object(MCP, "rendered_report", return_value={"status": "ok", "reply_to_user": "ok"}) as mocked:
             MCP.query(filter="   ")
         mocked.assert_called_once_with("query", "--filter=( +PENDING or +WAITING )", "--limit", "20", include_details=False)
