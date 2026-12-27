@@ -1869,6 +1869,62 @@ class ReportTests(unittest.TestCase):
         ])
         self.assertEqual(projects["count"], 2)
 
+        waiting_only_calls = []
+
+        def fake_waiting_projects_export(executable, filters, *command):
+            waiting_only_calls.append(command)
+            return [open_rows[0]]
+
+        with (
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_waiting_projects_export),
+            mock.patch.object(task_reports, "read_glossary", return_value={}),
+        ):
+            waiting_projects = task_reports.projects_report("task", [], zone, date(2026, 12, 27))
+
+        self.assertEqual(waiting_only_calls, [(task_reports.OPEN_FILTER, "export")])
+        self.assertEqual(waiting_projects["projects"][0]["waiting_count"], 1)
+
+        scoped_calls = []
+        done_dep = "41000000-0000-4000-8000-000000000010"
+        waiting_dep = "41000000-0000-4000-8000-000000000011"
+        scoped_rows = [
+            {
+                "uuid": "41000000-0000-4000-8000-000000000012",
+                "description": "Ready task with closed dep",
+                "status": "pending",
+                "project": "alpha",
+                "depends": [done_dep],
+            },
+            {
+                "uuid": "41000000-0000-4000-8000-000000000013",
+                "description": "Waiting task with dep",
+                "status": "waiting",
+                "project": "alpha",
+                "wait": "20261230T070000Z",
+                "depends": [waiting_dep],
+            },
+        ]
+
+        def fake_scoped_projects_export(executable, filters, *command):
+            scoped_calls.append((filters, command))
+            if "-DELETED" in filters:
+                return scoped_rows
+            if "+READY" in command:
+                return [scoped_rows[0]]
+            raise AssertionError(f"unexpected export: {filters} {command}")
+
+        with (
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_scoped_projects_export),
+            mock.patch.object(task_reports, "read_glossary", return_value={}),
+        ):
+            scoped = task_reports.projects_report("task", ["project:alpha"], zone, date(2026, 12, 27))
+
+        self.assertEqual(scoped_calls, [
+            (["rc.context=none", "project:alpha", "-DELETED"], ("export",)),
+            (["rc.context=none", "project:alpha"], ("+PENDING", "+READY", "export")),
+        ])
+        self.assertEqual(scoped["projects"][0]["blocked_count"], 0)
+
     def test_agenda_scopes_and_reuses_dependency_title_lookups(self):
         from types import SimpleNamespace
         from unittest import mock
@@ -1924,3 +1980,51 @@ class ReportTests(unittest.TestCase):
         ]])
         self.assertEqual(agenda["Overdue"]["tasks"][0]["blocked_by"], ["External prereq"])
         self.assertEqual(agenda["Due today"][0]["blocked_by"], ["Late task", "External prereq"])
+
+        hidden_late_dep = "55555555-5555-4555-8555-555555555555"
+        newer_late_rows = [
+            {
+                "uuid": f"66666666-6666-4666-8666-00000000000{i}",
+                "description": f"Newer late {i}",
+                "status": "pending",
+                "due": f"20261227T1{i}0000Z",
+            }
+            for i in range(1, 5)
+        ]
+        hidden_late_row = {
+            "uuid": "66666666-6666-4666-8666-666666666666",
+            "description": "Hidden overdue also due today",
+            "status": "pending",
+            "due": "20261227T070000Z",
+            "depends": [hidden_late_dep],
+        }
+        due_row_plain = {
+            "uuid": due_uuid,
+            "description": "Due today task",
+            "status": "pending",
+            "due": "20261227T235959Z",
+            "depends": [ext_uuid, closed_uuid],
+        }
+        dep_lookups.clear()
+
+        def fake_overlap_agenda_export(executable, filters, *command):
+            if "rc.context=none" in filters and task_reports.OPEN_FILTER in filters:
+                dep_lookups.append(filters)
+                return [ext_row]
+            if "+OVERDUE" in command:
+                return [late_row, *newer_late_rows, hidden_late_row]
+            if "+TODAY" in command:
+                return [hidden_late_row, due_row_plain]
+            return []
+
+        with (
+            mock.patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_overlap_agenda_export),
+        ):
+            overlap_agenda = task_reports.read_reports("task", args)
+
+        self.assertEqual(dep_lookups, [[
+            "rc.context=none", task_reports.OPEN_FILTER, "(",
+            f"uuid:{ext_uuid}", "or", f"uuid:{closed_uuid}", ")",
+        ]])
+        self.assertEqual(overlap_agenda["Due today"][0]["blocked_by"], ["External prereq"])

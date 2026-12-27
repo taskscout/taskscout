@@ -741,15 +741,17 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
         return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
     now = datetime.now(timezone.utc)
     waiting_ids = {row["uuid"] for row in open_rows if is_waiting(row, now)}
+    non_waiting = [row for row in open_rows if row["uuid"] not in waiting_ids]
     ready_ids = {
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], "+PENDING", "+READY", "export")
-    } if open_rows else set()
+    } if non_waiting else set()
     overdue_ids = {
         row["uuid"] for row in export_rows(executable, ["rc.context=none", *filters], *REPORTS["overdue"][1])
-    } if open_rows and any(row.get("due") and row["uuid"] not in waiting_ids for row in open_rows) else set()
+    } if any(row.get("due") for row in non_waiting) else set()
     open_titles = {row["uuid"]: row["description"] for row in open_rows}
     if filters:
-        open_titles = dependency_titles(executable, open_rows, known_titles=open_titles)
+        blocked_candidates = [row for row in non_waiting if row["uuid"] not in ready_ids]
+        open_titles = dependency_titles(executable, blocked_candidates, known_titles=open_titles)
     stale_cutoff = today - timedelta(days=stale_days)
     grouped = {}
     unassigned_count = 0
@@ -1539,13 +1541,14 @@ def read_reports(executable, args):
             rows.sort(key=lambda row: (row["start"], row["uuid"]))
         elif report in ("due", "scheduled"):
             rows.sort(key=task_sort_key)
+        unseen_rows = [row for row in rows if row["uuid"] not in seen]
         if args.task_records and report in ("due", "overdue"):
             _seed_open_titles(open_titles_cache, rows)
-            dependencies = dependency_titles(executable, rows, open_titles_cache)
+            dependencies = dependency_titles(executable, unseen_rows, open_titles_cache)
         else:
             dependencies = {}
         titles = []
-        for row in rows:
+        for row in unseen_rows:
             if row["uuid"] not in seen:
                 titles.append(agenda_record(row, zone, dependencies) if args.task_records else row["description"])
                 seen.add(row["uuid"])
