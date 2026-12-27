@@ -94,6 +94,25 @@ def _has_non_deleted_project_task(name):
     )
 
 
+def _merged_project_metadata(entry, *, meaning=None, intention=None, finish_condition=None):
+    """Merge and validate supplied project metadata fields against an existing entry."""
+    entry = entry if isinstance(entry, dict) else {}
+    resolved_meaning = entry.get("meaning", "") if meaning is None else meaning.strip()
+    previous_intention = entry.get("intention")
+    if finish_condition is not None:
+        resolved_finish = resolve_finish_condition(finish_condition.strip())
+    elif intention is None or intention == previous_intention:
+        resolved_finish = entry.get("finish_condition", "")
+    else:
+        resolved_finish = ""
+    resolved_intention = previous_intention if intention is None else intention
+    if not resolved_meaning or resolved_intention not in ("finite", "perpetual"):
+        raise ValueError("Provide a purpose and a finite or perpetual intention.")
+    if (resolved_intention == "finite") != bool(resolved_finish):
+        raise ValueError("Supply a finish condition only for a finite project.")
+    return resolved_meaning, resolved_intention, resolved_finish
+
+
 def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_days=None):
     name, name_error = validate_project_name(name)
     if name_error:
@@ -103,6 +122,11 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
     if snooze_days is None:
         if error := validate_project_metadata_fields(meaning, intention, finish_condition):
             raise ValueError(error)
+        projects = read_glossary(glossary_path()).get("projects")
+        existing = projects.get(name, {}) if isinstance(projects, dict) else {}
+        _merged_project_metadata(
+            existing, meaning=meaning, intention=intention, finish_condition=finish_condition,
+        )
     has_task = _has_non_deleted_project_task(name)
     if snooze_days is not None and not has_task:
         raise ValueError(f"No task uses project {name!r}. Look up the exact existing project name.")
@@ -114,17 +138,9 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
         else:
             entry.pop("observed", None)
         if snooze_days is None:
-            meaning = entry.get("meaning", "") if meaning is None else meaning.strip()
-            previous_intention = entry.get("intention")
-            if finish_condition is not None:
-                finish_condition = resolve_finish_condition(finish_condition.strip())
-            elif intention is None or intention == previous_intention:
-                finish_condition = entry.get("finish_condition", "")
-            intention = previous_intention if intention is None else intention
-            if not meaning or intention not in ("finite", "perpetual"):
-                raise ValueError("Provide a purpose and a finite or perpetual intention.")
-            if (intention == "finite") != bool(finish_condition):
-                raise ValueError("Supply a finish condition only for a finite project.")
+            meaning, intention, finish_condition = _merged_project_metadata(
+                entry, meaning=meaning, intention=intention, finish_condition=finish_condition,
+            )
             entry.update(meaning=meaning, intention=intention)
             entry.pop("prompt_after", None)
             entry.pop("finish_condition", None)

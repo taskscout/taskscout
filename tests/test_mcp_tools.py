@@ -3097,6 +3097,47 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(bad_err["status"], "error")
         self.assertEqual(bad_err["reply_to_user"], "TaskScout couldn't generate the report.")
 
+    def test_upfront_report_timezone_and_merged_project_metadata_validation(self):
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "Invalid/Zone"}),
+            patch.object(MCP, "run") as mocked_run,
+        ):
+            bad_agenda = MCP.agenda()
+            bad_recent = MCP.recent(days=7)
+            bad_projects = MCP.projects()
+        mocked_run.assert_not_called()
+        for err in (bad_agenda, bad_recent, bad_projects):
+            self.assertEqual(err["status"], "error")
+            self.assertIn("Invalid/Zone", err["message"])
+            self.assertEqual(err["reply_to_user"], "TaskScout couldn't generate the report.")
+
+        import project_metadata as PM
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            labels = Path(tmpdir) / "labels.json"
+            labels.write_text(json.dumps({
+                "projects": {
+                    "perpetual_proj": {"meaning": "Ongoing help", "intention": "perpetual"},
+                }
+            }), encoding="utf-8")
+            with (
+                patch.dict(os.environ, {"TASKSCOUT_LABELS": str(labels)}),
+                patch.object(PM, "_has_non_deleted_project_task", side_effect=AssertionError("unexpected task export")) as mocked_has_task,
+            ):
+                with self.assertRaisesRegex(ValueError, "purpose and a finite or perpetual intention"):
+                    PM.update("brand_new", meaning="Missing intention")
+                with self.assertRaisesRegex(ValueError, "finish condition"):
+                    PM.update("perpetual_proj", intention="finite")
+            mocked_has_task.assert_not_called()
+
+            with (
+                patch.dict(os.environ, {"TASKSCOUT_LABELS": str(labels)}),
+                patch.object(PM, "_has_non_deleted_project_task", return_value=False),
+            ):
+                saved = PM.update("perpetual_proj", meaning="Family help")
+            self.assertEqual(saved["meaning"], "Family help")
+            self.assertEqual(saved["intention"], "perpetual")
+
 
 
 

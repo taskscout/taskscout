@@ -200,6 +200,9 @@ def _append_reply_suffix(response: dict, suffix: str) -> None:
 
 
 def rendered_report(mode, *args, include_details=False):
+    _, tz_error = _local_today()
+    if tz_error is not None:
+        return _error_response(tz_error, include_reply=True)
     details = ["--task-records"] if include_details else []
     response = run(SCRIPTS / "task_reports.py", mode, "--render-report", *args, *details,
                    key="report", expected=dict)
@@ -516,12 +519,11 @@ def recent(
     start_bound, end_bound, date_error = _validate_date_range(start_date, end_date, include_reply=True)
     if date_error is not None:
         return date_error
-    if start_bound is not None and end_bound is None:
-        today, tz_error = _local_today()
-        if tz_error is not None:
-            return _error_response(tz_error, include_reply=True)
-        if start_bound > today:
-            return _error_response("start_date must be on or before end_date.", include_reply=True)
+    today, tz_error = _local_today()
+    if tz_error is not None:
+        return _error_response(tz_error, include_reply=True)
+    if start_bound is not None and end_bound is None and start_bound > today:
+        return _error_response("start_date must be on or before end_date.", include_reply=True)
     args = ["--days", str(days), "--limit", str(limit)]
     if cleaned_project:
         args.extend(["--project", cleaned_project])
