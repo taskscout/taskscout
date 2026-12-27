@@ -696,7 +696,9 @@ def main(stack):
                         changes["wait"] = initial_iteration_wait(before["due"], value, zone)
                 if not fields(before, changes):
                     write(task_uuid, "modify", *(f"{key}:{value}" for key, value in changes.items())).check_returncode()
-                row = record(task_uuid)
+                    row = record(task_uuid)
+                else:
+                    row = before
                 if not fields(row, changes) or not _verify_preserved(before, row, *changes):
                     raise ValueError("Could not verify the recurrence change and preserved task details.")
             display_rule = display_iteration_rule(args.iter, configured_timezone()) if not change_type else None
@@ -708,27 +710,29 @@ def main(stack):
             if task_uuid == prerequisite_uuid:
                 raise ValueError("A task cannot depend on itself.")
             prerequisite = record(prerequisite_uuid)
-            if before["status"] not in OPEN:
-                raise ValueError("Both tasks must be open to add a prerequisite." if args.operation == "link-dependency"
+            linking = args.operation == "link-dependency"
+            if before["status"] not in OPEN or (linking and prerequisite["status"] not in OPEN):
+                raise ValueError("Both tasks must be open to add a prerequisite." if linking
                                  else "The selected task must be open to remove a prerequisite.")
             existing = set(before.get("depends", ()))
-            if args.operation == "link-dependency":
-                if prerequisite["status"] not in OPEN:
-                    raise ValueError("Both tasks must be open to add a prerequisite.")
-                if prerequisite_uuid not in existing:
-                    write(task_uuid, "modify", "depends:" + prerequisite_uuid).check_returncode()
+            needs_write = (prerequisite_uuid not in existing) if linking else (prerequisite_uuid in existing)
+            if needs_write:
+                modifier = f"depends:{'' if linking else '-'}{prerequisite_uuid}"
+                write(task_uuid, "modify", modifier).check_returncode()
                 row = record(task_uuid)
-                if not existing | {prerequisite_uuid} <= set(row.get("depends", ())) or not _verify_preserved(before, row, "depends"):
-                    raise ValueError("The prerequisite link could not be verified after sync.")
-                relation = "depends on"
             else:
-                if prerequisite_uuid in existing:
-                    write(task_uuid, "modify", "depends:-" + prerequisite_uuid).check_returncode()
-                row = record(task_uuid)
-                deps = set(row.get("depends", ()))
-                if prerequisite_uuid in deps or not (existing - {prerequisite_uuid}) <= deps or not _verify_preserved(before, row, "depends"):
-                    raise ValueError("The prerequisite removal could not be verified after sync.")
-                relation = "no longer depends on"
+                row = before
+            deps = set(row.get("depends", ()))
+            deps_ok = (
+                existing | {prerequisite_uuid} <= deps if linking
+                else prerequisite_uuid not in deps and (existing - {prerequisite_uuid}) <= deps
+            )
+            if not deps_ok or not _verify_preserved(before, row, "depends"):
+                raise ValueError(
+                    "The prerequisite link could not be verified after sync." if linking
+                    else "The prerequisite removal could not be verified after sync."
+                )
+            relation = "depends on" if linking else "no longer depends on"
             _print_row_confirmation(
                 row,
                 f'{task_title_in_prose(row["description"])} — {relation}: {task_title_in_prose(prerequisite["description"])}.',
@@ -755,7 +759,9 @@ def main(stack):
                 and before.get("iter_type") == "chained"
             )
             prior_iterative = {r["uuid"] for r in export("status:iterative")} if is_iterative else set()
-            successor_uuid = None
+            successor = None
+            successor_checked = False
+            successor_modified = False
             if backdated_end is None:
                 write(task_uuid, "done")
             else:
@@ -765,24 +771,25 @@ def main(stack):
                         actual_end = parse_task_timestamp(record(task_uuid)["end"])
                         target_end = parse_task_timestamp(backdated_end)
                         delta = target_end - actual_end
-                        if successor := _find_iterative_successor(prior_iterative, before["description"]):
-                            successor_uuid = successor["uuid"]
+                        successor = _find_iterative_successor(prior_iterative, before["description"])
+                        successor_checked = True
+                        if successor is not None:
                             shifts = [
                                 f"{field}:{task_timestamp(parse_task_timestamp(raw) + delta)}"
                                 for field in ("due", "wait") if (raw := successor.get(field))
                             ]
                             if shifts:
-                                write(successor_uuid, "modify", *shifts, sync=False)
+                                write(successor["uuid"], "modify", *shifts, sync=False)
+                                successor_modified = True
                     write(task_uuid, "modify", f"end:{backdated_end}", sync=False)
             row = record(task_uuid)
             if row["status"] != "completed" or (backdated_end is not None and row.get("end") != backdated_end):
                 raise ValueError("Completion could not be verified after sync.")
-            successor = None
             if is_iterative:
-                successor = (
-                    record(successor_uuid) if successor_uuid is not None
-                    else _find_iterative_successor(prior_iterative, before["description"])
-                )
+                if successor_modified:
+                    successor = record(successor["uuid"])
+                elif not successor_checked:
+                    successor = _find_iterative_successor(prior_iterative, before["description"])
                 if successor is None:
                     row["series_ended"] = True
             elif classic_parent:
@@ -898,9 +905,7 @@ def main(stack):
             excluded.add("annotations")
         preserved_ok = _verify_preserved(before, row, *excluded)
     if (
-        row["status"] not in OPEN
-        or not fields(row, expected)
-        or not preserved_ok
+        not preserved_ok
         or (args.start and not row.get("start"))
         or (getattr(args, "stop", False) and row.get("start"))
     ):

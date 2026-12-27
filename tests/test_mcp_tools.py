@@ -2848,6 +2848,84 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(sum(1 for args in task_calls if args == ("sync",)), 1)
         self.assertEqual(sum(1 for args in task_calls if args[-1] == "export"), 1)
 
+    def test_write_task_noop_dependency_and_recurrence_skip_extra_exports(self):
+        from contextlib import ExitStack
+        from io import StringIO
+        import write_task as WRITE
+
+        self.run_command("task", "add", "--", "Buy filter")
+        prereq_uid = json.loads(self.run_command("task", "export"))[0]["uuid"]
+        self.run_command("task", "add", f"depends:{prereq_uid}", "--", "Replace filter")
+        target_uid = next(
+            row["uuid"] for row in json.loads(self.run_command("task", "export"))
+            if row["description"] == "Replace filter"
+        )
+        self.run_command(
+            "task", "add", "due:2027-01-10T23:59:59", "iter:P1W", "iter_type:fixed", "--", "Weekly check",
+        )
+        iter_uid = next(
+            row["uuid"] for row in json.loads(self.run_command("task", "export"))
+            if row["description"] == "Weekly check"
+        )
+        self.run_command(
+            "task", "add", "due:2027-01-05T23:59:59", "iter:FREQ=DAILY;COUNT=1", "iter_type:chained", "--", "Single habit",
+        )
+        ended_uid = next(
+            row["uuid"] for row in json.loads(self.run_command("task", "export"))
+            if row["description"] == "Single habit"
+        )
+
+        real_task = WRITE.task
+        task_calls = []
+
+        def traced_task(*args, **kwargs):
+            task_calls.append(args)
+            return real_task(*args, **kwargs)
+
+        def run_write(*argv):
+            task_calls.clear()
+            out = StringIO()
+            with (
+                patch.dict(os.environ, self.env),
+                patch.object(WRITE, "task", side_effect=traced_task),
+                patch.object(sys, "argv", ["write_task.py", *argv]),
+                patch("sys.stdout", out),
+            ):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
+            return json.loads(out.getvalue()), list(task_calls)
+
+        linked, calls = run_write("link-dependency", target_uid, prereq_uid)
+        self.assertEqual(linked["confirmation"], "*Replace filter* — depends on: *Buy filter*.")
+        self.assertEqual(sum(1 for args in calls if args == ("sync",)), 1)
+        self.assertEqual(sum(1 for args in calls if args[-1] == "export"), 2)
+        self.assertFalse(any("modify" in args for args in calls))
+
+        unlinked, calls = run_write("unlink-dependency", prereq_uid, target_uid)
+        self.assertEqual(unlinked["confirmation"], "*Buy filter* — no longer depends on: *Replace filter*.")
+        self.assertEqual(sum(1 for args in calls if args == ("sync",)), 1)
+        self.assertEqual(sum(1 for args in calls if args[-1] == "export"), 2)
+        self.assertFalse(any("modify" in args for args in calls))
+
+        rtype, calls = run_write("change-recurrence-type", iter_uid, "--expect-title", "Weekly check", "fixed")
+        self.assertEqual(rtype["confirmation"], "*Weekly check* now uses `fixed` recurrence.")
+        self.assertEqual(sum(1 for args in calls if args == ("sync",)), 1)
+        self.assertEqual(sum(1 for args in calls if args[-1] == "export"), 1)
+        self.assertFalse(any("modify" in args for args in calls))
+
+        rrule, calls = run_write("change-recurrence-interval", iter_uid, "--expect-title", "Weekly check", "--iter", "P1W")
+        self.assertEqual(rrule["confirmation"], "*Weekly check* now uses iteration rule `P1W`.")
+        self.assertEqual(sum(1 for args in calls if args == ("sync",)), 1)
+        self.assertEqual(sum(1 for args in calls if args[-1] == "export"), 1)
+        self.assertFalse(any("modify" in args for args in calls))
+
+        done_ended, calls = run_write(
+            "done", ended_uid, "--date", "2026-12-26", "--timezone", "America/Boise",
+        )
+        self.assertTrue(done_ended["series_ended"])
+        self.assertEqual(sum(1 for args in calls if args == ("status:iterative", "export")), 2)
+
+
 
 
 
