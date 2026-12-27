@@ -327,10 +327,16 @@ def rotating_overdue(rows, today, size=ROTATION_SIZE):
 
 def task_details(row, zone, dependencies, include_uuid=False):
     details = {"description": row["description"]}
+    closed = row.get("status") in {"completed", "deleted"}
     if include_uuid:
         details["uuid"] = row["uuid"]
         details.update({field: row[field] for field in ("status", "project", "tags", "depends", "priority") if field in row})
-    for field in (("due", "wait", "scheduled", "start") if include_uuid else ("due", "wait")):
+    elif closed:
+        details["status"] = row["status"]
+    fields = ("due", "wait", "scheduled", "start") if include_uuid else ("due", "wait")
+    if closed:
+        fields = (*fields, "end")
+    for field in fields:
         if value := row.get(field):
             details[field] = local_timestamp(value, zone).isoformat()
     blockers = [dependencies[uuid] for uuid in row.get("depends", ()) if uuid in dependencies]
@@ -1535,8 +1541,9 @@ def _meta_fields(row):
 
 def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=False):
     fields = []
+    status = row.get("status")
     if meta:
-        if (status := row.get("status")) == "waiting" or (not event and status in {"completed", "deleted"}):
+        if status == "waiting" or (not event and status in {"completed", "deleted"}):
             fields.append(f"status: {status}")
         fields.extend(_meta_fields(row))
     if age:
@@ -1553,7 +1560,10 @@ def task_bullet(row, *, dates=False, age=False, meta=False, event=False, stale=F
     if event and (when := row.get("event_time")):
         fields.append(f"{row['event_label']}: {display_date(when, row['event_field'])}")
     if dates:
-        fields.extend(_timing_fields(row, ("wait", "scheduled", "due")))
+        timing_fields = ["wait", "scheduled", "due"]
+        if not event and status in {"completed", "deleted"}:
+            timing_fields.append(("end", "deleted" if status == "deleted" else "completed"))
+        fields.extend(_timing_fields(row, timing_fields))
     if (dates or age) and row.get("blocked_by"):
         fields.append("depends on: " + _format_titles(row["blocked_by"]))
     title = markdown_text(row["description"])

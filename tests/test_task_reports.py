@@ -1148,3 +1148,47 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[1][0], ["rc.context=none", task_reports.OPEN_FILTER, "(", f"uuid:{external_prereq}", ")"])
         self.assertEqual(finished["tasks"][1]["blocked_by"], ["Local blocker", "External blocker"])
+
+    def test_closed_tasks_show_end_dates_in_query_and_ambiguous_inspect(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        completed_row = {
+            "uuid": "10000000-0000-4000-8000-000000000001",
+            "description": "Play chess",
+            "status": "completed",
+            "project": "rec",
+            "entry": "20261224T170000Z",
+            "end": "20261225T184700Z",
+            "urgency": 0.0,
+        }
+        deleted_row = {
+            "uuid": "10000000-0000-4000-8000-000000000002",
+            "description": "Play chess",
+            "status": "deleted",
+            "project": "rec",
+            "entry": "20261223T170000Z",
+            "end": "20261224T161500Z",
+            "urgency": 0.0,
+        }
+
+        def fake_export(executable, filters, *command):
+            if "status:completed" in filters and "status:deleted" in filters:
+                return [completed_row, deleted_row]
+            if "status:completed" in filters:
+                return [completed_row]
+            if task_reports.OPEN_FILTER in command:
+                return []
+            return [completed_row, deleted_row]
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            queried = task_reports.query_report("task", "status:completed", zone, 10, include_records=True)
+            rendered_query = task_reports.render_query(queried)
+            inspected = task_reports.inspect_report("task", zone, title="Play chess", include_closed=True, include_records=True)
+            rendered_inspect = task_reports.render_inspect(inspected)
+
+        self.assertIn("completed: 2026-12-25 11:47", rendered_query["reply_to_user"])
+        self.assertTrue(rendered_inspect["ambiguous"])
+        self.assertIn("completed: 2026-12-25 11:47", rendered_inspect["reply_to_user"])
+        self.assertIn("deleted: 2026-12-24 09:15", rendered_inspect["reply_to_user"])
