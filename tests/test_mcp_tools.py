@@ -3810,6 +3810,31 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("event must be one of:", bad_event["message"])
         self.assertEqual(bad_event["reply_to_user"], "TaskScout couldn't generate the report.")
 
+    def test_upfront_choice_validation(self):
+        uid = UUID("11111111-2222-3333-4444-555555555555")
+        labels_file = Path(self.env["TASKSCOUT_LABELS"])
+        labels_file.write_text("{not-json", encoding="utf-8")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            bad_agenda = MCP.agenda(full_section="overdue")
+            bad_labels = MCP.list_labels(kind="status")
+            bad_recur = MCP.ensure_recurring_reminder("Water plant", "P1D", "daily")
+            bad_rtype = MCP.change_recurrence_type(uid, "Water plant", "daily")
+            bad_closed = MCP.find_closed("Water plant", "pending")
+            bad_reopen = MCP.reopen_task(uid, "Water plant", from_status="pending")
+            with self.assertRaises(MCP.ToolError) as history_ctx:
+                MCP.history(group="monthly")
+        for err in (bad_agenda, bad_labels):
+            self.assertEqual(err["status"], "error")
+            self.assertIn("must be one of:", err["message"])
+            self.assertEqual(err["reply_to_user"], "TaskScout couldn't generate the report.")
+        for err in (bad_recur, bad_rtype, bad_closed, bad_reopen):
+            self.assertEqual(err["status"], "error")
+            self.assertIn("must be one of:", err["message"])
+        self.assertEqual(str(history_ctx.exception), "group must be one of: daily, weekly.")
+
 
 
 

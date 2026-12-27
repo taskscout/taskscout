@@ -231,10 +231,24 @@ def rendered_report(mode, *args, include_details=False):
     return response
 
 
+def _validate_choice(
+    value: str, choices: tuple[str, ...], name: str, *, include_reply: bool = False,
+) -> dict | None:
+    """Reject unsupported choice values before reading files or spawning helpers."""
+    if value not in choices:
+        return _error_response(f"{name} must be one of: {', '.join(choices)}.", include_reply=include_reply)
+    return None
+
+
 @mcp.tool()
 def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, include_details: IncludeDetails = False) -> dict:
     """General agenda; call once without arguments. If nonempty, end with one short question after '---' offering substantive help doing one listed task (not status changes), without alternatives. Pass 'scheduled' or 'active' only for full sections; use overdue for all overdue tasks."""
-    args = ["--reports", full_section] if isinstance(full_section, str) else []
+    if isinstance(full_section, str):
+        if error := _validate_choice(full_section, ("scheduled", "active"), "full_section", include_reply=True):
+            return error
+        args = ["--reports", full_section]
+    else:
+        args = []
     return rendered_report("agenda", *args, include_details=include_details)
 
 
@@ -342,6 +356,8 @@ def history(
     tags: tuple[str, ...] = (),
 ) -> list[TextContent | Image]:
     """History, burndown, and progress (default 14 days or 8 weeks through today; inclusive YYYY-MM-DD dates). Copy the activity-summary sentence verbatim; if a chart ID is returned, emit the sentence before calling show_chart and end the turn. Otherwise use the attached image (add a local link labeled 'Task burndown' only if the client lacks inline image display)."""
+    if error := _validate_choice(group, ("daily", "weekly"), "group"):
+        raise ToolError(error["message"])
     cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags)
     if scope_error is not None:
         raise ToolError(scope_error["message"])
@@ -612,8 +628,8 @@ def recent(
 ) -> dict:
     """List recent completions, starts, adds, updates, or deletions in the last N local days (1 for today) or inclusive YYYY-MM-DD start_date/end_date range, with optional event, project, tags, or search. Use this (not history) to check what changed or whether/when a task was done."""
     event_filter = event.strip().casefold()
-    if event_filter and event_filter not in ("completed", "started", "added", "updated", "deleted"):
-        return _error_response("event must be one of: completed, started, added, updated, deleted.", include_reply=True)
+    if event_filter and (error := _validate_choice(event_filter, RECENT_EVENT_CHOICES, "event", include_reply=True)):
+        return error
     if error := _validate_int_arg(days, "days", maximum=365, include_reply=True):
         return error
     if error := _validate_int_arg(limit, "limit", include_reply=True):
@@ -753,6 +769,8 @@ def hygiene(
 @mcp.tool()
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
     """List project/tag names (use query for tasks) matching a Taskwarrior filter (default +PENDING; e.g. +COMPLETED end.after:sow, or "" / -DELETED for all non-deleted). Works regardless of auto-labeling."""
+    if error := _validate_choice(kind, ("both", "projects", "tags"), "kind", include_reply=True):
+        return error
     expression = filter.strip() or "-DELETED"
     if error := _validate_filter(expression, include_reply=True):
         return error
@@ -1043,6 +1061,11 @@ def _validate_iteration_rule(rule: str, zone: ZoneInfo | None = None) -> tuple[d
         return None, _error_response(str(error))
 
 
+RECURRENCE_TYPES = ("chained", "fixed", "fixed+")
+RECENT_EVENT_CHOICES = ("completed", "started", "added", "updated", "deleted")
+CLOSED_STATUS_CHOICES = ("completed", "deleted")
+
+
 @mcp.tool()
 def ensure_recurring_reminder(
     title: str,
@@ -1062,6 +1085,8 @@ def ensure_recurring_reminder(
 
     Existing matching series keep their deadline; conflicts stop before writing. Default 'every <Month>' to the 1st. Use reminder_date when the first occurrence waits before a later first_due_date (first_due_date defaults to reminder_date or today). Leave first_due_time unset unless a clock time is requested. On needs_labels, retry with selected labels or []. For bounded series, state the requested end date after reply_to_user.
     """
+    if error := _validate_choice(recurrence_type, RECURRENCE_TYPES, "recurrence_type"):
+        return error
     rule = iter.strip()
     due_day, due_clock = first_due_date.strip(), first_due_time.strip()
     wait_day, wait_clock = reminder_date.strip(), reminder_time.strip()
@@ -1127,6 +1152,8 @@ def change_recurrence_type(
     uuid: UUID, expected_title: str, recurrence_type: Literal["chained", "fixed", "fixed+"],
 ) -> dict:
     """Change an existing recurring series's type (using verified current UUID and exact stored title; 'I meant fixed' suffices). Preserves interval and deadline; classic-to-iterative conversion may return a new UUID. On error, report without adding."""
+    if error := _validate_choice(recurrence_type, RECURRENCE_TYPES, "recurrence_type"):
+        return error
     return _title_checked_write("change-recurrence-type", uuid, expected_title, recurrence_type)
 
 
@@ -1430,6 +1457,8 @@ def delete_task(uuid: UUID, expected_title: str) -> dict:
 @mcp.tool()
 def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
     """Look up a completed or deleted task only when undoing that change (use find_open for new completion reports); ask if multiple matches remain."""
+    if error := _validate_choice(status, CLOSED_STATUS_CHOICES, "status"):
+        return error
     return _lookup_tasks(
         title,
         "--status",
@@ -1443,6 +1472,8 @@ def reopen_task(
     uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed",
 ) -> dict:
     """Undo completion or deletion (from_status='deleted') of an ordinary task. Inspect series before reversing recurring tasks."""
+    if error := _validate_choice(from_status, CLOSED_STATUS_CHOICES, "from_status"):
+        return error
     return _title_checked_write("reopen", uuid, expected_title, "--from-status", from_status)
 
 
