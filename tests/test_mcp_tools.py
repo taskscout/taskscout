@@ -3187,6 +3187,40 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             "*Check* now uses iteration rule `FREQ=DAILY;UNTIL=2026-12-27T23:59:59`.",
         )
 
+    def test_classic_to_iterative_validates_end_date_before_writes(self):
+        import write_task as WT
+
+        template_uuid = "44444444-4444-4444-8444-444444444401"
+        child_uuid = "44444444-4444-4444-8444-444444444402"
+        before = {
+            "uuid": child_uuid,
+            "parent": template_uuid,
+            "description": "Pay rent",
+            "status": "pending",
+            "recur": "monthly",
+            "due": "20261231T235959Z",
+        }
+        rows = [
+            {
+                "uuid": template_uuid,
+                "description": "Pay rent",
+                "status": "recurring",
+                "recur": "monthly",
+                "rtype": "periodic",
+            },
+            before,
+        ]
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            patch.object(WT, "export", return_value=rows),
+            patch.object(WT, "initial_iteration_wait", side_effect=AssertionError("unexpected probe")) as mocked_wait,
+            patch.object(WT, "write", side_effect=AssertionError("unexpected write")) as mocked_write,
+        ):
+            with self.assertRaisesRegex(ValueError, "end date precedes the current occurrence"):
+                WT.classic_to_iterative(before, "fixed", interval="FREQ=MONTHLY;UNTIL=20261220T235959Z")
+        mocked_wait.assert_not_called()
+        mocked_write.assert_not_called()
+
 
 
 

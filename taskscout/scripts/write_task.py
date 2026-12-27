@@ -206,6 +206,7 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
     template = next((row for row in rows if row["uuid"] == template_uuid), None)
     if not template or template["status"] not in {"recurring", "deleted"} or template.get("rtype", "periodic") != "periodic":
         raise ValueError("The selected task does not belong to a classic fixed series.")
+    explicit_interval = interval is not None
     if interval is None:
         if template.get("until"):
             raise ValueError("The classic series has an end date. Supply an explicit bounded iter rule with change-recurrence-interval before changing its type.")
@@ -225,6 +226,8 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
         if not children or template["status"] != "recurring":
             raise ValueError("Could not identify the current occurrence of the classic series.")
         current = min(children, key=lambda row: row["due"])
+        if explicit_interval:
+            validate_iteration_change(current, interval)
         # Generated future occurrences can carry edits of their own. Avoid dropping them.
         occurrence_fields = {"uuid", "id", "urgency", "entry", "modified", "due", "wait",
                              "scheduled", "imask", "status"}
