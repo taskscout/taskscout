@@ -24,7 +24,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Display local dates/times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] (omit zero seconds and Z; omit time only for dated midnight; time-only midnight is 00:00). Preserve native Taskwarrior syntax in rules/filters. "
     "For recurring reminders, call ensure_recurring_reminder (or ensure_rolling_reminder) first, using ISO 8601 durations or native bounded rules for end dates. "
     "Scheduled daily agendas use the client's automation scheduler at the user's local time; offer a completion notification even if unrequested, enable their chosen method, and follow references/scheduled-agenda.md. "
-    "Update open tasks with verified UUID and exact title via update_timing, update_project, update_priority, update_tags, rename, start, stop, or annotate/denotate (to drop a project from open tasks, query project:<name> and clear each). Put extra details (URL, ref ID, note) in note on adds or annotate on existing tasks; display annotations only when inspecting one task. "
+    "Update open tasks with verified UUID and exact title via update_timing, update_project, update_priority, update_tags, rename, start, stop, or annotate/denotate (to drop a project from open tasks, query project:<name> and clear each). Pass project on adds only when the user names a project (including a new one); otherwise use labels. Put extra details (URL, ref ID, note) in note on adds or annotate on existing tasks; display annotations only when inspecting one task. "
     "Handle every clause, coordinated verb, and listed distinct item before replying (e.g. 'plan X and buy Y' or 'play A, B, and C' adds each, setting prerequisite_uuid when one enables another). When a new action prepares for a known existing task, add it first (omitting a purpose phrase naming that task, e.g. 'Buy stamps' for 'Mail thank-you card'), then link_dependency only when one clearly requires the other (shared topic alone is insufficient); use unlink_dependency to remove a link. "
     "Use find_open then complete (pass completed_date for past completions), start, stop, rename, or explicit delete with verified UUID and exact title; never treat start or delete as completion. Use find_closed for undo only. "
     "Route read-only questions to the narrowest report: agenda (day overview), deadlines, overdue, next, in_progress, review, inspect (one task: timing, status, tags, recurrence, dependencies/unlocks, timeline, annotations—not deadlines/agenda), query (filtered/topic lists), recent (activity or whether/when done recently—not history aggregates), projects (workload, health flags, next actions, single-project metadata/history), dependencies (chains, blockers, cycles, dangling links), hygiene (planning gaps, unassigned, stale, duplicates), list_labels. "
@@ -51,7 +51,7 @@ AddTitle = Annotated[
 
 LabelNames = Annotated[
     list[str],
-    Field(description="Exact name of one fitting project and any fitting tags; [] if none fit."),
+    Field(description="Exact name of at most one fitting observed project and any fitting tags; [] if none fit (use project for a new project)."),
 ]
 
 ExplicitProject = Annotated[
@@ -488,8 +488,8 @@ def pending_label_selection(labels, no_auto_labels, project=""):
         "status": "needs_labels",
         "message": (
             "No task was written. Call the same add tool again with the same task "
-            "details. Choose at most one project. In labels, copy the exact name field of one fitting project "
-            "and any fitting tags. Pass labels: [] if none fit."
+            "details. In labels, copy the exact name of at most one fitting observed project "
+            "and any fitting tags (or [] if none fit); pass a user-requested new project in project."
         ),
     }
 

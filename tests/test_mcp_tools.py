@@ -351,6 +351,12 @@ class McpUpdateTimingToolTests(unittest.TestCase):
             MCP.WRITE, "modify", str(uid), "--expect-title=File annual LLC report", "--project=clear",
         ))
         self.assertEqual(MCP.update_project(uid, "Task", "   ")["status"], "error")
+        with patch.object(MCP, "label_choices", return_value=glossary):
+            prompt = MCP.pending_label_selection(None, False)
+            self.assertEqual(prompt["status"], "needs_labels")
+            self.assertIn("new project in project", prompt["message"])
+            self.assertIsNone(MCP.pending_label_selection(None, False, project="sec.locksport"))
+            self.assertIsNone(MCP.pending_label_selection(["urgent"], False, project="sec.locksport"))
 
     def test_priority_tools_forward_priority_and_clear(self):
         uid = UUID("72301935-4287-4711-a1c9-ac86e2822080")
@@ -1894,3 +1900,23 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         inspected = json.loads(self.run_command(*inspect_cmd, "--title", "Deferred spring task"))
         self.assertTrue(inspected["task"]["waiting"])
         self.assertIn("- Status: waiting · project: `garden`", inspected["reply_to_user"])
+
+    def test_unseen_label_error_guides_caller_to_explicit_project(self):
+        self.run_command("task", "add", "project:sec", "+lock", "--", "Existing sec task")
+        glossary = {"auto_labeling": True, "projects": {"sec": {"observed": True}}, "tags": {"lock": {"observed": True}}}
+        Path(self.env["TASKSCOUT_LABELS"]).write_text(json.dumps(glossary), encoding="utf-8")
+        writer = (sys.executable, str(SCRIPTS / "write_task.py"))
+        failed = subprocess.run(
+            [*writer, "add", "--labels", "sec.locksport", "--", "Build Altoids locksmith kit"],
+            env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Label(s) never seen before: sec.locksport.", failed.stderr)
+        self.assertIn("Pass a new project in `project` (`--project`) instead", failed.stderr)
+
+        created = json.loads(self.run_command(
+            *writer, "add", "--project", "sec.locksport", "--labels", "lock", "--", "Build Altoids locksmith kit",
+        ))
+        self.assertEqual(created["project"], "sec.locksport")
+        self.assertEqual(created["tags"], ["lock"])
+        self.assertEqual(created["confirmation"], "Added *Build Altoids locksmith kit* — project: `sec.locksport`; tags: `+lock`.")

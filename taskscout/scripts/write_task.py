@@ -540,7 +540,11 @@ def main(stack):
                 raise ValueError("Judgment-based labeling is disabled in the private glossary.")
             projects, tags, unseen = selected_labels(rows, args.labels)
             if unseen:
-                raise ValueError("Label(s) never seen before: " + ", ".join(unseen) + ".")
+                raise ValueError(
+                    "Label(s) never seen before: " + ", ".join(unseen) + ". "
+                    "Pass a new project in `project` (`--project`) instead, "
+                    "and pass only observed projects/tags in `labels` (or `[]`)."
+                )
             if "project" in expected:
                 if projects and projects != [expected["project"]]:
                     raise ValueError("Multiple projects selected. Choose one project label.")
