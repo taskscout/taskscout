@@ -661,8 +661,10 @@ def filter_rows_by_search(rows, search_text):
         return rows
     filtered = []
     for row in rows:
-        notes = (a.get("description", "") for a in row.get("annotations", ()) if isinstance(a, dict))
-        haystack = fold_text(" ".join([row.get("description", ""), row.get("project", ""), *row.get("tags", ()), *notes]))
+        notes = (a.get("description") or "" for a in (row.get("annotations") or ()) if isinstance(a, dict))
+        haystack = fold_text(" ".join([
+            row.get("description") or "", row.get("project") or "", *(row.get("tags") or ()), *notes,
+        ]))
         haystack_terms = None
         matched = True
         for raw, word_checks in term_checks:

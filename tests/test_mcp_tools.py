@@ -3478,8 +3478,16 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         ):
             corrupt_delete = MCP.delete_project_metadata("home")
             corrupt_snooze = MCP.snooze_project_metadata("home", days=5)
-        self.assertEqual(corrupt_delete["status"], "error")
-        self.assertIn("Could not read the private label glossary", corrupt_delete["message"])
-        self.assertEqual(corrupt_snooze["status"], "error")
-        self.assertIn("Could not read the private label glossary", corrupt_snooze["message"])
+            corrupt_pending = MCP.pending_project_metadata()
+            corrupt_tag = MCP.save_tag_meaning("home", "Household tasks", inferred=False)
+        for response in (corrupt_delete, corrupt_snooze, corrupt_pending, corrupt_tag):
+            self.assertEqual(response["status"], "error")
+            self.assertIn("Could not read the private label glossary", response["message"])
+
+        import task_reports as REPORTS
+        filtered = REPORTS.filter_rows_by_search(
+            [{"description": "Buy milk", "project": None, "tags": None, "annotations": [{"description": None}]}],
+            "milk",
+        )
+        self.assertEqual([row["description"] for row in filtered], ["Buy milk"])
 

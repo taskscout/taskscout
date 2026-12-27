@@ -447,6 +447,9 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
 @mcp.tool()
 def pending_project_metadata(review: bool = False) -> dict:
     """After sync, find one project to define, or up to three for an explicit definition review."""
+    _, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
     args = ["--review"] if review else []
     return run(PROJECT_METADATA, "pending", *args, key="definitions", expected=dict)
 
@@ -710,10 +713,10 @@ def save_tag_meaning(
     cleaned_meaning = meaning.strip()
     if not cleaned_meaning:
         return _error_response("Provide a tag name and a meaning.")
+    glossary, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
     if inferred:
-        glossary, glossary_error = _read_glossary_or_error()
-        if glossary_error is not None:
-            return glossary_error
         if glossary.get("auto_labeling") is not True:
             return _error_response("Automatic labeling is disabled in the private glossary.")
         tags = glossary.get("tags")
