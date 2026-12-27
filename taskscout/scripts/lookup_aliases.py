@@ -42,6 +42,20 @@ def has_complete_metadata(entry):
     return intention == "finite" and isinstance(finish, str) and bool(finish.strip())
 
 
+def validate_project_metadata_fields(meaning=None, intention=None, finish_condition=None):
+    """Validate supplied project metadata fields before querying Taskwarrior."""
+    if all(value is None for value in (meaning, intention, finish_condition)):
+        return "Provide at least one project metadata field to update."
+    if meaning is not None and not meaning.strip():
+        return "Provide a purpose and a finite or perpetual intention."
+    cleaned_finish = finish_condition.strip() if finish_condition is not None else None
+    if (intention == "perpetual" and cleaned_finish) or (
+        intention == "finite" and finish_condition is not None and not cleaned_finish
+    ):
+        return "Supply a finish condition only for a finite project."
+    return None
+
+
 def defined_projects(glossary):
     """Return project names that have complete saved metadata."""
     projects = glossary.get("projects")

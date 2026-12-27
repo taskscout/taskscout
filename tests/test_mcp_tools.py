@@ -1835,6 +1835,21 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         save_doc = " ".join((MCP.save_project_metadata.__doc__ or "").casefold().split())
         self.assertIn("never preemptively", save_doc)
         self.assertIn("only when intention is finite", save_doc)
+        finish_meta = MCP.save_project_metadata.__annotations__["finish_condition"].__metadata__[0]
+        if finish_meta is not None:
+            self.assertIn("omit for 'perpetual'", finish_meta.description.casefold())
+        with patch.object(MCP, "run") as mocked_run:
+            bad_empty = MCP.save_project_metadata("service")
+            bad_perpetual = MCP.save_project_metadata(
+                "service", "Helping tasks", "perpetual", "No overall completion",
+            )
+            bad_finite = MCP.save_project_metadata("trip", "Pack bags", "finite", "   ")
+            bad_meaning = MCP.save_project_metadata("service", "   ", "perpetual")
+        mocked_run.assert_not_called()
+        self.assertEqual(bad_empty["status"], "error")
+        self.assertEqual(bad_perpetual["status"], "error")
+        self.assertEqual(bad_finite["status"], "error")
+        self.assertEqual(bad_meaning["status"], "error")
         for tool in (MCP.agenda, MCP.query, MCP.inspect_task, MCP.hygiene):
             self.assertIs(tool.__annotations__["include_details"], MCP.IncludeDetails)
             meta = tool.__annotations__["include_details"].__metadata__[0]

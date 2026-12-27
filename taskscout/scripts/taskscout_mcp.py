@@ -17,7 +17,10 @@ from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
-from lookup_aliases import CLEAR_VALUES, LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary
+from lookup_aliases import (
+    CLEAR_VALUES, LABEL_PATTERN, glossary_path, has_complete_metadata, is_clear_value, read_glossary,
+    validate_project_metadata_fields,
+)
 from task_dates import display_iteration_rule, display_task_dates
 
 mcp = FastMCP("taskscout", instructions=(
@@ -296,13 +299,22 @@ def pending_project_metadata(review: bool = False) -> dict:
 
 
 @mcp.tool()
-def save_project_metadata(name: str, meaning: str | None = None,
-                          intention: Literal["finite", "perpetual"] | None = None,
-                          finish_condition: str | None = None) -> dict:
+def save_project_metadata(
+    name: Annotated[str, Field(min_length=1, description="Exact full project name.")],
+    meaning: Annotated[str | None, Field(description="Plain-language scope or purpose of the project.")] = None,
+    intention: Annotated[Literal["finite", "perpetual"] | None, Field(
+        description="Project lifetime: 'finite' (has an observable finish) or 'perpetual' (no intended finish).",
+    )] = None,
+    finish_condition: Annotated[str | None, Field(
+        description="Observable completion criterion; pass only when intention is 'finite', omit for 'perpetual'.",
+    )] = None,
+) -> dict:
     """Save metadata for an exact project after user supply/confirmation—never preemptively or in the same turn as asking.
 
     May define a brand-new full project name (no parent metadata needed) before adding its first task. Supply finish_condition only when intention is finite (omit for perpetual); clarify whether 'ongoing' has an endpoint. For short corrections, pass changed fields (and resolve project name via prior turn). Render reply_to_user as Markdown.
     """
+    if error := validate_project_metadata_fields(meaning, intention, finish_condition):
+        return {"status": "error", "message": error}
     args = [f"--finish-condition={finish_condition}"] if finish_condition is not None else []
     if intention is not None:
         args.append(f"--intention={intention}")

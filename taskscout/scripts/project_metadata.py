@@ -10,7 +10,10 @@ import re
 import subprocess
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from lookup_aliases import LABEL_PATTERN, edit_glossary, glossary_path, has_complete_metadata, read_glossary
+from lookup_aliases import (
+    LABEL_PATTERN, edit_glossary, glossary_path, has_complete_metadata, read_glossary,
+    validate_project_metadata_fields,
+)
 
 
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
@@ -94,8 +97,9 @@ def update(name, *, meaning=None, intention=None, finish_condition=None, snooze_
         raise ValueError(f"Invalid project name: {name}.")
     if snooze_days is not None and snooze_days < 1:
         raise ValueError("Snooze for at least one day.")
-    if snooze_days is None and all(value is None for value in (meaning, intention, finish_condition)):
-        raise ValueError("Provide at least one project metadata field to update.")
+    if snooze_days is None:
+        if error := validate_project_metadata_fields(meaning, intention, finish_condition):
+            raise ValueError(error)
     has_task = any(
         row.get("project") == name and row.get("status") != "deleted"
         for row in task_rows("project.is:" + name)

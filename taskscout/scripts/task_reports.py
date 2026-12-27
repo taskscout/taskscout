@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from find_open_tasks import (
     STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, task_sort_key, term_variants,
 )
-from lookup_aliases import glossary_path, read_glossary
+from lookup_aliases import LABEL_PATTERN, glossary_path, read_glossary
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
 from task_dates import TASK_TIMESTAMP, display_iteration_rule, escape_markdown
 
@@ -42,7 +42,7 @@ SUGGESTED_WIP_LIMIT = 3
 
 
 def label(value):
-    if not re.fullmatch(r"[\w.-]+", value):
+    if not LABEL_PATTERN.fullmatch(value):
         raise argparse.ArgumentTypeError("expected a project or tag name")
     return value
 
