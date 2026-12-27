@@ -759,8 +759,8 @@ def main(stack):
             if backdated_end is None:
                 write(task_uuid, "done")
             else:
-                try:
-                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "done")
+                with _batched_sync(True):
+                    write(task_uuid, "done", sync=False)
                     if chained_backdate:
                         actual_end = parse_task_timestamp(record(task_uuid)["end"])
                         target_end = parse_task_timestamp(backdated_end)
@@ -772,10 +772,8 @@ def main(stack):
                                 for field in ("due", "wait") if (raw := successor.get(field))
                             ]
                             if shifts:
-                                run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", successor_uuid, "modify", *shifts)
-                    run_checked("rc.confirmation=off", "rc.verbose=new-uuid,footnote", task_uuid, "modify", f"end:{backdated_end}")
-                finally:
-                    run_checked("sync", fallback="Taskwarrior sync failed.")
+                                write(successor_uuid, "modify", *shifts, sync=False)
+                    write(task_uuid, "modify", f"end:{backdated_end}", sync=False)
             row = record(task_uuid)
             if row["status"] != "completed" or (backdated_end is not None and row.get("end") != backdated_end):
                 raise ValueError("Completion could not be verified after sync.")

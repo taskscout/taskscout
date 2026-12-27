@@ -47,6 +47,11 @@ def is_predefined_project(entry):
     return isinstance(entry, dict) and entry.get("observed") is not True and has_complete_metadata(entry)
 
 
+def project_prompt_suppressed(entry, now):
+    """Return whether a project already has complete metadata or an active snooze."""
+    return has_complete_metadata(entry) or (isinstance(entry, dict) and entry.get("prompt_after", 0) > now)
+
+
 def validate_label_name(name, kind):
     """Normalize and validate a Taskwarrior project, tag, or label name."""
     cleaned = name.strip()

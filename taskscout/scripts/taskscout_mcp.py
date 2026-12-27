@@ -1,6 +1,6 @@
 """Expose TaskScout reports and verified writes to OpenCode."""
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 import json
 import os
 from pathlib import Path
@@ -18,9 +18,9 @@ from mcp.types import TextContent
 from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
-    glossary_path, has_complete_metadata, is_clear_value, label_filter, read_glossary,
-    validate_label_name, validate_project_metadata_fields, validate_project_name, validate_tag_name,
-    validate_tag_updates, words,
+    glossary_path, has_complete_metadata, is_clear_value, label_filter, project_prompt_suppressed,
+    read_glossary, validate_label_name, validate_project_metadata_fields, validate_project_name,
+    validate_tag_name, validate_tag_updates, words,
 )
 from task_dates import (
     configured_timezone, display_iteration_rule, display_task_dates, local_datetime,
@@ -107,6 +107,17 @@ IterationRule = Annotated[
 ]
 
 
+def _needs_project_definition_check(project: str) -> bool:
+    """Return whether written_project may still need a metadata definition prompt."""
+    try:
+        glossary = read_glossary(glossary_path())
+    except (OSError, ValueError):
+        return True
+    projects = glossary.get("projects")
+    entry = projects.get(project, {}) if isinstance(projects, dict) else {}
+    return not project_prompt_suppressed(entry, datetime.now(timezone.utc).timestamp())
+
+
 def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     if helper.name not in ("task_reports.py", "lookup_aliases.py", HISTORY.name, PROJECT_METADATA.name) and os.environ.get("TASKSCOUT_SYNC") == "off":
         return {"status": "error", "message": "This helper requires configured sync. Use the skill’s local-only CLI workflow."}
@@ -139,7 +150,12 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
         response["project_definition_prompt"] = None
         written_task = response.get("task") or {}
         written_project = written_task.get("project")
-        if args[0] not in {"delete", "unlink-dependency"} and written_project and written_task.get("created") is not False:
+        if (
+            args[0] not in {"delete", "unlink-dependency"}
+            and written_project
+            and written_task.get("created") is not False
+            and _needs_project_definition_check(written_project)
+        ):
             definitions = run(PROJECT_METADATA, "pending", "--project", written_project,
                               key="definitions", expected=dict)
             if definitions["status"] == "ok":

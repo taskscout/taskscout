@@ -11,7 +11,7 @@ import subprocess
 from zoneinfo import ZoneInfoNotFoundError
 
 from lookup_aliases import (
-    edit_glossary, glossary_path, has_complete_metadata, read_glossary,
+    edit_glossary, glossary_path, has_complete_metadata, project_prompt_suppressed, read_glossary,
     validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 from task_dates import configured_timezone, resolve_snooze_until
@@ -33,7 +33,7 @@ def pending(review=False, project=None):
     now = datetime.now(timezone.utc).timestamp()
     if project:
         entry = projects.get(project, {})
-        if has_complete_metadata(entry) or entry.get("prompt_after", 0) > now:
+        if project_prompt_suppressed(entry, now):
             return {"projects": [], "remaining": 0}
     rows = task_rows("project.is:" + project, "-DELETED") if project else task_rows("-DELETED", "project.any:")
     first_entries = {}
@@ -48,11 +48,9 @@ def pending(review=False, project=None):
         if not name or (project and name != project) or row["status"] not in OPEN_STATUSES:
             continue
         entry = projects.get(name, {})
-        if has_complete_metadata(entry):
+        if project_prompt_suppressed(entry, now):
             continue
         intention = entry.get("intention")
-        if entry.get("prompt_after", 0) > now:
-            continue
         if name not in candidates:
             candidates[name] = {
                 "name": name,
