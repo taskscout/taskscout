@@ -3068,6 +3068,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             bad_tz_rrule = MCP.change_recurrence_interval(uid, "Water plant", "P1W")
         self.assertIn("Invalid/Zone", bad_tz_rrule["message"])
 
+        import io
         import write_task as WT
 
         with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise", "TZ": "UTC"}):
@@ -3137,6 +3138,54 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 saved = PM.update("perpetual_proj", meaning="Family help")
             self.assertEqual(saved["meaning"], "Family help")
             self.assertEqual(saved["intention"], "perpetual")
+
+    def test_run_and_list_labels_validate_timezone_before_subprocess(self):
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "Invalid/Zone"}),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")) as mocked_subproc,
+        ):
+            bad_add = MCP.add_undated("Buy milk", no_auto_labels=True)
+            bad_complete = MCP.complete_task(UUID("33333333-3333-4333-8333-333333333399"))
+            bad_labels = MCP.list_labels()
+        mocked_subproc.assert_not_called()
+        self.assertEqual(bad_add["status"], "error")
+        self.assertIn("Invalid/Zone", bad_add["message"])
+        self.assertEqual(bad_complete["status"], "error")
+        self.assertIn("Invalid/Zone", bad_complete["message"])
+        self.assertEqual(bad_labels["status"], "error")
+        self.assertIn("Invalid/Zone", bad_labels["message"])
+        self.assertEqual(bad_labels["reply_to_user"], "TaskScout couldn't generate the report.")
+
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "Invalid/Zone"}),
+            patch.object(MCP, "run") as mocked_run,
+        ):
+            mocked_labels = MCP.list_labels()
+        mocked_run.assert_not_called()
+        self.assertEqual(mocked_labels["status"], "error")
+        self.assertEqual(mocked_labels["reply_to_user"], "TaskScout couldn't generate the report.")
+
+        import io
+        import write_task as WT
+
+        with (
+            patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "", "TZ": "America/New_York"}, clear=False),
+            patch.object(WT, "record", side_effect=[
+                {"uuid": "33333333-3333-4333-8333-333333333399", "description": "Check", "status": "iterative", "iter": "P1W", "iter_type": "fixed"},
+                {"uuid": "33333333-3333-4333-8333-333333333399", "description": "Check", "status": "iterative", "iter": "FREQ=DAILY;UNTIL=20261228T045959Z", "iter_type": "fixed"},
+            ]),
+            patch.object(WT, "run_checked"),
+            patch.object(WT, "write"),
+            patch("sys.argv", ["write_task.py", "change-recurrence-interval", "33333333-3333-4333-8333-333333333399", "--expect-title", "Check", "--iter", "FREQ=DAILY;UNTIL=20261228T045959Z"]),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            with WT.ExitStack() as stack:
+                WT.main(stack)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(
+            payload["confirmation"],
+            "*Check* now uses iteration rule `FREQ=DAILY;UNTIL=2026-12-27T23:59:59`.",
+        )
 
 
 

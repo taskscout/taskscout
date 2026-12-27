@@ -702,7 +702,7 @@ def main(stack):
                     row = before
                 if not fields(row, changes) or not _verify_preserved(before, row, *changes):
                     raise ValueError("Could not verify the recurrence change and preserved task details.")
-            display_rule = display_iteration_rule(args.iter, configured_timezone()) if not change_type else None
+            display_rule = display_iteration_rule(args.iter, configured_timezone("TASKSCOUT_TIMEZONE", "TZ")) if not change_type else None
             setting = f"`{args.recurrence_type}` recurrence" if change_type else f"iteration rule `{display_rule}`"
             _print_row_confirmation(row, f'{task_title_in_prose(row["description"])} now uses {setting}.')
             return

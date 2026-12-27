@@ -122,6 +122,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     if helper.name not in ("task_reports.py", "lookup_aliases.py", HISTORY.name, PROJECT_METADATA.name) and os.environ.get("TASKSCOUT_SYNC") == "off":
         return _error_response("This helper requires configured sync. Use the skill’s local-only CLI workflow.")
     try:
+        zone = configured_timezone()
         command = [sys.executable]
         if helper == HISTORY:
             uv = shutil.which("uv")
@@ -136,7 +137,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
             detail = result.stderr.strip() or result.stdout.strip()
             return _error_response(detail or "TaskScout command failed.")
         data = json.loads(result.stdout)
-        data = display_task_dates(data, configured_timezone())
+        data = display_task_dates(data, zone)
         if not isinstance(data, expected):
             raise ValueError("Unexpected TaskScout response.")
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, ZoneInfoNotFoundError) as error:
@@ -185,6 +186,10 @@ def _error_response(message: str, *, include_reply: bool = False) -> dict:
 
 
 def _run_with_reply(helper: Path, *args: str, key: str, report_error: bool = False) -> dict:
+    if report_error:
+        _, tz_error = _local_today()
+        if tz_error is not None:
+            return _error_response(tz_error, include_reply=True)
     response = run(helper, *args, key=key, expected=dict)
     if response["status"] == "ok":
         response["reply_to_user"] = response[key].pop("reply_to_user")
@@ -1041,7 +1046,7 @@ def add_with_details(
         return error
     extra = [*date_args, *(["--depends", str(prerequisite_uuid)] if prerequisite_uuid else [])]
     common_args, error = _build_add_args(
-        title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note, extra=extra,
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note, extra=extra,
     )
     if error is not None:
         return error
