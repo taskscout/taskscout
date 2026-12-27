@@ -301,10 +301,6 @@ def overdue_rows(executable, filters):
     return sorted(rows, key=lambda row: (row["due"], *task_sort_key(row)))
 
 
-def local_timestamp(value, zone):
-    return parse_task_timestamp(value, zone)
-
-
 def is_waiting(row, now=None):
     """Return True when a task has waiting status or an unexpired wait timestamp."""
     if row.get("status") == "waiting":
@@ -349,7 +345,7 @@ def task_details(row, zone, dependencies, include_uuid=False, *, include_recurre
         fields = (*fields, "end")
     for field in fields:
         if value := row.get(field):
-            details[field] = local_timestamp(value, zone).isoformat()
+            details[field] = parse_task_timestamp(value, zone).isoformat()
     if include_recurrence:
         if iter_rule := row.get("iter"):
             details["iter"] = display_iteration_rule(iter_rule, zone)
@@ -395,10 +391,10 @@ def overdue_summary(executable, late, zone, today, include_records=False, compac
     cutoff = today - timedelta(days=1)
     recent, older = [], []
     for row in late:
-        due_day = local_timestamp(row["due"], zone).date()
+        due_day = parse_task_timestamp(row["due"], zone).date()
         (recent if due_day >= cutoff else older).append(row)
     cap = ROTATION_SIZE + int(compact and len(late) == ROTATION_SIZE + 1)
-    recent.sort(key=lambda row: (-local_timestamp(row["due"], zone).timestamp(), *task_sort_key(row)))
+    recent.sort(key=lambda row: (-parse_task_timestamp(row["due"], zone).timestamp(), *task_sort_key(row)))
     selected = recent[:cap]
     selected.extend(rotating_overdue(older, today, cap - len(selected)))
     dependencies = dependency_titles(executable, selected, open_titles_cache, known_titles=known_titles)
@@ -414,7 +410,7 @@ def upcoming_deadlines(rows, late, zone, today, days):
     end = today + timedelta(days=days)
     return sorted(
         (row for row in rows if row["uuid"] not in late_ids and row.get("due")
-         and today <= local_timestamp(row["due"], zone).date() <= end),
+         and today <= parse_task_timestamp(row["due"], zone).date() <= end),
         key=lambda row: (row["due"], *task_sort_key(row)),
     )
 
@@ -436,7 +432,7 @@ def deadline_report(executable, filters, zone, today, days, include_records=Fals
     if days:
         report["Upcoming deadlines"] = []
     for row in upcoming:
-        heading = "Due today" if local_timestamp(row["due"], zone).date() == today else "Upcoming deadlines"
+        heading = "Due today" if parse_task_timestamp(row["due"], zone).date() == today else "Upcoming deadlines"
         report[heading].append(task_details(row, zone, dependencies, include_records))
     return report
 
@@ -477,7 +473,7 @@ def project_closeouts(executable, filters, zone, today):
         prompts.append({
             "project": name,
             "finish_condition": entry["finish_condition"].strip(),
-            "last_task_closed": local_timestamp(end, zone).isoformat(),
+            "last_task_closed": parse_task_timestamp(end, zone).isoformat(),
             "event": event,
         })
     return prompts
@@ -537,7 +533,7 @@ def finish_report(executable, filters, action_filters, rows, zone, now, limit, i
     )
     tasks = []
     for row in sorted(rows, key=lambda row: (row["start"], row["uuid"])):
-        started = local_timestamp(row["start"], zone)
+        started = parse_task_timestamp(row["start"], zone)
         details = task_details(row, zone, dependencies, include_records)
         tasks.append({
             **details,
@@ -586,7 +582,7 @@ def _parse_recent_date(value, label_text):
 def _in_recent_window(raw, zone, start_day, end_day):
     if not raw:
         return None
-    local = local_timestamp(raw, zone)
+    local = parse_task_timestamp(raw, zone)
     day = local.date()
     if day >= start_day and (end_day is None or day <= end_day):
         return local
@@ -762,7 +758,7 @@ def parse_project_timestamp(value, zone):
     if not isinstance(value, str) or not (raw := value.strip()):
         return None
     try:
-        return local_timestamp(raw, zone).isoformat()
+        return parse_task_timestamp(raw, zone).isoformat()
     except ValueError:
         pass
     try:
@@ -832,7 +828,7 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             and any(dep in open_titles for dep in row.get("depends", ()))
         )
         non_waiting_days = [
-            local_timestamp(touched, zone).date()
+            parse_task_timestamp(touched, zone).date()
             for row in rows
             if row["uuid"] not in waiting_ids and (touched := row.get("modified") or row.get("entry"))
         ]
@@ -950,7 +946,7 @@ def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=Fa
             details["urgency"] = round(float(urgency), 2)
     for field in ("until", "entry", "end", "modified"):
         if value := row.get(field):
-            details[field] = local_timestamp(value, zone).isoformat()
+            details[field] = parse_task_timestamp(value, zone).isoformat()
     if parent := row.get("parent"):
         details["parent"] = parent
     if unlocks_rows := unlocks_by_uuid.get(row["uuid"]):
@@ -965,7 +961,7 @@ def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=Fa
                 continue
             note = {"description": item.get("description", "")}
             if entry := item.get("entry"):
-                note["entry"] = local_timestamp(entry, zone).isoformat()
+                note["entry"] = parse_task_timestamp(entry, zone).isoformat()
             notes.append(note)
         if notes:
             details["annotations"] = notes
@@ -1041,7 +1037,38 @@ def shortest_root_path(target, prereqs):
     return []
 
 
-def dependency_graph(executable, open_rows):
+def _resolve_dangling(executable, open_by_uuid, external_refs, scope_uuids=None):
+    """Resolve external dependency references for tasks in scope_uuids (or all open tasks)."""
+    scoped_refs = (
+        {dep: tus for dep, task_uuids in external_refs.items()
+         if (tus := [tu for tu in task_uuids if tu in scope_uuids])}
+        if scope_uuids is not None else external_refs
+    )
+    if not scoped_refs:
+        return []
+    dangling = []
+    fetched = {row["uuid"]: row for row in export_by_uuids(executable, scoped_refs)}
+    for dep, task_uuids in scoped_refs.items():
+        ext = fetched.get(dep)
+        if ext and ext.get("status") == "completed":
+            continue
+        reason = ext.get("status", "missing") if ext else "missing"
+        ext_desc = ext.get("description", "") if ext else ""
+        for tu in task_uuids:
+            row = open_by_uuid[tu]
+            dangling.append({
+                "task_uuid": tu,
+                "task_description": row["description"],
+                "project": row.get("project", ""),
+                "prerequisite_uuid": dep,
+                "prerequisite_description": ext_desc,
+                "reason": reason,
+            })
+    dangling.sort(key=lambda d: (d["task_description"].casefold(), d["task_uuid"], d["prerequisite_uuid"]))
+    return dangling
+
+
+def dependency_graph(open_rows):
     open_by_uuid = {row["uuid"]: row for row in open_rows}
     prereqs = {u: [] for u in open_by_uuid}
     unlocks = {u: [] for u in open_by_uuid}
@@ -1057,27 +1084,6 @@ def dependency_graph(executable, open_rows):
                 external_refs.setdefault(dep, []).append(uid)
     for deps in unlocks.values():
         deps.sort(key=lambda u: task_sort_key(open_by_uuid[u]))
-
-    dangling = []
-    if external_refs:
-        fetched = {row["uuid"]: row for row in export_by_uuids(executable, external_refs)}
-        for dep, task_uuids in external_refs.items():
-            ext = fetched.get(dep)
-            if ext and ext.get("status") == "completed":
-                continue
-            reason = ext.get("status", "missing") if ext else "missing"
-            ext_desc = ext.get("description", "") if ext else ""
-            for tu in task_uuids:
-                row = open_by_uuid[tu]
-                dangling.append({
-                    "task_uuid": tu,
-                    "task_description": row["description"],
-                    "project": row.get("project", ""),
-                    "prerequisite_uuid": dep,
-                    "prerequisite_description": ext_desc,
-                    "reason": reason,
-                })
-        dangling.sort(key=lambda d: (d["task_description"].casefold(), d["task_uuid"], d["prerequisite_uuid"]))
 
     color = {}
     seen_cycles = set()
@@ -1116,7 +1122,7 @@ def dependency_graph(executable, open_rows):
         "open_by_uuid": open_by_uuid,
         "prereqs": prereqs,
         "unlocks": unlocks,
-        "dangling": dangling,
+        "external_refs": external_refs,
         "cycles": cycles,
         "cycle_nodes": cycle_nodes,
         "cycle_blocked": cycle_blocked,
@@ -1126,11 +1132,8 @@ def dependency_graph(executable, open_rows):
 def dependencies_report(executable, zone, target_uuid=None, title="", project="", limit=10, include_records=False):
     phrase = title.strip()
     open_rows = _export_open_rows_sorted(executable)
-    graph = dependency_graph(executable, open_rows)
-    open_by_uuid = graph["open_by_uuid"]
+    open_by_uuid = {row["uuid"]: row for row in open_rows}
     open_titles = {u: row["description"] for u, row in open_by_uuid.items()}
-    prereqs = graph["prereqs"]
-    unlocks = graph["unlocks"]
     ref = lambda u: {"uuid": u, "description": open_titles[u]}
 
     now = datetime.now(timezone.utc)
@@ -1150,6 +1153,9 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
                 "cycles": [],
                 "dangling": [],
             }
+        graph = dependency_graph(open_rows)
+        prereqs = graph["prereqs"]
+        unlocks = graph["unlocks"]
         all_prereqs = bfs_reach([u], prereqs) - {u}
         root_ids = sorted((r for r in all_prereqs if not prereqs[r]), key=lambda r: task_sort_key(open_by_uuid[r]))
         shortest_ids = shortest_root_path(u, prereqs)
@@ -1160,7 +1166,7 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
             for cyc in graph["cycles"]
             if any(n in relevant for n in cyc)
         ]
-        task_dangling = [d for d in graph["dangling"] if d["task_uuid"] in relevant]
+        task_dangling = _resolve_dangling(executable, open_by_uuid, graph["external_refs"], relevant)
         details = task_details(row, zone, open_titles, include_uuid=True) if include_records else {
             "uuid": u,
             "description": row["description"],
@@ -1196,6 +1202,9 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
             "dangling": task_dangling,
         }
 
+    graph = dependency_graph(open_rows)
+    prereqs = graph["prereqs"]
+    unlocks = graph["unlocks"]
     scoped = {u for u, row in open_by_uuid.items() if not project or row.get("project") == project}
     blockers = []
     for u in scoped:
@@ -1229,7 +1238,9 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
         for cyc in graph["cycles"]
         if any(n in scoped for n in cyc)
     ]
-    scoped_dangling = [d for d in graph["dangling"] if d["task_uuid"] in scoped]
+    scoped_dangling = _resolve_dangling(
+        executable, open_by_uuid, graph["external_refs"], scoped if project else None,
+    )
     return {
         "mode": "overview",
         "project": project,
@@ -1389,14 +1400,14 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
     for row in open_rows:
         has_due = bool(row.get("due"))
         has_scheduled = bool(row.get("scheduled"))
-        if has_due and not has_scheduled and local_timestamp(row["due"], zone).date() <= due_cutoff:
+        if has_due and not has_scheduled and parse_task_timestamp(row["due"], zone).date() <= due_cutoff:
             due_unscheduled.append(row)
         if has_scheduled and not has_due:
             scheduled_undated.append(row)
         if not scoped_project and not row.get("project"):
             no_project.append(row)
         if not is_waiting(row, now) and (touched := row.get("modified") or row.get("entry")):
-            touched_day = local_timestamp(touched, zone).date()
+            touched_day = parse_task_timestamp(touched, zone).date()
             if touched_day <= stale_cutoff:
                 stale.append((touched, (today - touched_day).days, row))
         norm = " ".join(row["description"].casefold().split())
@@ -1583,6 +1594,10 @@ DEPENDENCY_TASK_KEYS = (
 DEPENDENCY_BLOCKER_KEYS = (
     "uuid", "description", "project", "readiness",
     "direct_unlocks_count", "transitive_unlocks_count", "direct_unlocks",
+)
+INSPECT_COMPACT_KEYS = (
+    "uuid", "description", "status", "waiting",
+    "blocked_by", "blocked_by_refs", "unlocks", "unlocks_refs",
 )
 
 
@@ -1941,11 +1956,7 @@ def render_inspect(report, include_details=False):
         when = display_date(note["entry"], "entry") if note.get("entry") else ""
         prefix = f"Note ({when})" if when else "Note"
         lines.append(f"- {prefix}: {markdown_text(note.get('description', ''))}")
-    compact = task if include_details else {
-        key: task[key]
-        for key in ("uuid", "description", "status", "waiting", "blocked_by", "blocked_by_refs", "unlocks", "unlocks_refs")
-        if key in task
-    }
+    compact = compact_task(task, include_details, INSPECT_COMPACT_KEYS)
     return {"found": True, "task": compact, "reply_to_user": "\n".join(lines)}
 
 

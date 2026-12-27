@@ -1608,3 +1608,55 @@ class ReportTests(unittest.TestCase):
             ordered = task_reports._export_open_rows_sorted("task")
         mocked_export.assert_called_once_with("task", ["rc.context=none"], task_reports.OPEN_FILTER, "export")
         self.assertEqual([r["description"] for r in ordered], ["First", "Later"])
+
+    def test_dependencies_report_scopes_external_lookups_and_render_inspect_compacts(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        u_clean = "21000000-0000-4000-8000-000000000031"
+        u_orphan = "21000000-0000-4000-8000-000000000032"
+        u_missing = "21000000-0000-4000-8000-000000000033"
+        u_closed = "21000000-0000-4000-8000-000000000034"
+        open_rows = [
+            {"uuid": u_clean, "description": "Clean task", "project": "clean", "status": "pending"},
+            {"uuid": u_orphan, "description": "Orphan task", "project": "home", "status": "pending", "depends": [u_missing]},
+        ]
+        closed_row = {"uuid": u_closed, "description": "Closed task", "status": "completed", "end": "20261225T180000Z"}
+
+        def fake_export(executable, filters, *command):
+            if command == (task_reports.OPEN_FILTER, "export"):
+                return open_rows
+            if filters == ["rc.context=none", f"uuid:{u_closed}"]:
+                return [closed_row]
+            raise AssertionError(f"Unexpected export: {filters} {command}")
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            missing = task_reports.dependencies_report("task", zone, title="No such task")
+            closed = task_reports.dependencies_report("task", zone, target_uuid=u_closed)
+            single = task_reports.dependencies_report("task", zone, target_uuid=u_clean)
+            scoped = task_reports.dependencies_report("task", zone, project="clean")
+
+        self.assertFalse(missing["found"])
+        self.assertFalse(closed["task"]["open"])
+        self.assertEqual(single["dangling"], [])
+        self.assertEqual(scoped["dangling"], [])
+
+        with mock.patch.object(
+            task_reports, "export_rows",
+            side_effect=[open_rows, [{"uuid": u_missing, "description": "Gone", "status": "deleted"}]],
+        ):
+            orphan = task_reports.dependencies_report("task", zone, target_uuid=u_orphan)
+        self.assertEqual(len(orphan["dangling"]), 1)
+        self.assertEqual(orphan["dangling"][0]["reason"], "deleted")
+
+        inspected = task_reports.render_inspect({
+            "found": True,
+            "task": {"uuid": u_clean, "description": "Clean task", "status": "pending", "project": "clean", "urgency": 1.0},
+        })
+        self.assertEqual(set(inspected["task"]), {"uuid", "description", "status"})
+        detailed = task_reports.render_inspect({
+            "found": True,
+            "task": {"uuid": u_clean, "description": "Clean task", "status": "pending", "project": "clean", "urgency": 1.0},
+        }, include_details=True)
+        self.assertIn("project", detailed["task"])
