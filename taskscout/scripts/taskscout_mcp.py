@@ -23,8 +23,8 @@ from lookup_aliases import (
     validate_tag_updates, words,
 )
 from task_dates import (
-    display_iteration_rule, display_task_dates, local_datetime, resolve_completion_date,
-    resolve_history_window, validate_iteration_rule,
+    configured_timezone, display_iteration_rule, display_task_dates, local_datetime,
+    resolve_completion_date, resolve_history_window, validate_iteration_rule,
 )
 from task_titles import validate_write_title
 
@@ -124,8 +124,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
             detail = result.stderr.strip() or result.stdout.strip()
             return {"status": "error", "message": detail or "TaskScout command failed."}
         data = json.loads(result.stdout)
-        zone = os.environ.get("TASKSCOUT_TIMEZONE")
-        data = display_task_dates(data, ZoneInfo(zone) if zone else None)
+        data = display_task_dates(data, configured_timezone())
         if not isinstance(data, expected):
             raise ValueError("Unexpected TaskScout response.")
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, ZoneInfoNotFoundError) as error:
@@ -335,9 +334,8 @@ def _parse_iso_date(value: str, field_name: str) -> tuple[date | None, str | Non
 
 
 def _local_today() -> tuple[date | None, str | None]:
-    zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
     try:
-        zone = ZoneInfo(zone_name) if zone_name else None
+        zone = configured_timezone()
     except ZoneInfoNotFoundError as error:
         return None, str(error)
     return datetime.now(zone).date(), None
@@ -474,7 +472,7 @@ def query(
     expression = "( +PENDING or +WAITING )" if not filter.strip() else filter
     if error := _validate_filter(expression, include_reply=True):
         return error
-    args = [f"--filter={filter}", "--limit", str(limit)]
+    args = [f"--filter={expression}", "--limit", str(limit)]
     if phrase := search.strip():
         args.append(f"--search={phrase}")
     return rendered_report("query", *args, include_details=include_details)
@@ -543,6 +541,15 @@ def projects(
     return rendered_report("projects", *args, include_details=include_details)
 
 
+def _validate_phrase(phrase: str, *, include_reply: bool = False) -> dict | None:
+    if words(phrase):
+        return None
+    error = {"status": "error", "message": "phrase must contain at least one word or number"}
+    if include_reply:
+        error["reply_to_user"] = "TaskScout couldn't generate the report."
+    return error
+
+
 @mcp.tool(name="inspect")
 def inspect_task(
     uuid: UUID | None = None,
@@ -554,12 +561,8 @@ def inspect_task(
     phrase = title.strip()
     if uuid is None and not phrase:
         return {"status": "error", "message": "Provide a task uuid or title."}
-    if uuid is None and not words(phrase):
-        return {
-            "status": "error",
-            "message": "phrase must contain at least one word or number",
-            "reply_to_user": "TaskScout couldn't generate the report.",
-        }
+    if uuid is None and (error := _validate_phrase(phrase, include_reply=True)):
+        return error
     args = ["--uuid", str(uuid)] if uuid is not None else ["--title", phrase]
     if include_closed:
         args.append("--include-closed")
@@ -579,12 +582,8 @@ def dependencies(
     if uuid is not None:
         args.extend(["--uuid", str(uuid)])
     elif phrase := title.strip():
-        if not words(phrase):
-            return {
-                "status": "error",
-                "message": "phrase must contain at least one word or number",
-                "reply_to_user": "TaskScout couldn't generate the report.",
-            }
+        if error := _validate_phrase(phrase, include_reply=True):
+            return error
         args.extend(["--title", phrase])
     elif project:
         cleaned_project, _, scope_error = _validate_scope_args(project)
@@ -704,22 +703,31 @@ def _validate_clock_pairs(*pairs: tuple[str, str]) -> dict | None:
     return None
 
 
-def _validate_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> dict | None:
-    """Validate supplied date and local time strings before spawning write_task.py."""
+def _resolve_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> tuple[list[datetime | None], dict | None]:
+    """Validate and resolve supplied date and local time strings before spawning write_task.py."""
     if not any(day or clock for day, clock, _ in entries):
-        return None
+        return [None] * len(entries), None
+    resolved = []
     try:
         zone = ZoneInfo(zone_name) if zone_name else None
         now = datetime.now(zone) if zone else None
         for day, clock, default_clock in entries:
             parsed_clock = time.fromisoformat(clock) if clock else default_clock
             if day:
-                local_datetime(day, parsed_clock, zone, now)
-            elif parsed_clock.tzinfo or parsed_clock.microsecond:
-                raise ValueError("time must be local with whole seconds")
+                resolved.append(local_datetime(day, parsed_clock, zone, now))
+            else:
+                if parsed_clock.tzinfo or parsed_clock.microsecond:
+                    raise ValueError("time must be local with whole seconds")
+                resolved.append(None)
     except (ValueError, ZoneInfoNotFoundError) as error:
-        return {"status": "error", "message": str(error)}
-    return None
+        return [None] * len(entries), {"status": "error", "message": str(error)}
+    return resolved, None
+
+
+def _validate_timing_inputs(zone_name: str, *entries: tuple[str, str, time]) -> dict | None:
+    """Validate supplied date and local time strings before spawning write_task.py."""
+    _, error = _resolve_timing_inputs(zone_name, *entries)
+    return error
 
 
 def _require_timezone(message: str) -> tuple[str, dict | None]:
@@ -859,10 +867,16 @@ def ensure_recurring_reminder(
     if error is not None:
         return error
     due_date = first_due_date or reminder_date or "today"
-    if error := _validate_timing_inputs(
+    (due_dt, wait_dt), error = _resolve_timing_inputs(
         zone, (due_date, first_due_time, time(23, 59, 59)), (reminder_date, reminder_time, time.min),
-    ):
+    )
+    if error is not None:
         return error
+    cutoff = validate_iteration_rule(iter, ZoneInfo(zone))
+    if cutoff is not None and due_dt is not None and cutoff < due_dt:
+        return {"status": "error", "message": "The recurrence end date precedes the first deadline."}
+    if wait_dt is not None and due_dt is not None and wait_dt > due_dt:
+        return {"status": "error", "message": "The initial reminder/wait date cannot be after the first deadline."}
     common_args, error = _build_add_args(
         title=title, no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
     )
@@ -1102,8 +1116,8 @@ def denotate(
 
 
 def _lookup_tasks(title: str, *extra_args: str, ambiguous_message: str) -> dict:
-    if not words(title):
-        return {"status": "error", "message": "phrase must contain at least one word or number"}
+    if error := _validate_phrase(title):
+        return error
     result = run(SCRIPTS / "find_open_tasks.py", *extra_args, "--", title, key="tasks", expected=list)
     if len(result.get("tasks", ())) > 1:
         return {

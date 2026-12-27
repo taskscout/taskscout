@@ -2426,6 +2426,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 bad_add_time = MCP.add_with_details("Task", deadline_date="today", deadline_time="25:00")
                 bad_recur_date = MCP.ensure_recurring_reminder("Water plant", "P1D", "fixed", first_due_date="not-a-date")
                 bad_recur_time = MCP.ensure_recurring_reminder("Water plant", "P1D", "fixed", first_due_time="bad")
+                recur_until_before_due = MCP.ensure_recurring_reminder(
+                    "Water plant", "FREQ=DAILY;UNTIL=20261217T235959Z", "fixed", first_due_date="2026-12-18",
+                )
+                recur_wait_after_due = MCP.ensure_recurring_reminder(
+                    "Water plant", "P1D", "fixed", first_due_date="2026-12-18", reminder_date="2026-12-19",
+                )
                 bad_timing_date = MCP.update_timing(uid, "Task", deadline_date="not-a-date")
                 bad_timing_time = MCP.update_timing(uid, "Task", deadline_date="today", deadline_time="25:00")
                 future_complete = MCP.complete_task(uid, completed_date="2099-01-01")
@@ -2495,6 +2501,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("hour must be in 0..23", bad_add_time["message"])
         self.assertIn("YYYY-MM-DD", bad_recur_date["message"])
         self.assertIn("Invalid isoformat string", bad_recur_time["message"])
+        self.assertEqual(recur_until_before_due["message"], "The recurrence end date precedes the first deadline.")
+        self.assertEqual(recur_wait_after_due["message"], "The initial reminder/wait date cannot be after the first deadline.")
         self.assertIn("YYYY-MM-DD", bad_timing_date["message"])
         self.assertIn("hour must be in 0..23", bad_timing_time["message"])
         self.assertEqual(future_recent_start["message"], "start_date must be on or before end_date.")
@@ -2519,6 +2527,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             blank_expect_timing, blank_expect_modify, blank_expect_rtype,
             blank_expect_rrule, blank_expect_delete, blank_expect_reopen,
             bad_add_date, bad_add_time, bad_recur_date, bad_recur_time,
+            recur_until_before_due, recur_wait_after_due,
             bad_timing_date, bad_timing_time, future_complete, bad_complete_date,
             future_recent_start, past_snooze, bad_recent_tz, bad_snooze_tz,
         ):
@@ -2601,6 +2610,16 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             ):
                 with ExitStack() as stack, self.assertRaisesRegex(ValueError, pattern):
                     WRITE.main(stack)
+
+    def test_configured_timezone_and_normalized_query_filter(self):
+        import task_dates
+
+        with patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "", "TZ": "America/New_York"}, clear=False):
+            self.assertIsNone(task_dates.configured_timezone())
+            self.assertEqual(task_dates.configured_timezone("TASKSCOUT_TIMEZONE", "TZ").key, "America/New_York")
+        with patch.object(MCP, "rendered_report", return_value={"status": "ok", "reply_to_user": "ok"}) as mocked:
+            MCP.query(filter="   ")
+        mocked.assert_called_once_with("query", "--filter=( +PENDING or +WAITING )", "--limit", "20", include_details=False)
 
 
 

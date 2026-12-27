@@ -11,7 +11,7 @@ import re
 import shutil
 import subprocess
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfoNotFoundError
 
 from find_open_tasks import (
     STOPWORDS, accent_folded_words, expanded_terms, fold_text, load_aliases, match_tasks, task_sort_key, term_variants,
@@ -20,7 +20,7 @@ from lookup_aliases import (
     LABEL_PATTERN, glossary_path, is_predefined_project, label_filter, read_glossary, task_error_detail,
 )
 from project_metadata import closeout_cycle, edit_glossary, has_complete_metadata
-from task_dates import display_iteration_rule, escape_markdown, parse_task_timestamp
+from task_dates import configured_timezone, display_iteration_rule, escape_markdown, parse_task_timestamp
 
 
 REPORTS = {
@@ -1428,8 +1428,7 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
 
 def read_reports(executable, args):
     filters = task_filters(args)
-    zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
-    zone = ZoneInfo(zone_name) if zone_name else None
+    zone = configured_timezone()
     now = datetime.now(zone)
     today = now.date()
     expression = None

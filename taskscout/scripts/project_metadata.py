@@ -8,12 +8,13 @@ import json
 import os
 import re
 import subprocess
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfoNotFoundError
 
 from lookup_aliases import (
     edit_glossary, glossary_path, has_complete_metadata, read_glossary,
     validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
+from task_dates import configured_timezone
 
 
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
@@ -84,8 +85,7 @@ def resolve_finish_condition(condition, today=None):
     if not ambiguous_year_end:
         return condition
     if today is None:
-        zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
-        today = datetime.now(ZoneInfo(zone_name) if zone_name else None).date()
+        today = datetime.now(configured_timezone()).date()
     return f"End of day on {date(today.year, 12, 31).isoformat()}"
 
 
@@ -191,8 +191,7 @@ def update_closeout(name, event, *, snooze=False, days=None, until=None):
     if snooze:
         if days is not None and until is not None:
             raise ValueError("Choose either a number of days or a date.")
-        zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
-        today = datetime.now(ZoneInfo(zone_name) if zone_name else None).date()
+        today = datetime.now(configured_timezone()).date()
         resume = date.fromisoformat(until) if until else today + timedelta(days=7 if days is None else days)
         if resume <= today:
             raise ValueError("Choose a future snooze date.")

@@ -1,12 +1,21 @@
 """Resolve date-only Taskwarrior fields and format verified local times."""
 
 from datetime import date, datetime, time, timedelta, timezone
+import os
 import re
 from zoneinfo import ZoneInfo
 
 TASK_TIMESTAMP = "%Y%m%dT%H%M%SZ"
 DAY_HELP = "today, tomorrow, a weekday name, eoy, or YYYY-MM-DD"
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def configured_timezone(*env_vars):
+    """Return the ZoneInfo for the first set environment variable, or None."""
+    for name in env_vars or ("TASKSCOUT_TIMEZONE",):
+        if value := os.environ.get(name):
+            return ZoneInfo(value)
+    return None
 
 
 def local_datetime(day, clock, zone, now=None):

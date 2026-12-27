@@ -21,9 +21,9 @@ from lookup_aliases import (
     read_glossary, task_error_detail, validate_tag_updates, words,
 )
 from task_dates import (
-    DAY_HELP, confirmation, display_iteration_rule, escape_markdown, local_datetime,
-    parse_task_timestamp, resolve_completion_date, task_timestamp, task_title_in_prose,
-    validate_iteration_rule, verified_timing,
+    DAY_HELP, configured_timezone, confirmation, display_iteration_rule, escape_markdown,
+    local_datetime, parse_task_timestamp, resolve_completion_date, task_timestamp,
+    task_title_in_prose, validate_iteration_rule, verified_timing,
 )
 from task_titles import validate_write_title
 
@@ -210,8 +210,7 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
         if template.get("until") and current.get("until") == template["until"]:
             clone.pop("until", None)
         if "wait" not in clone and clone.get("due"):
-            zone_name = os.environ.get("TASKSCOUT_TIMEZONE") or os.environ.get("TZ")
-            zone = ZoneInfo(zone_name) if zone_name else None
+            zone = configured_timezone("TASKSCOUT_TIMEZONE", "TZ")
             clone["wait"] = initial_iteration_wait(clone["due"], interval, zone)
         clone.update(expected, uuid=replacement_uuid, iter_count=1)
         write("rc.recurrence.confirmation=0", "import", "-", input_data=json.dumps([clone])).check_returncode()
@@ -642,16 +641,14 @@ def main(stack):
                 if field == "iter" and before.get(field) != value:
                     validate_iteration_change(before, value)
                     if before.get("due"):
-                        zone_name = os.environ.get("TASKSCOUT_TIMEZONE") or os.environ.get("TZ")
-                        zone = ZoneInfo(zone_name) if zone_name else None
+                        zone = configured_timezone("TASKSCOUT_TIMEZONE", "TZ")
                         changes["wait"] = initial_iteration_wait(before["due"], value, zone)
                 if not fields(before, changes):
                     write(task_uuid, "modify", *(f"{key}:{value}" for key, value in changes.items())).check_returncode()
                 row = record(task_uuid)
                 if not fields(row, changes) or not _verify_preserved(before, row, *changes):
                     raise ValueError("Could not verify the recurrence change and preserved task details.")
-            rule_zone = os.environ.get("TASKSCOUT_TIMEZONE")
-            display_rule = display_iteration_rule(args.iter, ZoneInfo(rule_zone) if rule_zone else None) if not change_type else None
+            display_rule = display_iteration_rule(args.iter, configured_timezone()) if not change_type else None
             setting = f"`{args.recurrence_type}` recurrence" if change_type else f"iteration rule `{display_rule}`"
             _print_row_confirmation(row, f'{task_title_in_prose(row["description"])} now uses {setting}.')
             return

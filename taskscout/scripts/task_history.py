@@ -16,9 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from zoneinfo import ZoneInfo
-
-from task_dates import parse_task_timestamp, resolve_history_window, week_start
+from task_dates import configured_timezone, parse_task_timestamp, resolve_history_window, week_start
 from task_reports import label, run_task, sync_before_report, task_filters
 
 
@@ -272,11 +270,10 @@ def main():
     parser.add_argument("--group", choices=("daily", "weekly"), default="daily")
     args = parser.parse_args()
     try:
-        zone_name = os.environ.get("TASKSCOUT_TIMEZONE")
-        zone = ZoneInfo(zone_name) if zone_name else None
+        zone = configured_timezone()
         today = datetime.now(zone).date()
-        if zone_name:
-            os.environ["TZ"] = zone_name
+        if zone is not None:
+            os.environ["TZ"] = zone.key
         weekly = args.group == "weekly"
         try:
             start, end = resolve_history_window(args.start, args.end, args.group, today)
