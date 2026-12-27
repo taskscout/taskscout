@@ -1008,9 +1008,11 @@ class ReportTests(unittest.TestCase):
         prereq_row = {"uuid": prereq_uuid, "description": "Prerequisite task"}
 
         def fake_export(executable, filters, *command):
+            if f"uuid:{prereq_uuid}" in filters:
+                open_calls.append((filters, command))
+                return [prereq_row]
             if command == (task_reports.OPEN_FILTER, "export"):
-                open_calls.append(command)
-                return [prereq_row, late_row, due_row]
+                raise AssertionError("unexpected full open export")
             if "+OVERDUE" in command:
                 return [late_row]
             return [late_row, due_row]
@@ -1019,16 +1021,18 @@ class ReportTests(unittest.TestCase):
             report = task_reports.deadline_report(
                 "task", [], ZoneInfo("America/Boise"), date(2026, 12, 26), 1,
             )
-        self.assertEqual(len(open_calls), 1)
+        self.assertEqual(open_calls, [
+            (["rc.context=none", task_reports.OPEN_FILTER, "(", f"uuid:{prereq_uuid}", ")"], ("export",)),
+        ])
         self.assertEqual(report["Overdue"]["tasks"][0]["blocked_by"], ["Prerequisite task"])
         self.assertEqual(report["Due today"][0]["blocked_by"], ["Prerequisite task"])
 
         open_calls.clear()
 
         def fake_export_with_pending_prereq(executable, filters, *command):
-            if command == (task_reports.OPEN_FILTER, "export"):
-                open_calls.append(command)
-                return [prereq_row, late_row, due_row]
+            if command == (task_reports.OPEN_FILTER, "export") or f"uuid:{prereq_uuid}" in filters:
+                open_calls.append((filters, command))
+                return [prereq_row]
             if "+OVERDUE" in command:
                 return [late_row]
             return [prereq_row, late_row, due_row]
@@ -1864,3 +1868,59 @@ class ReportTests(unittest.TestCase):
             ("+PENDING", "+READY", "export"),
         ])
         self.assertEqual(projects["count"], 2)
+
+    def test_agenda_scopes_and_reuses_dependency_title_lookups(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        import task_reports
+
+        ext_uuid = "11111111-1111-4111-8111-111111111111"
+        closed_uuid = "22222222-2222-4222-8222-222222222222"
+        late_uuid = "33333333-3333-4333-8333-333333333333"
+        due_uuid = "44444444-4444-4444-8444-444444444444"
+        late_row = {
+            "uuid": late_uuid,
+            "description": "Late task",
+            "status": "pending",
+            "due": "20261226T235959Z",
+            "depends": [ext_uuid, closed_uuid],
+        }
+        due_row = {
+            "uuid": due_uuid,
+            "description": "Due today task",
+            "status": "pending",
+            "due": "20261227T235959Z",
+            "depends": [late_uuid, ext_uuid, closed_uuid],
+        }
+        ext_row = {"uuid": ext_uuid, "description": "External prereq", "status": "pending"}
+        dep_lookups = []
+
+        def fake_agenda_export(executable, filters, *command):
+            if "rc.context=none" in filters and task_reports.OPEN_FILTER in filters:
+                dep_lookups.append(filters)
+                if command == ("export",) and "(" not in filters:
+                    raise AssertionError("unexpected full open export")
+                return [ext_row]
+            if "+OVERDUE" in command:
+                return [late_row]
+            if "+TODAY" in command:
+                return [due_row]
+            return []
+
+        args = SimpleNamespace(
+            project=None, tag=[], mode="agenda", no_sync=True, reports=None,
+            task_records=True, limit=3, waiting_for_tag=None, someday_tag=None,
+            wip_limit=None, filter=None, search="",
+        )
+        with (
+            mock.patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
+            mock.patch.object(task_reports, "export_rows", side_effect=fake_agenda_export),
+        ):
+            agenda = task_reports.read_reports("task", args)
+
+        self.assertEqual(dep_lookups, [[
+            "rc.context=none", task_reports.OPEN_FILTER, "(",
+            f"uuid:{ext_uuid}", "or", f"uuid:{closed_uuid}", ")",
+        ]])
+        self.assertEqual(agenda["Overdue"]["tasks"][0]["blocked_by"], ["External prereq"])
+        self.assertEqual(agenda["Due today"][0]["blocked_by"], ["Late task", "External prereq"])

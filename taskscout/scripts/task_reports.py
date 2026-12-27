@@ -288,6 +288,18 @@ def task_details(row, zone, dependencies, include_uuid=False, *, include_recurre
     return details
 
 
+def _seed_open_titles(open_titles_cache, rows):
+    """Record already-exported open task titles in an incremental dependency cache."""
+    if open_titles_cache is None or open_titles_cache.get("complete"):
+        return
+    cached = open_titles_cache.setdefault("titles", {})
+    checked = open_titles_cache.setdefault("checked", set())
+    for row in rows:
+        uid = row["uuid"]
+        cached[uid] = row["description"]
+        checked.add(uid)
+
+
 def dependency_titles(executable, rows, open_titles_cache=None, known_titles=None):
     needed = {
         dep for row in rows for dep in row.get("depends", ())
@@ -295,16 +307,23 @@ def dependency_titles(executable, rows, open_titles_cache=None, known_titles=Non
     }
     if not needed:
         return known_titles or {}
-    if open_titles_cache is not None and "titles" in open_titles_cache:
+    if open_titles_cache is not None and open_titles_cache.get("complete"):
         return open_titles_cache["titles"]
+    titles = dict(known_titles or {})
     if open_titles_cache is None:
-        titles = dict(known_titles or {})
         open_rows = export_by_uuids(executable, needed, OPEN_FILTER)
         titles.update({row["uuid"]: row["description"] for row in open_rows})
         return titles
-    open_rows = export_rows(executable, ["rc.context=none"], OPEN_FILTER, "export")
-    titles = {row["uuid"]: row["description"] for row in open_rows}
-    open_titles_cache["titles"] = titles
+    cached = open_titles_cache.setdefault("titles", {})
+    checked = open_titles_cache.setdefault("checked", set())
+    titles.update(cached)
+    missing = needed - titles.keys() - checked
+    if missing:
+        open_rows = export_by_uuids(executable, missing, OPEN_FILTER)
+        fetched = {row["uuid"]: row["description"] for row in open_rows}
+        cached.update(fetched)
+        checked.update(missing)
+        titles.update(fetched)
     return titles
 
 
@@ -431,7 +450,7 @@ def weekly_review(executable, filters, args, zone, today, choice):
         key=lambda row: (row.get("wait", ""), *task_sort_key(row)),
     )
     row_titles = {row["uuid"]: row["description"] for row in rows}
-    open_titles_cache = None if filters else {"titles": row_titles}
+    open_titles_cache = None if filters else {"titles": row_titles, "complete": True}
     dependencies = dependency_titles(
         executable, late + upcoming, open_titles_cache, known_titles=row_titles if filters else None,
     )
@@ -1497,6 +1516,7 @@ def read_reports(executable, args):
     compact = args.reports is None
     if compact:
         late = overdue_rows(executable, filters)
+        _seed_open_titles(open_titles_cache, late)
         seen.update(row["uuid"] for row in late)
         agenda["Overdue"] = overdue_summary(
             executable, late, zone, today, args.task_records, compact=True, open_titles_cache=open_titles_cache,
@@ -1519,11 +1539,11 @@ def read_reports(executable, args):
             rows.sort(key=lambda row: (row["start"], row["uuid"]))
         elif report in ("due", "scheduled"):
             rows.sort(key=task_sort_key)
-        dependencies = (
-            dependency_titles(executable, rows, open_titles_cache)
-            if args.task_records and report in ("due", "overdue")
-            else {}
-        )
+        if args.task_records and report in ("due", "overdue"):
+            _seed_open_titles(open_titles_cache, rows)
+            dependencies = dependency_titles(executable, rows, open_titles_cache)
+        else:
+            dependencies = {}
         titles = []
         for row in rows:
             if row["uuid"] not in seen:
