@@ -1937,15 +1937,24 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             {"uuid": "5", "description": "Swear off sugar"},
             {"uuid": "6", "description": "Pay St Luke’s"},
             {"uuid": "7", "description": "Be kind"},
+            {"uuid": "8", "description": "Think through renewal"},
+            {"uuid": "9", "description": "Repay Alex"},
+            {"uuid": "10", "description": "Undo rule change"},
+            {"uuid": "11", "description": "Ice ankle"},
         ]
         for query, expected in (
             ("already played", ["Play chess"]),
             ("we've just paid", ["Pay St Luke’s"]),
             ("I've tied my shoes", ["Tie shoes"]),
+            ("tying my shoes", ["Tie shoes"]),
             ("mown lawn", ["Mow lawn"]),
             ("wove the basket", ["Weave basket"]),
             ("swore off sugar", ["Swear off sugar"]),
             ("be", ["Be kind"]),
+            ("thought through renewal", ["Think through renewal"]),
+            ("repaid Alex", ["Repay Alex"]),
+            ("undid rule change", ["Undo rule change"]),
+            ("icing ankle", ["Ice ankle"]),
         ):
             self.assertEqual([t["description"] for t in FIND.match_tasks(tasks, query)], expected, query)
 
@@ -2161,6 +2170,26 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(
             bounded_done["reply_to_user"],
             "Completed *Open door*. Series complete (no further occurrences).",
+        )
+
+        with patch.object(
+            MCP, "run",
+            return_value={
+                "status": "ok",
+                "task": {
+                    "uuid": str(UUID(int=1)),
+                    "description": "Review plan",
+                    "next_occurrence": {"uuid": str(UUID(int=2)), "scheduled": "2026-12-29"},
+                },
+                "reply_to_user": "Completed *Review plan*.",
+                "reply_to_user_bullet": "- Completed *Review plan*.",
+                "project_definition_prompt": None,
+            },
+        ):
+            scheduled_done = MCP.complete_task(UUID(int=1))
+        self.assertEqual(
+            scheduled_done["reply_to_user"],
+            "Completed *Review plan*. Next occurrence scheduled for 2026-12-29.",
         )
 
     def test_shared_timestamp_parsing_and_wip_helpers(self):

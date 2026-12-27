@@ -1229,6 +1229,8 @@ def complete_task(
                 suffix = f" Next occurrence due {due_text}."
             elif wait := next_occ.get("wait"):
                 suffix = f" Next occurrence deferred until {wait}."
+            elif scheduled := next_occ.get("scheduled"):
+                suffix = f" Next occurrence scheduled for {scheduled}."
             else:
                 suffix = " Next occurrence scheduled."
         elif task.get("series_ended"):
