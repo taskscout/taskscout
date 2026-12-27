@@ -2488,7 +2488,10 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             bad_weekly_someday = MCP.weekly_review(someday_tag="bad tag")
             bad_query_filter = MCP.query(filter="rc.hooks=off")
             bad_query_quote = MCP.query(filter='project:"unclosed')
+            bad_query_unclosed_paren = MCP.query(filter="( +PENDING")
+            bad_query_empty_paren = MCP.query(filter="( )")
             bad_labels_filter = MCP.list_labels(filter="bareword")
+            bad_labels_unmatched_paren = MCP.list_labels(filter="+PENDING )")
             empty_find_open = MCP.find_open("---")
             empty_find_closed = MCP.find_closed("   ", "completed")
             punct_inspect = MCP.inspect_task(title="---")
@@ -2571,7 +2574,10 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn("Unsupported filter term", bad_query_filter["message"])
         self.assertEqual(bad_query_filter["reply_to_user"], "TaskScout couldn't generate the report.")
         self.assertIn("Unclosed quote", bad_query_quote["message"])
+        self.assertIn("Unclosed '('", bad_query_unclosed_paren["message"])
+        self.assertIn("Empty parentheses", bad_query_empty_paren["message"])
         self.assertIn("Unsupported filter term", bad_labels_filter["message"])
+        self.assertIn("Unmatched ')'", bad_labels_unmatched_paren["message"])
         self.assertIn("word or number", empty_find_open["message"])
         self.assertIn("word or number", empty_find_closed["message"])
         self.assertIn("word or number", punct_inspect["message"])
@@ -3480,9 +3486,24 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             corrupt_snooze = MCP.snooze_project_metadata("home", days=5)
             corrupt_pending = MCP.pending_project_metadata()
             corrupt_tag = MCP.save_tag_meaning("home", "Household tasks", inferred=False)
-        for response in (corrupt_delete, corrupt_snooze, corrupt_pending, corrupt_tag):
+            corrupt_alias = MCP.remember_lookup_alias("Buy stamps", "pick up stamps")
+        for response in (corrupt_delete, corrupt_snooze, corrupt_pending, corrupt_tag, corrupt_alias):
             self.assertEqual(response["status"], "error")
             self.assertIn("Could not read the private label glossary", response["message"])
+
+        labels_file.write_text(
+            json.dumps({"lookup_aliases": {"buy stamps": ["get stamps"]}, "projects": {}}),
+            encoding="utf-8",
+        )
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+        ):
+            existing_alias = MCP.remember_lookup_alias("Buy stamps", "get stamps")
+            conflict_alias = MCP.remember_lookup_alias("Mail card", "get stamps")
+        self.assertEqual(existing_alias, {"status": "ok", "alias": {"saved": False, "canonical": "buy stamps", "alias": "get stamps"}})
+        self.assertEqual(conflict_alias["status"], "error")
+        self.assertIn("different action", conflict_alias["message"])
 
         import task_reports as REPORTS
         filtered = REPORTS.filter_rows_by_search(

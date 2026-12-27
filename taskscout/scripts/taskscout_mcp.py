@@ -19,8 +19,8 @@ from pydantic import Field, PositiveInt
 
 from lookup_aliases import (
     glossary_path, has_complete_metadata, is_clear_value, label_filter, project_prompt_suppressed,
-    read_glossary, validate_label_name, validate_project_metadata_fields, validate_project_name,
-    validate_tag_name, validate_tag_updates, words,
+    read_glossary, resolve_alias, validate_label_name, validate_project_metadata_fields,
+    validate_project_name, validate_tag_name, validate_tag_updates, words,
 )
 from project_metadata import merged_project_metadata
 from task_dates import (
@@ -1349,6 +1349,15 @@ def remember_lookup_alias(canonical: str, alias: str) -> dict:
     target, source = words(canonical), words(alias)
     if not target or not source or source == target:
         return _error_response("Provide two distinct action phrases.")
+    glossary, glossary_error = _read_glossary_or_error()
+    if glossary_error is not None:
+        return glossary_error
+    try:
+        target, source, already_saved = resolve_alias(glossary, canonical, alias)
+    except ValueError as error:
+        return _error_response(str(error))
+    if already_saved:
+        return {"status": "ok", "alias": {"saved": False, "canonical": " ".join(target), "alias": " ".join(source)}}
     return run(SCRIPTS / "lookup_aliases.py", "--", canonical, alias, key="alias", expected=dict)
 
 

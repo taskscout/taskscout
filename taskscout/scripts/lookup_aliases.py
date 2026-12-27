@@ -179,8 +179,18 @@ def label_filter(expression):
     if not tokens:
         raise ValueError("Provide a Taskwarrior filter, such as +PENDING or +COMPLETED end.after:sow.")
     normalized = []
+    depth = 0
     for token in tokens:
-        if token in {"(", ")"}:
+        if token == "(":
+            depth += 1
+            normalized.append(token)
+            continue
+        if token == ")":
+            if depth == 0:
+                raise ValueError("Unmatched ')' in Taskwarrior filter.")
+            if normalized and normalized[-1] == "(":
+                raise ValueError("Empty parentheses in Taskwarrior filter.")
+            depth -= 1
             normalized.append(token)
             continue
         if token.lower() in {"and", "or", "xor"}:
@@ -195,6 +205,8 @@ def label_filter(expression):
             normalized.append(token)
             continue
         raise ValueError(f"Unsupported filter term {token!r}. Use tags or field:value filters.")
+    if depth:
+        raise ValueError("Unclosed '(' in Taskwarrior filter.")
     return normalized
 
 
@@ -269,17 +281,23 @@ def edit_glossary():
             Path(staged.name).unlink(missing_ok=True)
 
 
-def remember(canonical, alias):
+def resolve_alias(glossary, canonical, alias):
+    """Validate and resolve a lookup alias pair against glossary."""
     target, source = words(canonical), words(alias)
     if not target or not source or source == target:
         raise ValueError("Provide two distinct action phrases.")
+    aliases = alias_map(glossary)
+    target = aliases.get(target, target)
+    previous = aliases.get(source)
+    if previous is not None and previous != target:
+        raise ValueError("That alias already points to a different action.")
+    return target, source, previous == target
+
+
+def remember(canonical, alias):
     with edit_glossary() as glossary:
-        aliases = alias_map(glossary)
-        target = aliases.get(target, target)
-        previous = aliases.get(source)
-        if previous is not None and previous != target:
-            raise ValueError("That alias already points to a different action.")
-        if previous == target:
+        target, source, already_saved = resolve_alias(glossary, canonical, alias)
+        if already_saved:
             return {"saved": False, "canonical": " ".join(target), "alias": " ".join(source)}
         groups = glossary.setdefault("lookup_aliases", {})
         variants = groups.setdefault(" ".join(target), [])
