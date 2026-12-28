@@ -271,7 +271,6 @@ def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimit
     return rendered_report("next", "--limit", str(limit), *_wip_args(wip_limit), include_details=include_details)
 
 
-@mcp.tool()
 def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
     """Save the user's chosen advisory WIP limit (positive int or 'unlimited') across chats."""
     if error := _validate_wip_limit(limit):
@@ -402,7 +401,6 @@ def _validate_closeout_glossary(name: str, event: str, *, snooze: bool = False) 
     return None
 
 
-@mcp.tool()
 def confirm_project_closeout(name: str, event: str) -> dict:
     """Record the user's confirmation that a reported finite project reached its finish condition."""
     cleaned_name, cleaned_event, error = _validate_closeout_args(name, event)
@@ -448,7 +446,6 @@ def _validate_scope_args(
     return cleaned_project, cleaned_tags, None
 
 
-@mcp.tool()
 def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = None,
                             until_date: str | None = None) -> dict:
     """On user request, snooze this closeout for seven days, a number of days, or until YYYY-MM-DD."""
@@ -468,7 +465,6 @@ def snooze_project_closeout(name: str, event: str, days: PositiveInt | None = No
                key="closeout", expected=dict)
 
 
-@mcp.tool()
 def pending_project_metadata(review: bool = False) -> dict:
     """After sync, find one project to define, or up to three for an explicit definition review."""
     _, glossary_error = _read_glossary_or_error()
@@ -478,7 +474,6 @@ def pending_project_metadata(review: bool = False) -> dict:
     return run(PROJECT_METADATA, "pending", *args, key="definitions", expected=dict)
 
 
-@mcp.tool()
 def save_project_metadata(
     name: Annotated[str, Field(min_length=1, description="Exact full project name.")],
     meaning: Annotated[str | None, Field(description="Plain-language scope or purpose of the project.")] = None,
@@ -519,7 +514,6 @@ def save_project_metadata(
     )
 
 
-@mcp.tool()
 def delete_project_metadata(
     name: Annotated[str, Field(min_length=1, description="Exact unused project name to remove.")],
 ) -> dict:
@@ -533,7 +527,6 @@ def delete_project_metadata(
     return _run_with_reply(PROJECT_METADATA, "delete", "--", cleaned_name, key="definition")
 
 
-@mcp.tool()
 def snooze_project_metadata(name: str, days: PositiveInt = 7) -> dict:
     """Defer a definition prompt for the user-requested interval."""
     cleaned_name, error = validate_project_name(name)
@@ -744,7 +737,6 @@ def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str 
     )
 
 
-@mcp.tool()
 def save_tag_meaning(
     name: Annotated[str, Field(min_length=1, description="Exact tag name (without '+').")],
     meaning: Annotated[str, Field(min_length=1, description="Concise plain-language meaning of the tag.")],
@@ -1463,7 +1455,6 @@ def reopen_task(uuid: UUID, expected_title: str, from_status: Literal["completed
     return _title_checked_write("reopen", uuid, expected_title, "--from-status", from_status)
 
 
-@mcp.tool(name="save_alias")
 def remember_lookup_alias(canonical: str, alias: str) -> dict:
     """Save equivalent action phrases in the private glossary only after the user explicitly approves the alias."""
     target, source = words(canonical), words(alias)
