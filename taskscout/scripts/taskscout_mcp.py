@@ -213,7 +213,6 @@ def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, in
     return rendered_report("agenda", *args, include_details=include_details)
 
 
-@mcp.tool()
 def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0, include_details: IncludeDetails = False) -> dict:
     """Due today (0) or soon (e.g. 7) with a rotating overdue sample. Use overdue for all overdue tasks."""
     if error := _validate_int_arg(days_ahead, "days_ahead", minimum=0, maximum=365, include_reply=True):
@@ -221,7 +220,6 @@ def deadlines(days_ahead: Annotated[int, Field(ge=0, le=365)] = 0, include_detai
     return rendered_report("deadlines", "--days", str(days_ahead), include_details=include_details)
 
 
-@mcp.tool()
 def overdue(include_due_today: bool = False, include_details: IncludeDetails = False) -> dict:
     """All overdue tasks, oldest deadline first. Set include_due_today=true for due today and overdue."""
     reports = ["overdue", "due"] if include_due_today else ["overdue"]
@@ -260,7 +258,6 @@ def _wip_args(wip_limit: PositiveInt | Literal["unlimited"] | None) -> list[str]
     return ["--wip-limit", str(wip_limit)] if wip_limit is not None else []
 
 
-@mcp.tool(name="next")
 def next_tasks(limit: PositiveInt = 5, wip_limit: PositiveInt | Literal["unlimited"] | None = None,
                include_details: IncludeDetails = False) -> dict:
     """Available next actions with overdue count and WIP status. Pass wip_limit only for a one-off override."""
@@ -284,7 +281,6 @@ def set_wip_limit(limit: PositiveInt | Literal["unlimited"]) -> dict:
     )
 
 
-@mcp.tool(name="in_progress")
 def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None,
                  include_details: IncludeDetails = False) -> dict:
     """For 'What should I finish?', list started tasks, age, blockers, and suggested action."""
@@ -293,7 +289,6 @@ def finish_tasks(wip_limit: PositiveInt | Literal["unlimited"] | None = None,
     return rendered_report("finish", *_wip_args(wip_limit), include_details=include_details)
 
 
-@mcp.tool(name="review")
 def weekly_review(waiting_for_tag: str | None = None, someday_tag: str | None = None,
                   include_details: IncludeDetails = False) -> dict:
     """Weekly review (deadlines, deferred, next-action gaps, finite closeouts). Pass waiting/someday tags when known."""
@@ -568,7 +563,6 @@ def query(
     return rendered_report("query", *args, include_details=include_details)
 
 
-@mcp.tool()
 def recent(
     days: Annotated[int, Field(ge=1, le=365)] = 7,
     project: str = "",
@@ -720,7 +714,6 @@ def hygiene(
     return rendered_report("hygiene", *args, include_details=include_details)
 
 
-@mcp.tool()
 def list_labels(kind: Literal["both", "projects", "tags"] = "both", filter: str = "+PENDING") -> dict:
     """List project/tag names (use query for tasks) matching a Taskwarrior filter (default +PENDING; e.g. +COMPLETED end.after:sow, or "" / -DELETED for all non-deleted). Works regardless of auto-labeling."""
     if error := _validate_choice(kind, ("both", "projects", "tags"), "kind", include_reply=True):
@@ -962,7 +955,6 @@ def _build_add_args(
     return args, None
 
 
-@mcp.tool(name="add")
 def add_undated(
     title: AddTitle,
     no_auto_labels: bool = False,
@@ -986,7 +978,6 @@ def add_undated(
     return run(WRITE, "add", *args, "--", cleaned_title, key="task", expected=dict)
 
 
-@mcp.tool()
 def ensure_rolling_reminder(
     title: str,
     iter: IterationRule,
@@ -1019,7 +1010,6 @@ RECENT_EVENT_CHOICES = ("completed", "started", "added", "updated", "deleted")
 CLOSED_STATUS_CHOICES = ("completed", "deleted")
 
 
-@mcp.tool()
 def ensure_recurring_reminder(
     title: str,
     iter: IterationRule,
@@ -1094,7 +1084,6 @@ def ensure_recurring_reminder(
     return response
 
 
-@mcp.tool()
 def change_recurrence_type(
     uuid: UUID, expected_title: str, recurrence_type: Literal["chained", "fixed", "fixed+"],
 ) -> dict:
@@ -1104,7 +1093,6 @@ def change_recurrence_type(
     return _title_checked_write("change-recurrence-type", uuid, expected_title, recurrence_type)
 
 
-@mcp.tool()
 def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationRule) -> dict:
     """Replace an existing series's native iter rule (setting, extending, or removing bounds; retains interval/bounds unless changed). Uses verified current UUID and exact title; classic conversion may return a new UUID."""
     cleaned_expected, error = _require_expected_title(expected_title)
@@ -1121,7 +1109,6 @@ def change_recurrence_interval(uuid: UUID, expected_title: str, iter: IterationR
     return _title_checked_write("change-recurrence-interval", uuid, cleaned_expected, f"--iter={rule}")
 
 
-@mcp.tool()
 def add_with_details(
     title: AddTitle,
     deadline_date: Annotated[str, Field(description="Due date (named weekday verbatim); omit unless a deadline is stated.")] = "",
@@ -1163,7 +1150,6 @@ def add_with_details(
     return run(WRITE, "add", *tz_args, *common_args, "--", cleaned_title, key="task", expected=dict)
 
 
-@mcp.tool()
 def update_timing(
     uuid: UUID,
     expected_title: str,
@@ -1205,7 +1191,6 @@ def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
     return _title_checked_write("modify", uuid, expected_title, *args)
 
 
-@mcp.tool()
 def update_project(
     uuid: UUID,
     expected_title: str,
@@ -1231,7 +1216,6 @@ def update_project(
     return _modify_task(uuid, expected_title, f"--project={value}")
 
 
-@mcp.tool()
 def update_priority(
     uuid: UUID,
     expected_title: str,
@@ -1244,7 +1228,6 @@ def update_priority(
     return _modify_task(uuid, expected_title, f"--priority={cleaned_priority}")
 
 
-@mcp.tool()
 def update_tags(
     uuid: UUID, expected_title: str,
     add_tags: Annotated[list[str] | None, Field(description="Tags to add (no '+').")] = None,
@@ -1306,7 +1289,6 @@ def _lookup_tasks(title: str, *extra_args: str, ambiguous_message: str) -> dict:
     return result
 
 
-@mcp.tool()
 def find_open(title: str) -> dict:
     """Look up an open task (including active recurring occurrences) to get its UUID and fields before writing. For questions about one task use inspect; for topic lists use query. Verify action and dates before acting; ask if ambiguous; a missing match never triggers add."""
     return _lookup_tasks(
@@ -1315,7 +1297,6 @@ def find_open(title: str) -> dict:
     )
 
 
-@mcp.tool(name="rename")
 def rename_task(uuid: UUID, title: str) -> dict:
     """Rename an open task by its verified UUID, then sync and verify the new title."""
     cleaned_title, error = _validate_title(title)
@@ -1330,19 +1311,16 @@ def _dependency_write(operation: str, uuid: UUID, prerequisite_uuid: UUID) -> di
     return run(WRITE, operation, str(uuid), str(prerequisite_uuid), key="task", expected=dict)
 
 
-@mcp.tool()
 def link_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
     """Make an existing open task wait on prerequisite_uuid (verified UUIDs; preserves existing links). Link only when one clearly requires the other."""
     return _dependency_write("link-dependency", uuid, prerequisite_uuid)
 
 
-@mcp.tool()
 def unlink_dependency(uuid: UUID, prerequisite_uuid: UUID) -> dict:
     """Remove a prerequisite link from an open task while preserving any other dependencies. Use verified UUIDs."""
     return _dependency_write("unlink-dependency", uuid, prerequisite_uuid)
 
 
-@mcp.tool(name="complete")
 def complete_task(
     uuid: UUID,
     completed_date: Annotated[
@@ -1439,7 +1417,6 @@ def delete_task(uuid: UUID | None = None, expected_title: str = "", targets: lis
     return _title_checked_write("delete", uuid, expected_title)
 
 
-@mcp.tool()
 def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
     """Look up a completed or deleted task only when undoing that change (use find_open for new completion reports); ask if multiple matches remain."""
     if error := _validate_choice(status, CLOSED_STATUS_CHOICES, "status"):
@@ -1447,7 +1424,6 @@ def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
     return _lookup_tasks(title, "--status", status, ambiguous_message="Use the action and closed date (`end`) to narrow the lookup. Ask if the intended record remains unclear.")
 
 
-@mcp.tool(name="reopen")
 def reopen_task(uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed") -> dict:
     """Undo completion or deletion (from_status='deleted') of an ordinary task. Inspect series before reversing recurring tasks."""
     if error := _validate_choice(from_status, CLOSED_STATUS_CHOICES, "from_status"):
