@@ -202,8 +202,24 @@ def _validate_choice(
 
 
 @mcp.tool()
-def agenda(full_section: Literal["scheduled", "active"] | bool | None = None, include_details: IncludeDetails = False) -> dict:
-    """General agenda; call once without arguments. If nonempty, end with one short question after '---' offering substantive help doing one listed task (not status changes), without alternatives. Pass 'scheduled' or 'active' only for full sections; use overdue for all overdue tasks."""
+def agenda(
+    full_section: Literal["scheduled", "active"] | bool | None = None,
+    include_details: IncludeDetails = False,
+    section: Literal["", "deadlines", "overdue", "next", "in_progress"] = "",
+    days_ahead: Annotated[int, Field(ge=0, le=365)] = 0,
+    include_due_today: bool = False,
+    limit: PositiveInt = 5,
+    wip_limit: PositiveInt | Literal["unlimited"] | None = None,
+) -> dict:
+    """General agenda, or focused view via section ('deadlines', 'overdue', 'next', 'in_progress'). Call once without arguments for the daily overview; if nonempty, end with one short question after '---' offering substantive help doing one listed task."""
+    if section == "deadlines":
+        return deadlines(days_ahead=days_ahead, include_details=include_details)
+    if section == "overdue":
+        return overdue(include_due_today=include_due_today, include_details=include_details)
+    if section == "next":
+        return next_tasks(limit=limit, wip_limit=wip_limit, include_details=include_details)
+    if section == "in_progress":
+        return finish_tasks(wip_limit=wip_limit, include_details=include_details)
     if isinstance(full_section, str):
         if error := _validate_choice(full_section, ("scheduled", "active"), "full_section", include_reply=True):
             return error
@@ -550,8 +566,23 @@ def query(
     limit: PositiveInt = 20,
     include_details: IncludeDetails = False,
     search: SearchText = "",
+    status: Literal["", "open", "completed", "deleted"] = "",
+    kind: Literal["", "both", "projects", "tags"] = "",
+    title: str = "",
+    days: Annotated[int, Field(ge=1, le=365)] = 7,
+    start_date: str = "",
+    end_date: str = "",
+    event: Literal["", "completed", "started", "added", "updated", "deleted"] = "",
 ) -> dict:
-    """List tasks matching a Taskwarrior filter (e.g. project:home, +fun, +WAITING, +BLOCKED, +ANNOTATED, iter.any: or recur.any:, project:, priority:H, status:completed) and/or search keywords. Defaults to open tasks by urgency; closed tasks sort newest first."""
+    """List tasks, labels (via kind), exact title lookups (via title/status), or recent activity (via event/start_date/end_date)."""
+    if kind:
+        return list_labels(kind=kind, filter=filter)
+    if title.strip():
+        if status in ("completed", "deleted"):
+            return find_closed(title=title, status=status)
+        return find_open(title=title)
+    if event or start_date.strip() or end_date.strip():
+        return recent(days=days, limit=limit, include_details=include_details, search=search, start_date=start_date, end_date=end_date, event=event)
     if error := _validate_int_arg(limit, "limit", include_reply=True):
         return error
     expression = "( +PENDING or +WAITING )" if not filter.strip() else filter
@@ -699,8 +730,14 @@ def hygiene(
     stale_days: Annotated[int, Field(ge=1, le=365)] = 30,
     limit: PositiveInt = 10,
     include_details: IncludeDetails = False,
+    mode: Literal["hygiene", "weekly"] = "hygiene",
+    waiting_for_tag: str | None = None,
+    someday_tag: str | None = None,
+    wip_limit: PositiveInt | Literal["unlimited"] | None = None,
 ) -> dict:
-    """Audit open tasks read-only: due soon without scheduled date, scheduled without deadline, unassigned (with project suggestions), stale, and exact duplicates."""
+    """Audit open tasks read-only (mode='hygiene'), or run a weekly review (mode='weekly')."""
+    if mode == "weekly":
+        return weekly_review(waiting_for_tag=waiting_for_tag, someday_tag=someday_tag, wip_limit=wip_limit, include_details=include_details)
     if error := _validate_int_arg(due_days, "due_days", minimum=0, maximum=90, include_reply=True):
         return error
     if error := _validate_int_arg(stale_days, "stale_days", maximum=365, include_reply=True):
