@@ -1177,24 +1177,16 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
     }
 
 
-HYGIENE_STOPWORDS = frozenset({
-    "about", "add", "after", "all", "also", "and", "any", "are", "before", "buy",
-    "call", "can", "change", "check", "clean", "clear", "complete", "could", "create",
-    "date", "day", "days", "delete", "done", "due", "each", "edit", "email", "end",
-    "every", "find", "finish", "fix", "for", "from", "get", "give", "have", "help",
-    "into", "item", "just", "keep", "last", "later", "list", "look", "make", "may",
-    "meet", "more", "most", "move", "need", "new", "next", "not", "note", "notes",
-    "now", "off", "old", "one", "only", "open", "order", "other", "our", "out",
-    "over", "pay", "plan", "put", "read", "ready", "remind", "reminder", "remove",
-    "renew", "repair", "reply", "report", "review", "run", "save", "schedule",
-    "scheduled", "see", "send", "set", "should", "some", "soon", "start", "still",
-    "stop", "take", "task", "tasks", "tell", "than", "that", "the", "their", "them",
-    "then", "there", "these", "they", "this", "those", "through", "time", "today",
-    "tomorrow", "too", "try", "turn", "under", "until", "update", "use", "very",
-    "wait", "waiting", "want", "was", "week", "weekly", "well", "were", "what",
-    "when", "where", "which", "while", "who", "will", "with", "work", "would",
-    "write", "year", "yet", "you", "your",
-})
+HYGIENE_STOPWORDS = frozenset(
+    "about add after all also and any are before buy call can change check clean clear complete could create "
+    "date day days delete done due each edit email end every find finish fix for from get give have help "
+    "into item just keep last later list look make may meet more most move need new next not note notes "
+    "now off old one only open order other our out over pay plan put read ready remind reminder remove "
+    "renew repair reply report review run save schedule scheduled see send set should some soon start still "
+    "stop take task tasks tell than that the their them then there these they this those through time today "
+    "tomorrow too try turn under until update use very wait waiting want was week weekly well were what "
+    "when where which while who will with work would write year yet you your".split()
+)
 
 
 def _suggestion_tokens(text, *, split_delims=False):
@@ -2069,8 +2061,7 @@ def main():
     parser.add_argument("--uuid", default=None, help="task UUID for inspect")
     parser.add_argument("--title", default="", help="task title or phrase for inspect")
     parser.add_argument("--include-closed", action="store_true", help="also search completed/deleted tasks in inspect")
-    parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both",
-                        help="which labels to list in the labels report")
+    parser.add_argument("--kind", choices=("both", "projects", "tags"), default="both", help="which labels to list in the labels report")
     parser.add_argument("--no-sync", action="store_true", help="use a deliberately local-only database")
     parser.add_argument("--project", type=label)
     parser.add_argument("--tag", type=label, action="append", default=[])
@@ -2079,22 +2070,15 @@ def main():
     parser.add_argument("--task-records", action="store_true", help="include UUIDs and task details in reports")
     parser.add_argument("--render-report", "--render-agenda", action="store_true", help="include ready-to-display Markdown and task references")
     parser.add_argument("--summary", action="store_true", help="include the overdue count with next actions")
-    parser.add_argument("--waiting-for-tag", type=label, default=os.environ.get("TASKSCOUT_WAITING_FOR_TAG"),
-                        help="existing tag for delegated follow-ups")
-    parser.add_argument("--someday-tag", type=label, default=os.environ.get("TASKSCOUT_SOMEDAY_TAG"),
-                        help="existing tag for Someday/Maybe")
-    parser.add_argument("--days", type=int, choices=range(366), default=None,
-                        metavar="0–365", help="days ahead for deadline/hygiene reports or back for recent activity")
-    parser.add_argument("--start-date", "--start", dest="start", type=date.fromisoformat,
-                        help="inclusive YYYY-MM-DD start date for recent activity")
-    parser.add_argument("--end-date", "--end", dest="end", type=date.fromisoformat,
-                        help="inclusive YYYY-MM-DD end date for recent activity")
-    parser.add_argument("--event", choices=RECENT_EVENTS, default="",
-                        help="filter recent activity to one event type")
+    parser.add_argument("--waiting-for-tag", type=label, default=os.environ.get("TASKSCOUT_WAITING_FOR_TAG"), help="existing tag for delegated follow-ups")
+    parser.add_argument("--someday-tag", type=label, default=os.environ.get("TASKSCOUT_SOMEDAY_TAG"), help="existing tag for Someday/Maybe")
+    parser.add_argument("--days", type=int, choices=range(366), default=None, metavar="0–365", help="days ahead for deadline/hygiene reports or back for recent activity")
+    parser.add_argument("--start-date", "--start", dest="start", type=date.fromisoformat, help="inclusive YYYY-MM-DD start date for recent activity")
+    parser.add_argument("--end-date", "--end", dest="end", type=date.fromisoformat, help="inclusive YYYY-MM-DD end date for recent activity")
+    parser.add_argument("--event", choices=RECENT_EVENTS, default="", help="filter recent activity to one event type")
     parser.add_argument("--stale-days", type=int, default=30, help="untouched days threshold for hygiene and projects")
     parser.add_argument("--flagged-only", action="store_true", help="include only projects with health flags in projects")
-    parser.add_argument("--wip-limit", type=wip_choice,
-                        help="positive work-in-progress limit or unlimited")
+    parser.add_argument("--wip-limit", type=wip_choice, help="positive work-in-progress limit or unlimited")
     args = parser.parse_args()
     include_details = args.task_records
     if args.render_report:
