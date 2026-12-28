@@ -3835,6 +3835,40 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertIn("must be one of:", err["message"])
         self.assertEqual(str(history_ctx.exception), "group must be one of: daily, weekly.")
 
+    def test_settings_tool_routes_actions_and_validates_upfront(self):
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP, "set_wip_limit", return_value={"status": "ok", "via": "wip"}) as mock_wip,
+            patch.object(MCP, "pending_project_metadata", return_value={"status": "ok", "via": "pending"}) as mock_pending,
+            patch.object(MCP, "save_project_metadata", return_value={"status": "ok", "via": "save_proj"}) as mock_save_proj,
+            patch.object(MCP, "delete_project_metadata", return_value={"status": "ok", "via": "del_proj"}) as mock_del_proj,
+            patch.object(MCP, "snooze_project_metadata", return_value={"status": "ok", "via": "snooze_proj"}) as mock_snooze_proj,
+            patch.object(MCP, "confirm_project_closeout", return_value={"status": "ok", "via": "confirm"}) as mock_confirm,
+            patch.object(MCP, "snooze_project_closeout", return_value={"status": "ok", "via": "snooze_close"}) as mock_snooze_close,
+            patch.object(MCP, "save_tag_meaning", return_value={"status": "ok", "via": "tag"}) as mock_tag,
+            patch.object(MCP, "remember_lookup_alias", return_value={"status": "ok", "via": "alias"}) as mock_alias,
+        ):
+            self.assertEqual(MCP.settings("bogus")["status"], "error")
+            self.assertEqual(MCP.settings("set_wip_limit")["status"], "error")
+            self.assertEqual(MCP.settings("set_wip_limit", limit=3)["via"], "wip")
+            self.assertEqual(MCP.settings("pending_project_metadata", review=True)["via"], "pending")
+            self.assertEqual(MCP.settings("save_project_metadata", name="home", meaning="Upkeep", intention="perpetual")["via"], "save_proj")
+            self.assertEqual(MCP.settings("delete_project_metadata", name="home")["via"], "del_proj")
+            self.assertEqual(MCP.settings("snooze_project_metadata", name="home", days=5)["via"], "snooze_proj")
+            self.assertEqual(MCP.settings("confirm_project_closeout", name="home", event="evt1")["via"], "confirm")
+            self.assertEqual(MCP.settings("snooze_project_closeout", name="home", event="evt1", days=3)["via"], "snooze_close")
+            self.assertEqual(MCP.settings("save_tag_meaning", name="errand", meaning="Out of house", inferred=True)["via"], "tag")
+            self.assertEqual(MCP.settings("save_alias", name="pay bill", value="settle bill")["via"], "alias")
+        mock_wip.assert_called_once_with(3)
+        mock_pending.assert_called_once_with(review=True)
+        mock_save_proj.assert_called_once_with(name="home", meaning="Upkeep", intention="perpetual", finish_condition="")
+        mock_del_proj.assert_called_once_with(name="home")
+        mock_snooze_proj.assert_called_once_with(name="home", days=5)
+        mock_confirm.assert_called_once_with(name="home", event="evt1")
+        mock_snooze_close.assert_called_once_with(name="home", event="evt1", days=3, until="")
+        mock_tag.assert_called_once_with(name="errand", meaning="Out of house", inferred=True)
+        mock_alias.assert_called_once_with(canonical="pay bill", alias="settle bill")
+
 
 
 

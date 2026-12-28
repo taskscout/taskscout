@@ -1426,5 +1426,67 @@ def remember_lookup_alias(canonical: str, alias: str) -> dict:
     return run(SCRIPTS / "lookup_aliases.py", "--", canonical, alias, key="alias", expected=dict)
 
 
+SETTINGS_ACTIONS = (
+    "set_wip_limit",
+    "pending_project_metadata",
+    "save_project_metadata",
+    "delete_project_metadata",
+    "snooze_project_metadata",
+    "confirm_project_closeout",
+    "snooze_project_closeout",
+    "save_tag_meaning",
+    "save_alias",
+)
+
+
+@mcp.tool()
+def settings(
+    action: Literal[
+        "set_wip_limit",
+        "pending_project_metadata",
+        "save_project_metadata",
+        "delete_project_metadata",
+        "snooze_project_metadata",
+        "confirm_project_closeout",
+        "snooze_project_closeout",
+        "save_tag_meaning",
+        "save_alias",
+    ],
+    name: str = "",
+    value: str = "",
+    meaning: str = "",
+    intention: Literal["", "finite", "perpetual"] = "",
+    finish_condition: str = "",
+    event: str = "",
+    days: PositiveInt | None = None,
+    until: str = "",
+    review: bool = False,
+    inferred: bool = False,
+    limit: PositiveInt | Literal["unlimited"] | None = None,
+) -> dict:
+    """Manage private TaskScout metadata, WIP limit, closeouts, tag meanings, and aliases (separate from read-only reports)."""
+    if error := _validate_choice(action, SETTINGS_ACTIONS, "action"):
+        return error
+    if action == "set_wip_limit":
+        if limit is None:
+            return _error_response("Provide limit (positive integer or 'unlimited').")
+        return set_wip_limit(limit)
+    if action == "pending_project_metadata":
+        return pending_project_metadata(review=review)
+    if action == "save_project_metadata":
+        return save_project_metadata(name=name, meaning=meaning, intention=intention, finish_condition=finish_condition)
+    if action == "delete_project_metadata":
+        return delete_project_metadata(name=name)
+    if action == "snooze_project_metadata":
+        return snooze_project_metadata(name=name, days=days if days is not None else 7)
+    if action == "confirm_project_closeout":
+        return confirm_project_closeout(name=name, event=event)
+    if action == "snooze_project_closeout":
+        return snooze_project_closeout(name=name, event=event, days=days, until=until)
+    if action == "save_tag_meaning":
+        return save_tag_meaning(name=name, meaning=meaning, inferred=inferred)
+    return remember_lookup_alias(canonical=name, alias=value)
+
+
 if __name__ == "__main__":
     mcp.run()
