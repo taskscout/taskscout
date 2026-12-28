@@ -32,8 +32,8 @@ def mcp_script_path(directory):
     return data / "taskscout" / "mcp" / "scripts" / "taskscout_mcp.py"
 
 
-TOOLS = ("agenda", "overdue", "deadlines", "next", "in_progress", "review", "add", "add_with_details", "update_timing", "find_open", "rename", "labels")
-REPORT_TOOLS = frozenset(("agenda", "overdue", "deadlines", "next", "in_progress", "review"))
+TOOLS = ("agenda", "query", "inspect_task", "projects", "dependencies", "hygiene", "history", "add", "modify", "start", "stop", "delete", "annotate", "denotate", "settings", "label_choices")
+REPORT_TOOLS = frozenset(("agenda", "query", "inspect_task", "projects", "dependencies", "hygiene", "history"))
 CASES = {
     "agenda": ("What’s on my agenda today?", [("due:today", "Pay water bill"), ("scheduled:today", "Pick up library books")]),
     "overdue": ("What tasks are due today or overdue?", [

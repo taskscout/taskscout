@@ -1560,15 +1560,38 @@ def modify_task(
     add_tags: list[str] | None = None,
     remove_tags: list[str] | None = None,
     clear_tags: bool = False,
+    due_date: str = "",
+    due_time: str = "",
+    scheduled_date: str = "",
+    scheduled_time: str = "",
+    wait_date: str = "",
+    wait_time: str = "",
+    add_prerequisite: UUID | None = None,
+    remove_prerequisite: UUID | None = None,
+    iter: str = "",
+    recurrence_type: Literal["", "chained", "fixed", "fixed+"] = "",
     completed: bool = False,
     completed_date: str = "",
     reopen_from: Literal["", "completed", "deleted"] = "",
 ) -> dict:
-    """Modify, rename, complete, or reopen a verified task."""
+    """Modify, reschedule, re-link, adjust recurrence, rename, complete, or reopen a verified task."""
     if completed:
         return complete_task(uuid=uuid, completed_date=completed_date)
     if reopen_from:
         return reopen_task(uuid=uuid, expected_title=expected_title, from_status=reopen_from)
+    if add_prerequisite is not None:
+        return link_dependency(uuid=uuid, prerequisite_uuid=add_prerequisite)
+    if remove_prerequisite is not None:
+        return unlink_dependency(uuid=uuid, prerequisite_uuid=remove_prerequisite)
+    if iter.strip():
+        return change_recurrence_interval(uuid=uuid, expected_title=expected_title, iter=iter)
+    if recurrence_type:
+        return change_recurrence_type(uuid=uuid, expected_title=expected_title, recurrence_type=recurrence_type)
+    if any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time)):
+        return update_timing(
+            uuid=uuid, expected_title=expected_title, due_date=due_date, due_time=due_time,
+            scheduled_date=scheduled_date, scheduled_time=scheduled_time, wait_date=wait_date, wait_time=wait_time,
+        )
     if title.strip():
         return rename_task(uuid=uuid, title=title)
     if project.strip():
@@ -1577,7 +1600,7 @@ def modify_task(
         return update_priority(uuid=uuid, expected_title=expected_title, priority=priority)
     if add_tags or remove_tags or clear_tags:
         return update_tags(uuid=uuid, expected_title=expected_title, add_tags=add_tags, remove_tags=remove_tags, clear_tags=clear_tags)
-    return _error_response("Provide a modification field (title, project, priority, tags, completed, or reopen_from).")
+    return _error_response("Provide a modification field (title, timing, project, priority, tags, dependency, recurrence, completed, or reopen_from).")
 
 
 if __name__ == "__main__":
