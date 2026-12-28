@@ -167,7 +167,10 @@ def taskscout_agent(script, global_rules=()):
         elif action.startswith("taskscout_"):
             permissions.append(rule.copy())
         else:
-            permissions.extend({**rule, "action": name} for name in names if fnmatchcase(name, action))
+            matched = [name for name in names if fnmatchcase(name, action)]
+            if not matched and fnmatchcase("taskscout_save_alias", action):
+                matched = ["taskscout_save_alias"]
+            permissions.extend({**rule, "action": name} for name in matched)
     # Preserve an explicit denial. Otherwise an alias always needs a user decision.
     alias_effect = next((rule["effect"] for rule in reversed(permissions)
                          if fnmatchcase("taskscout_save_alias", rule["action"])
