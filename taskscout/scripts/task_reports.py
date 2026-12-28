@@ -1834,28 +1834,19 @@ def render_recent(report, include_details=False):
         records[heading] = [compact_task(row, include_details) for row in rows]
         bullets = [task_bullet(row, meta=True, event=True) for row in rows]
         sections.append(section(heading, bullets))
-    if hidden := report["count"] - shown:
-        if sections:
-            sections[-1] += f"\n- ... and {hidden} more"
+    if (hidden := report["count"] - shown) and sections:
+        sections[-1] += f"\n- ... and {hidden} more"
     subject = f"{event_filter} tasks" if (event_filter := report.get("event")) else "task activity"
     if "start_date" in report and "end_date" in report:
         start_d, end_d = report["start_date"], report["end_date"]
-        empty = (
-            f"No {subject} on {start_d}." if start_d == end_d
-            else f"No {subject} between {start_d} and {end_d}."
-        )
+        empty = f"No {subject} on {start_d}." if start_d == end_d else f"No {subject} between {start_d} and {end_d}."
     else:
         empty = f"No recent {subject}."
-    result = {
-        "days": report["days"],
-        "count": report["count"],
-        "activity": records,
+    return {
+        "days": report["days"], "count": report["count"], "activity": records,
         "reply_to_user": report_text(sections, empty),
+        **{key: report[key] for key in ("start_date", "end_date", "event", "search") if key in report},
     }
-    for key in ("start_date", "end_date", "event", "search"):
-        if key in report:
-            result[key] = report[key]
-    return result
 
 
 def render_projects(report, include_details=False):
