@@ -3892,6 +3892,16 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(mock_mod.call_count, 2)
         mock_del.assert_called_once_with("delete", UUID(u1), "A")
 
+    def test_bulk_annotate_and_denotate_targets(self):
+        u1 = "11111111-2222-3333-4444-555555555551"
+        with patch.object(MCP, "_modify_note", return_value={"status": "ok", "reply_to_user_bullet": "- Noted."}) as mock_note:
+            self.assertEqual(MCP.annotate()["status"], "error")
+            res = MCP.annotate(note="ref 42", targets=[{"uuid": u1, "expected_title": "A"}])
+            self.assertEqual(res["status"], "ok")
+            res2 = MCP.denotate(note="ref 42", targets=[{"uuid": u1, "expected_title": "A"}])
+            self.assertEqual(res2["status"], "ok")
+        self.assertEqual(mock_note.call_count, 2)
+
 
 
 

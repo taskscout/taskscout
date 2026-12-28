@@ -1273,14 +1273,30 @@ def _modify_note(uuid: UUID, expected_title: str, flag: str, note: str, empty_me
 
 
 @mcp.tool()
-def annotate(uuid: UUID, expected_title: str, note: Annotated[str, Field(min_length=1, description="Note text to add.")]) -> dict:
-    """Add an annotation to one verified open task (idempotent; preserves existing notes/fields)."""
+def annotate(
+    uuid: UUID | None = None, expected_title: str = "",
+    note: Annotated[str, Field(min_length=1, description="Note text to add.")] = "",
+    targets: list[dict] | None = None,
+) -> dict:
+    """Add an annotation to one or more verified open tasks (idempotent; preserves existing notes/fields)."""
+    if targets is not None:
+        return _run_bulk_targets(lambda u, t: _modify_note(u, t, "--annotate", note, "Provide non-empty note text."), targets)
+    if uuid is None:
+        return _error_response("Provide uuid and expected_title, or targets.")
     return _modify_note(uuid, expected_title, "--annotate", note, "Provide non-empty note text.")
 
 
 @mcp.tool()
-def denotate(uuid: UUID, expected_title: str, note: Annotated[str, Field(min_length=1, description="Exact note text or unique substring to remove.")]) -> dict:
-    """Remove one matching annotation from a verified open task."""
+def denotate(
+    uuid: UUID | None = None, expected_title: str = "",
+    note: Annotated[str, Field(min_length=1, description="Exact note text or unique substring to remove.")] = "",
+    targets: list[dict] | None = None,
+) -> dict:
+    """Remove one matching annotation from one or more verified open tasks."""
+    if targets is not None:
+        return _run_bulk_targets(lambda u, t: _modify_note(u, t, "--denotate", note, "Provide non-empty note text to remove."), targets)
+    if uuid is None:
+        return _error_response("Provide uuid and expected_title, or targets.")
     return _modify_note(uuid, expected_title, "--denotate", note, "Provide non-empty note text to remove.")
 
 
