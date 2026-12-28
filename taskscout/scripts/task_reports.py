@@ -1889,18 +1889,13 @@ def render_projects(report, include_details=False):
             fields.append("missing metadata")
         bullets.append(f"- {inline_code(item['project'])} — " + " · ".join(fields))
         if scoped:
-            details = []
-            if meaning := item.get("meaning"):
-                details.append(markdown_text(meaning))
+            details = [markdown_text(item["meaning"])] if item.get("meaning") else []
             if intention := item.get("intention"):
-                if intention == "finite" and (finish := item.get("finish_condition")):
-                    details.append(f"finite (done when: {markdown_text(finish)})")
-                else:
-                    details.append(intention)
-            if earliest := item.get("earliest_entry"):
-                details.append(f"earliest task: {display_date(earliest, 'entry')}")
-            if first_obs := item.get("first_observed"):
-                details.append(f"first observed: {display_date(first_obs, 'entry')}")
+                finish = item.get("finish_condition")
+                details.append(f"finite (done when: {markdown_text(finish)})" if intention == "finite" and finish else intention)
+            for key, prefix in (("earliest_entry", "earliest task: "), ("first_observed", "first observed: ")):
+                if raw := item.get(key):
+                    details.append(f"{prefix}{display_date(raw, 'entry')}")
             if completed := item.get("completed_count"):
                 details.append(f"{completed} completed")
             if details:
