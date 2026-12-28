@@ -52,61 +52,22 @@ PROJECT_METADATA = SCRIPTS / "project_metadata.py"
 HISTORY = SCRIPTS / "task_history.py"
 ORDERED_CHARTS = os.environ.get("TASKSCOUT_SUMMARY_FIRST") == "1"
 pending_charts: dict[str, Path] = {}
-AddTitle = Annotated[
-    str,
-    Field(description=(
-        "Concise imperative title; omit unnecessary articles/synsemantic words without changing word order. "
-        "Preserve user-named/quoted titles, names, and meaningful wording; omit timing, framing, and purpose phrases naming a linked task."
-    )),
-]
-
-LabelNames = Annotated[
-    list[str],
-    Field(description="Exact name of at most one fitting project and any fitting tags; [] if none fit."),
-]
-
-ExplicitProject = Annotated[
-    str,
-    Field(description="User-requested project (define new projects via save_project_metadata first when auto-labeling is enabled); otherwise empty (use labels)."),
-]
-
-PriorityChoice = Annotated[
-    Literal["H", "M", "L", ""],
-    Field(description="Optional priority: H, M, or L."),
-]
-
-NoteText = Annotated[
-    str,
-    Field(description="Optional note (URL, ref ID, phone, or detail not suited to title)."),
-]
-
-WaitDate = Annotated[
-    str,
-    Field(description="Taskwarrior wait date (defers/hides until date or reminder); pass weekdays verbatim."),
-]
-
-LocalTime = Annotated[
-    str,
-    Field(description="Local 24-hour time (HH:MM or HH:MM:SS)."),
-]
-
-SearchText = Annotated[
-    str,
-    Field(description="Case-insensitive keywords across description, project, tags, and annotations."),
-]
-
-IncludeDetails = Annotated[
-    bool,
-    Field(description="Set true only when custom task metadata is needed."),
-]
-
-IterationRule = Annotated[
-    str,
-    Field(min_length=1, description=(
-        "Native Taskwarrior iter: ISO 8601 duration (P1D, P2W, P1M, PT12H) or bounded FREQ rule with inclusive UTC UNTIL "
-        "(e.g. FREQ=DAILY;UNTIL=20301231T235959Z; convert date-only cutoffs from 23:59:59 local time to UTC)."
-    )),
-]
+AddTitle = Annotated[str, Field(description=(
+    "Concise imperative title; omit unnecessary articles/synsemantic words without changing word order. "
+    "Preserve user-named/quoted titles, names, and meaningful wording; omit timing, framing, and purpose phrases naming a linked task."
+))]
+LabelNames = Annotated[list[str], Field(description="Exact name of at most one fitting project and any fitting tags; [] if none fit.")]
+ExplicitProject = Annotated[str, Field(description="User-requested project (define new projects via save_project_metadata first when auto-labeling is enabled); otherwise empty (use labels).")]
+PriorityChoice = Annotated[Literal["H", "M", "L", ""], Field(description="Optional priority: H, M, or L.")]
+NoteText = Annotated[str, Field(description="Optional note (URL, ref ID, phone, or detail not suited to title).")]
+WaitDate = Annotated[str, Field(description="Taskwarrior wait date (defers/hides until date or reminder); pass weekdays verbatim.")]
+LocalTime = Annotated[str, Field(description="Local 24-hour time (HH:MM or HH:MM:SS).")]
+SearchText = Annotated[str, Field(description="Case-insensitive keywords across description, project, tags, and annotations.")]
+IncludeDetails = Annotated[bool, Field(description="Set true only when custom task metadata is needed.")]
+IterationRule = Annotated[str, Field(min_length=1, description=(
+    "Native Taskwarrior iter: ISO 8601 duration (P1D, P2W, P1M, PT12H) or bounded FREQ rule with inclusive UTC UNTIL "
+    "(e.g. FREQ=DAILY;UNTIL=20301231T235959Z; convert date-only cutoffs from 23:59:59 local time to UTC)."
+))]
 
 
 def _needs_project_definition_check(project: str) -> bool:
