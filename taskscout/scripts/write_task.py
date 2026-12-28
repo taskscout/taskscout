@@ -37,15 +37,10 @@ def _task_detail(result, fallback="Taskwarrior command failed."):
 
 
 def task(*args, capture=False, input_data=None):
-    result = subprocess.run(
+    return subprocess.run(
         [TASK, "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        input=input_data,
-        timeout=30,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, input=input_data, timeout=30,
     )
-    return result
 
 
 def run_checked(*args, fallback="Taskwarrior command failed."):
@@ -56,8 +51,7 @@ def run_checked(*args, fallback="Taskwarrior command failed."):
 
 
 def export(*filters):
-    result = run_checked(*filters, "export", fallback="Taskwarrior export failed.")
-    return json.loads(result.stdout)
+    return json.loads(run_checked(*filters, "export", fallback="Taskwarrior export failed.").stdout)
 
 
 def _uuid_or_filter(uuids):
@@ -382,21 +376,16 @@ def main(stack):
     interval_options.add_argument("--repeat-days", type=int, help="Legacy recurrence interval in days")
     add.add_argument("--repeat-type", choices=("chained", "fixed", "fixed+"), default="chained")
     add.add_argument("--no-auto-labels", action="store_true", help="skip judgment-based labeling for this task")
-    add.add_argument("--labels", action="append", default=[], metavar="LABEL",
-                     help="judgment-selected project name or tag, repeatable")
+    add.add_argument("--labels", action="append", default=[], metavar="LABEL", help="judgment-selected project name or tag, repeatable")
     add.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
     update = commands.add_parser("modify")
     update.add_argument("uuid", type=UUID)
     update.add_argument("--title")
     update.add_argument("--expect-title")
-    update.add_argument("--add-tag", action="append", default=[], metavar="TAG",
-                        help="tag name to add (without '+'), repeatable")
-    update.add_argument("--remove-tag", action="append", default=[], metavar="TAG",
-                        help="tag name to remove (without '-'), repeatable")
-    update.add_argument("--clear-tags", action="store_true",
-                        help="remove all existing tags before applying any --add-tag")
-    update.add_argument("--stop", action="store_true",
-                        help="clear start time on a started task")
+    update.add_argument("--add-tag", action="append", default=[], metavar="TAG", help="tag name to add (without '+'), repeatable")
+    update.add_argument("--remove-tag", action="append", default=[], metavar="TAG", help="tag name to remove (without '-'), repeatable")
+    update.add_argument("--clear-tags", action="store_true", help="remove all existing tags before applying any --add-tag")
+    update.add_argument("--stop", action="store_true", help="clear start time on a started task")
     update.add_argument("--denotate", help="annotation text or unique substring to remove from the task")
     for command in (add, update):
         for field in ("due", "wait", "scheduled"):
