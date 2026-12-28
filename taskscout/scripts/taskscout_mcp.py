@@ -211,7 +211,7 @@ def agenda(
     limit: PositiveInt = 5,
     wip_limit: PositiveInt | Literal["unlimited"] | None = None,
 ) -> dict:
-    """General agenda, or focused view via section ('deadlines', 'overdue', 'next', 'in_progress'). Call once without arguments for the daily overview; if nonempty, end with one short question after '---' offering substantive help doing one listed task."""
+    """Read-only agenda (or focused view via section: 'deadlines', 'overdue', 'next', 'in_progress'). Call ONCE, do NOT call any write tools, copy reply_to_user verbatim, and if nonempty end with one short question after '---' offering help with one listed task."""
     if section == "deadlines":
         return deadlines(days_ahead=days_ahead, include_details=include_details)
     if section == "overdue":
