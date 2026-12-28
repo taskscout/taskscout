@@ -1510,5 +1510,75 @@ def settings(
     return remember_lookup_alias(canonical=name, alias=value)
 
 
+@mcp.tool(name="add")
+def add_task(
+    title: AddTitle = "",
+    due_date: str = "",
+    due_time: str = "",
+    scheduled_date: str = "",
+    scheduled_time: str = "",
+    wait_date: WaitDate = "",
+    wait_time: str = "",
+    iter: str = "",
+    recurrence_type: Literal["", "chained", "fixed", "fixed+"] = "",
+    no_auto_labels: bool = False,
+    labels: LabelNames | None = None,
+    project: ExplicitProject = "",
+    priority: PriorityChoice = "",
+    note: NoteText = "",
+    prerequisite_uuid: UUID | None = None,
+    start_now: bool = False,
+) -> dict:
+    """Add an ordinary, scheduled/deferred, or recurring task."""
+    if iter.strip():
+        return ensure_recurring_reminder(
+            title=title, iter=iter, recurrence_type=recurrence_type or "chained",
+            first_due_date=due_date, first_due_time=due_time, no_auto_labels=no_auto_labels,
+            labels=labels, project=project, reminder_date=wait_date, reminder_time=wait_time,
+            priority=priority, note=note,
+        )
+    if any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time)):
+        return add_with_details(
+            title=title, due_date=due_date, due_time=due_time, scheduled_date=scheduled_date,
+            scheduled_time=scheduled_time, wait_date=wait_date, wait_time=wait_time,
+            no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
+            note=note, prerequisite_uuid=prerequisite_uuid, start_now=start_now,
+        )
+    return add_undated(
+        title=title, no_auto_labels=no_auto_labels, labels=labels, project=project,
+        priority=priority, note=note, prerequisite_uuid=prerequisite_uuid, start_now=start_now,
+    )
+
+
+@mcp.tool(name="modify")
+def modify_task(
+    uuid: UUID,
+    expected_title: str = "",
+    title: str = "",
+    project: str = "",
+    priority: Literal["", "H", "M", "L", "clear"] = "",
+    add_tags: list[str] | None = None,
+    remove_tags: list[str] | None = None,
+    clear_tags: bool = False,
+    completed: bool = False,
+    completed_date: str = "",
+    reopen_from: Literal["", "completed", "deleted"] = "",
+) -> dict:
+    """Modify, rename, complete, or reopen a verified task."""
+    if completed:
+        return complete_task(uuid=uuid, completed_date=completed_date)
+    if reopen_from:
+        return reopen_task(uuid=uuid, expected_title=expected_title, from_status=reopen_from)
+    if title.strip():
+        return rename_task(uuid=uuid, title=title)
+    if project.strip():
+        return update_project(uuid=uuid, expected_title=expected_title, project=project)
+    if priority:
+        return update_priority(uuid=uuid, expected_title=expected_title, priority=priority)
+    if add_tags or remove_tags or clear_tags:
+        return update_tags(uuid=uuid, expected_title=expected_title, add_tags=add_tags, remove_tags=remove_tags, clear_tags=clear_tags)
+    return _error_response("Provide a modification field (title, project, priority, tags, completed, or reopen_from).")
+
+
 if __name__ == "__main__":
     mcp.run()
