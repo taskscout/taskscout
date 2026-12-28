@@ -2037,11 +2037,10 @@ def render_dependencies(report, include_details=False):
             lines.append(f"- Unlocks ({task['total_unlocks']} total, {len(unlocks)} direct): " + _format_titles(unlocks[:5]) + suffix)
         for cyc in report.get("cycles", ()):
             lines.append(f"- Cycle: {_format_cycle(cyc)}")
-        for item in report.get("dangling", ()):
-            lines.append(
-                f"- Dangling link on *{markdown_text(item['task_description'])}*: "
-                f"{_dangling_target(item)} ({item['reason']})"
-            )
+        lines.extend(
+            f"- Dangling link on *{markdown_text(item['task_description'])}*: {_dangling_target(item)} ({item['reason']})"
+            for item in report.get("dangling", ())
+        )
         if len(lines) == 3 and not report.get("cycles") and not report.get("dangling"):
             lines.append("- No open prerequisites, dependents, cycles, or dangling links.")
         return {
@@ -2058,11 +2057,8 @@ def render_dependencies(report, include_details=False):
         for item in blockers:
             note = {"ready": "ready", "waiting": "waiting", "blocked": "blocked",
                     "in_cycle": "in cycle", "cycle_blocked": "blocked by cycle"}[item["readiness"]]
-            head = f"*{markdown_text(item['description'])}*"
-            if project := item.get("project"):
-                head += f" ({inline_code(project)}, {note})"
-            else:
-                head += f" ({note})"
+            context = f"{inline_code(project)}, {note}" if (project := item.get("project")) else note
+            head = f"*{markdown_text(item['description'])}* ({context})"
             children = ", ".join(f"*{markdown_text(c['description'])}*" for c in item["direct_unlocks"])
             if item["direct_unlocks_count"] > len(item["direct_unlocks"]):
                 children += f", +{item['direct_unlocks_count'] - len(item['direct_unlocks'])} more"
@@ -2077,11 +2073,10 @@ def render_dependencies(report, include_details=False):
             cyc_bullets.append(f"- {blocked_count} open {'task cannot' if blocked_count == 1 else 'tasks cannot'} become actionable until cycles are broken")
         sections.append(section("Dependency cycles", cyc_bullets))
     if dangling := report["dangling"]:
-        dang_bullets = [
+        sections.append(section("Dangling links", [
             f"- *{markdown_text(item['task_description'])}* — {_dangling_target(item)} ({item['reason']})"
             for item in dangling
-        ]
-        sections.append(section("Dangling links", dang_bullets))
+        ]))
     scope_note = f" in {inline_code(report['project'])}" if report.get("project") else ""
     empty = f"No open dependencies, cycles, or dangling links{scope_note}."
     return {
