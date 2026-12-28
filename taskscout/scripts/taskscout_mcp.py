@@ -1374,21 +1374,60 @@ def complete_task(
     return response
 
 
+def _run_bulk_targets(action, targets: list[dict]) -> dict:
+    """Apply a title-checked write action to one or more {uuid, expected_title} targets."""
+    if not targets:
+        return _error_response("Provide at least one target with uuid and expected_title.")
+    results, bullets, errors = [], [], 0
+    for item in targets:
+        raw_uuid, expected = item.get("uuid"), item.get("expected_title", "")
+        try:
+            task_uuid = raw_uuid if isinstance(raw_uuid, UUID) else UUID(str(raw_uuid))
+        except (TypeError, ValueError):
+            res = _error_response(f"Invalid target UUID: {raw_uuid!r}.")
+        else:
+            res = action(task_uuid, str(expected))
+        results.append(res)
+        if res.get("status") != "ok":
+            errors += 1
+        bullet = res.get("reply_to_user_bullet") or f"- {res.get('reply_to_user') or res.get('message', 'Error.')}"
+        bullets.append(bullet)
+    return {
+        "status": "error" if errors == len(results) else ("partial" if errors else "ok"),
+        "count": len(results),
+        "error_count": errors,
+        "results": results,
+        "reply_to_user": "\n".join(bullets),
+    }
+
+
 @mcp.tool(name="start")
-def start_task(uuid: UUID, expected_title: str) -> dict:
-    """Mark a verified open task as started (in progress); preserves an existing start timestamp."""
+def start_task(uuid: UUID | None = None, expected_title: str = "", targets: list[dict] | None = None) -> dict:
+    """Mark one or more verified open tasks as started (in progress); preserves an existing start timestamp."""
+    if targets is not None:
+        return _run_bulk_targets(lambda u, t: _modify_task(u, t, "--start"), targets)
+    if uuid is None:
+        return _error_response("Provide uuid and expected_title, or targets.")
     return _modify_task(uuid, expected_title, "--start")
 
 
 @mcp.tool(name="stop")
-def stop_task(uuid: UUID, expected_title: str) -> dict:
-    """Clear the start timestamp on a verified open task (remove from in-progress)."""
+def stop_task(uuid: UUID | None = None, expected_title: str = "", targets: list[dict] | None = None) -> dict:
+    """Clear the start timestamp on one or more verified open tasks (remove from in-progress)."""
+    if targets is not None:
+        return _run_bulk_targets(lambda u, t: _modify_task(u, t, "--stop"), targets)
+    if uuid is None:
+        return _error_response("Provide uuid and expected_title, or targets.")
     return _modify_task(uuid, expected_title, "--stop")
 
 
 @mcp.tool(name="delete")
-def delete_task(uuid: UUID, expected_title: str) -> dict:
-    """Delete a verified open task only on explicit request. For recurring tasks, clarify series vs occurrence first."""
+def delete_task(uuid: UUID | None = None, expected_title: str = "", targets: list[dict] | None = None) -> dict:
+    """Delete one or more verified open tasks only on explicit request. For recurring tasks, clarify series vs occurrence first."""
+    if targets is not None:
+        return _run_bulk_targets(lambda u, t: _title_checked_write("delete", u, t), targets)
+    if uuid is None:
+        return _error_response("Provide uuid and expected_title, or targets.")
     return _title_checked_write("delete", uuid, expected_title)
 
 

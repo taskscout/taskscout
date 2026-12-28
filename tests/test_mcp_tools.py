@@ -3869,6 +3869,29 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         mock_tag.assert_called_once_with(name="errand", meaning="Out of house", inferred=True)
         mock_alias.assert_called_once_with(canonical="pay bill", alias="settle bill")
 
+    def test_bulk_start_stop_delete_targets(self):
+        u1 = "11111111-2222-3333-4444-555555555551"
+        u2 = "11111111-2222-3333-4444-555555555552"
+        with (
+            patch.object(MCP, "_modify_task", side_effect=[
+                {"status": "ok", "reply_to_user_bullet": "- Started A."},
+                {"status": "ok", "reply_to_user_bullet": "- Started B."},
+            ]) as mock_mod,
+            patch.object(MCP, "_title_checked_write", return_value={"status": "ok", "reply_to_user_bullet": "- Deleted A."}) as mock_del,
+        ):
+            self.assertEqual(MCP.start_task(targets=[])["status"], "error")
+            self.assertEqual(MCP.start_task()["status"], "error")
+            started = MCP.start_task(targets=[{"uuid": u1, "expected_title": "A"}, {"uuid": u2, "expected_title": "B"}])
+            self.assertEqual(started["status"], "ok")
+            self.assertEqual(started["count"], 2)
+            self.assertEqual(started["error_count"], 0)
+            self.assertEqual(started["reply_to_user"], "- Started A.\n- Started B.")
+            partial = MCP.delete_task(targets=[{"uuid": u1, "expected_title": "A"}, {"uuid": "not-a-uuid", "expected_title": "B"}])
+            self.assertEqual(partial["status"], "partial")
+            self.assertEqual(partial["error_count"], 1)
+        self.assertEqual(mock_mod.call_count, 2)
+        mock_del.assert_called_once_with("delete", UUID(u1), "A")
+
 
 
 
