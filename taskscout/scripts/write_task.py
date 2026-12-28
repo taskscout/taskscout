@@ -408,30 +408,24 @@ def main(stack):
         command.add_argument("--start", action="store_true")
         command.add_argument("--annotate", help="annotation text to add to the task")
     correction = commands.add_parser("change-recurrence-type")
-    correction.add_argument("uuid", type=UUID)
-    correction.add_argument("recurrence_type", choices=("chained", "fixed", "fixed+"))
-    correction.add_argument("--expect-title", required=True)
     interval_change = commands.add_parser("change-recurrence-interval")
-    interval_change.add_argument("uuid", type=UUID)
+    reopen = commands.add_parser("reopen")
+    remove = commands.add_parser("delete")
+    for checked_cmd in (correction, interval_change, reopen, remove):
+        checked_cmd.add_argument("uuid", type=UUID)
+        checked_cmd.add_argument("--expect-title", required=True)
+    correction.add_argument("recurrence_type", choices=("chained", "fixed", "fixed+"))
     interval_change.add_argument("--iter", required=True)
-    interval_change.add_argument("--expect-title", required=True)
+    reopen.add_argument("--from-status", choices=("completed", "deleted"), default="completed")
     link = commands.add_parser("link-dependency")
-    link.add_argument("uuid", type=UUID)
-    link.add_argument("prerequisite_uuid", type=UUID)
     unlink = commands.add_parser("unlink-dependency")
-    unlink.add_argument("uuid", type=UUID)
-    unlink.add_argument("prerequisite_uuid", type=UUID)
+    for dep_cmd in (link, unlink):
+        dep_cmd.add_argument("uuid", type=UUID)
+        dep_cmd.add_argument("prerequisite_uuid", type=UUID)
     complete = commands.add_parser("done")
     complete.add_argument("uuid", type=UUID)
     complete.add_argument("--date", help="Completion date (today, yesterday, or YYYY-MM-DD)")
     complete.add_argument("--timezone", help="IANA time zone, required with --date")
-    reopen = commands.add_parser("reopen")
-    reopen.add_argument("uuid", type=UUID)
-    reopen.add_argument("--expect-title", required=True)
-    reopen.add_argument("--from-status", choices=("completed", "deleted"), default="completed")
-    remove = commands.add_parser("delete")
-    remove.add_argument("uuid", type=UUID)
-    remove.add_argument("--expect-title", required=True)
     args = parser.parse_args()
 
     expected = {}
@@ -683,13 +677,11 @@ def main(stack):
                     before["status"] == "iterative" or before.get("parent") or before.get("recur")):
                 raise ValueError("Use the recurrence workflow for timing changes to recurring tasks.")
             if before.get("parent") or before.get("recur"):
-                for condition, field_name in (
-                    ("project" in expected, "project"),
-                    ("priority" in expected, "priority"),
-                    (has_tag_change, "tags"),
-                ):
-                    if condition:
-                        raise ValueError(f"Inspect the classic recurring series before changing its {field_name}.")
+                blocked = [name for name in ("project", "priority") if name in expected]
+                if has_tag_change:
+                    blocked.append("tags")
+                if blocked:
+                    raise ValueError(f"Inspect the classic recurring series before changing its {blocked[0]}.")
         if args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
             change_type = args.operation == "change-recurrence-type"
             classic = before.get("recur") and (before.get("parent") or before["status"] in {"recurring", "deleted"})
@@ -829,21 +821,16 @@ def main(stack):
                     "uuid": successor["uuid"],
                     **{k: successor[k] for k in ("due", "wait", "scheduled") if successor.get(k)},
                 }
+            row["unblocked"] = []
             if dependents:
-                dep_filter = _uuid_or_filter(dep["uuid"] for dep in dependents)
-                still_blocked = {task["uuid"] for task in export("+BLOCKED", *dep_filter)}
+                still_blocked = {task["uuid"] for task in export("+BLOCKED", *_uuid_or_filter(dep["uuid"] for dep in dependents))}
                 unblocked_ids = [dep["uuid"] for dep in dependents if dep["uuid"] not in still_blocked]
                 if unblocked_ids:
                     open_by_uuid = {
                         task["uuid"]: task["description"]
-                        for task in export(*_uuid_or_filter(unblocked_ids))
-                        if task["status"] in OPEN
+                        for task in export(*_uuid_or_filter(unblocked_ids)) if task["status"] in OPEN
                     }
                     row["unblocked"] = [open_by_uuid[uid] for uid in unblocked_ids if uid in open_by_uuid]
-                else:
-                    row["unblocked"] = []
-            else:
-                row["unblocked"] = []
             labels = [f"completed: {backdated_day.isoformat()}"] if backdated_day else ()
             print_verified(row, "Completed", zone, extra_labels=labels)
             return

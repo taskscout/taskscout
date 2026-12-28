@@ -1121,16 +1121,10 @@ def ensure_recurring_reminder(
     )
     if error is not None:
         return error
-    args = [
-        f"--iter={rule}", "--repeat-type", recurrence_type,
-        "--due", due_date, "--timezone", zone,
-    ]
-    if due_clock:
-        args.extend(["--due-time", due_clock])
-    if wait_day:
-        args.extend(["--wait", wait_day])
-    if wait_clock:
-        args.extend(["--wait-time", wait_clock])
+    args = [f"--iter={rule}", "--repeat-type", recurrence_type, "--due", due_date, "--timezone", zone]
+    for flag, value in (("--due-time", due_clock), ("--wait", wait_day), ("--wait-time", wait_clock)):
+        if value:
+            args.extend([flag, value])
     args.extend(common_args)
     response = run(WRITE, "add", *args, "--", cleaned_title, key="task", expected=dict)
     if response["status"] == "ok":
