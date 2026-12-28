@@ -1254,49 +1254,32 @@ def update_priority(
 
 @mcp.tool()
 def update_tags(
-    uuid: UUID,
-    expected_title: str,
+    uuid: UUID, expected_title: str,
     add_tags: Annotated[list[str] | None, Field(description="Tags to add (no '+').")] = None,
     remove_tags: Annotated[list[str] | None, Field(description="Tags to remove (no '-').")] = None,
     clear_tags: Annotated[bool, Field(description="Remove all existing tags before add_tags.")] = False,
 ) -> dict:
     """Add, remove, or clear tags on one verified open task (ordinary or iterative)."""
-    cleaned_add, cleaned_remove, tag_error = validate_tag_updates(
-        add_tags, remove_tags, clear_tags, require_change=True,
-    )
+    cleaned_add, cleaned_remove, tag_error = validate_tag_updates(add_tags, remove_tags, clear_tags, require_change=True)
     if tag_error:
         return _error_response(tag_error)
-    args = ["--clear-tags"] if clear_tags else []
-    for tag in cleaned_add:
-        args.extend(["--add-tag", tag])
-    for tag in cleaned_remove:
-        args.extend(["--remove-tag", tag])
+    args = (["--clear-tags"] if clear_tags else []) + [a for tag in cleaned_add for a in ("--add-tag", tag)] + [a for tag in cleaned_remove for a in ("--remove-tag", tag)]
     return _modify_task(uuid, expected_title, *args)
 
 
 def _modify_note(uuid: UUID, expected_title: str, flag: str, note: str, empty_message: str) -> dict:
     cleaned = note.strip()
-    if not cleaned:
-        return _error_response(empty_message)
-    return _modify_task(uuid, expected_title, *_option_args(flag, cleaned))
+    return _modify_task(uuid, expected_title, *_option_args(flag, cleaned)) if cleaned else _error_response(empty_message)
 
 
 @mcp.tool()
-def annotate(
-    uuid: UUID,
-    expected_title: str,
-    note: Annotated[str, Field(min_length=1, description="Note text to add.")],
-) -> dict:
+def annotate(uuid: UUID, expected_title: str, note: Annotated[str, Field(min_length=1, description="Note text to add.")]) -> dict:
     """Add an annotation to one verified open task (idempotent; preserves existing notes/fields)."""
     return _modify_note(uuid, expected_title, "--annotate", note, "Provide non-empty note text.")
 
 
 @mcp.tool()
-def denotate(
-    uuid: UUID,
-    expected_title: str,
-    note: Annotated[str, Field(min_length=1, description="Exact note text or unique substring to remove.")],
-) -> dict:
+def denotate(uuid: UUID, expected_title: str, note: Annotated[str, Field(min_length=1, description="Exact note text or unique substring to remove.")]) -> dict:
     """Remove one matching annotation from a verified open task."""
     return _modify_note(uuid, expected_title, "--denotate", note, "Provide non-empty note text to remove.")
 
@@ -1414,18 +1397,11 @@ def find_closed(title: str, status: Literal["completed", "deleted"]) -> dict:
     """Look up a completed or deleted task only when undoing that change (use find_open for new completion reports); ask if multiple matches remain."""
     if error := _validate_choice(status, CLOSED_STATUS_CHOICES, "status"):
         return error
-    return _lookup_tasks(
-        title,
-        "--status",
-        status,
-        ambiguous_message="Use the action and closed date (`end`) to narrow the lookup. Ask if the intended record remains unclear.",
-    )
+    return _lookup_tasks(title, "--status", status, ambiguous_message="Use the action and closed date (`end`) to narrow the lookup. Ask if the intended record remains unclear.")
 
 
 @mcp.tool(name="reopen")
-def reopen_task(
-    uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed",
-) -> dict:
+def reopen_task(uuid: UUID, expected_title: str, from_status: Literal["completed", "deleted"] = "completed") -> dict:
     """Undo completion or deletion (from_status='deleted') of an ordinary task. Inspect series before reversing recurring tasks."""
     if error := _validate_choice(from_status, CLOSED_STATUS_CHOICES, "from_status"):
         return error
