@@ -1381,14 +1381,9 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
             item.update(extra)
         return item
 
-    due_unscheduled = []
-    scheduled_undated = []
-    no_project = []
-    stale = []
-    by_title = {}
+    due_unscheduled, scheduled_undated, no_project, stale, by_title = [], [], [], [], {}
     for row in open_rows:
-        has_due = bool(row.get("due"))
-        has_scheduled = bool(row.get("scheduled"))
+        has_due, has_scheduled = bool(row.get("due")), bool(row.get("scheduled"))
         if has_due and not has_scheduled and parse_task_timestamp(row["due"], zone).date() <= due_cutoff:
             due_unscheduled.append(row)
         if has_scheduled and not has_due:
@@ -1399,8 +1394,7 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
             touched_day = parse_task_timestamp(touched, zone).date()
             if touched_day <= stale_cutoff:
                 stale.append((touched, (today - touched_day).days, row))
-        norm = " ".join(row["description"].casefold().split())
-        by_title.setdefault(norm, []).append(row)
+        by_title.setdefault(" ".join(row["description"].casefold().split()), []).append(row)
 
     due_unscheduled.sort(key=lambda r: (r["due"], *task_sort_key(r)))
     scheduled_undated.sort(key=lambda r: (r["scheduled"], *task_sort_key(r)))
@@ -1417,28 +1411,16 @@ def hygiene_report(executable, filters, zone, today, due_days=7, stale_days=30, 
             key=lambda g: (-len(g), g[0]["description"].casefold()),
         )
     ]
-    proj_index = (
-        build_project_suggestion_index(open_rows, read_glossary(glossary_path()))
-        if not scoped_project and no_project
-        else None
-    )
+    proj_index = build_project_suggestion_index(open_rows, read_glossary(glossary_path())) if (not scoped_project and no_project) else None
     return {
-        "project": scoped_project,
-        "due_days": due_days,
-        "stale_days": stale_days,
+        "project": scoped_project, "due_days": due_days, "stale_days": stale_days,
         "counts": {
-            "due_unscheduled": len(due_unscheduled),
-            "scheduled_undated": len(scheduled_undated),
-            "no_project": len(no_project),
-            "stale": len(stale),
-            "duplicates": len(duplicates),
+            "due_unscheduled": len(due_unscheduled), "scheduled_undated": len(scheduled_undated),
+            "no_project": len(no_project), "stale": len(stale), "duplicates": len(duplicates),
         },
         "due_unscheduled": [details(r) for r in due_unscheduled[:limit]],
         "scheduled_undated": [details(r) for r in scheduled_undated[:limit]],
-        "no_project": [
-            details(r, **(suggest_project_for_task(r, proj_index) if proj_index else {}))
-            for r in no_project[:limit]
-        ],
+        "no_project": [details(r, **(suggest_project_for_task(r, proj_index) if proj_index else {})) for r in no_project[:limit]],
         "stale": [details(r, days_stale=days) for _, days, r in stale[:limit]],
         "duplicates": duplicates[:limit],
     }
