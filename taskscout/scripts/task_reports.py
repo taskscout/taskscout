@@ -1118,65 +1118,36 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
             return {"mode": "task", **unresolved}
         u = row["uuid"]
         if u not in open_by_uuid:
-            return {
-                "mode": "task",
-                "found": True,
-                "task": {**task_details(row, zone, open_titles, include_uuid=True), "open": False},
-                "cycles": [],
-                "dangling": [],
-            }
+            return {"mode": "task", "found": True, "task": {**task_details(row, zone, open_titles, include_uuid=True), "open": False}, "cycles": [], "dangling": []}
         graph = dependency_graph(open_rows)
-        prereqs = graph["prereqs"]
-        unlocks = graph["unlocks"]
+        prereqs, unlocks = graph["prereqs"], graph["unlocks"]
         all_prereqs = bfs_reach([u], prereqs) - {u}
         root_ids = sorted((r for r in all_prereqs if not prereqs[r]), key=lambda r: task_sort_key(open_by_uuid[r]))
-        shortest_ids = shortest_root_path(u, prereqs)
-        all_unlocks = bfs_reach([u], unlocks) - {u}
         relevant = {u} | all_prereqs
-        task_cycles = [
-            [ref(n) for n in cyc]
-            for cyc in graph["cycles"]
-            if any(n in relevant for n in cyc)
-        ]
-        task_dangling = _resolve_dangling(executable, open_by_uuid, graph["external_refs"], relevant)
         details = task_details(row, zone, open_titles, include_uuid=True) if include_records else {
-            "uuid": u,
-            "description": row["description"],
-            "status": row["status"],
-            **({"project": row["project"]} if row.get("project") else {}),
+            "uuid": u, "description": row["description"], "status": row["status"], **({"project": row["project"]} if row.get("project") else {}),
         }
         waiting = is_waiting(row, now)
         return {
-            "mode": "task",
-            "found": True,
+            "mode": "task", "found": True,
             "task": {
-                **details,
-                "open": True,
-                "waiting": waiting,
+                **details, "open": True, "waiting": waiting,
                 "actionable": not prereqs[u] and not waiting and u not in graph["cycle_blocked"],
-                "in_cycle": u in graph["cycle_nodes"],
-                "blocked_by_cycle": u in graph["cycle_blocked"],
+                "in_cycle": u in graph["cycle_nodes"], "blocked_by_cycle": u in graph["cycle_blocked"],
                 "root_prerequisites": [
-                    {
-                        **ref(r),
-                        "status": open_by_uuid[r]["status"],
-                        **({"waiting": True} if is_waiting(open_by_uuid[r], now) else {}),
-                    }
+                    {**ref(r), "status": open_by_uuid[r]["status"], **({"waiting": True} if is_waiting(open_by_uuid[r], now) else {})}
                     for r in root_ids
                 ],
-                "shortest_path": [ref(n) for n in shortest_ids],
-                "direct_prerequisites": [ref(n) for n in prereqs[u]],
-                "total_prerequisites": len(all_prereqs),
-                "direct_unlocks": [ref(n) for n in unlocks[u]],
-                "total_unlocks": len(all_unlocks),
+                "shortest_path": [ref(n) for n in shortest_root_path(u, prereqs)],
+                "direct_prerequisites": [ref(n) for n in prereqs[u]], "total_prerequisites": len(all_prereqs),
+                "direct_unlocks": [ref(n) for n in unlocks[u]], "total_unlocks": len(bfs_reach([u], unlocks) - {u}),
             },
-            "cycles": task_cycles,
-            "dangling": task_dangling,
+            "cycles": [[ref(n) for n in cyc] for cyc in graph["cycles"] if any(n in relevant for n in cyc)],
+            "dangling": _resolve_dangling(executable, open_by_uuid, graph["external_refs"], relevant),
         }
 
     graph = dependency_graph(open_rows)
-    prereqs = graph["prereqs"]
-    unlocks = graph["unlocks"]
+    prereqs, unlocks = graph["prereqs"], graph["unlocks"]
     scoped = {u for u, row in open_by_uuid.items() if not project or row.get("project") == project}
     blockers = []
     for u in scoped:
@@ -1185,41 +1156,23 @@ def dependencies_report(executable, zone, target_uuid=None, title="", project=""
         row = open_by_uuid[u]
         all_unlocks = bfs_reach([u], unlocks) - {u}
         readiness = (
-            "in_cycle" if u in graph["cycle_nodes"]
-            else "cycle_blocked" if u in graph["cycle_blocked"]
-            else "waiting" if is_waiting(row, now)
-            else "blocked" if prereqs[u]
-            else "ready"
+            "in_cycle" if u in graph["cycle_nodes"] else "cycle_blocked" if u in graph["cycle_blocked"]
+            else "waiting" if is_waiting(row, now) else "blocked" if prereqs[u] else "ready"
         )
-        item = {
-            **(task_details(row, zone, open_titles, include_uuid=True) if include_records else {
-                "uuid": u,
-                "description": row["description"],
-                **({"project": row["project"]} if row.get("project") else {}),
-            }),
-            "readiness": readiness,
-            "direct_unlocks_count": len(unlocks[u]),
-            "transitive_unlocks_count": len(all_unlocks),
+        base = task_details(row, zone, open_titles, include_uuid=True) if include_records else {
+            "uuid": u, "description": row["description"], **({"project": row["project"]} if row.get("project") else {}),
+        }
+        blockers.append({
+            **base, "readiness": readiness,
+            "direct_unlocks_count": len(unlocks[u]), "transitive_unlocks_count": len(all_unlocks),
             "direct_unlocks": [ref(n) for n in unlocks[u][:3]],
             "_sort": (-len(all_unlocks), -len(unlocks[u]), readiness != "ready", *task_sort_key(row)),
-        }
-        blockers.append(item)
+        })
     blockers.sort(key=lambda item: item.pop("_sort"))
-    scoped_cycles = [
-        [ref(n) for n in cyc]
-        for cyc in graph["cycles"]
-        if any(n in scoped for n in cyc)
-    ]
-    scoped_dangling = _resolve_dangling(
-        executable, open_by_uuid, graph["external_refs"], scoped if project else None,
-    )
     return {
-        "mode": "overview",
-        "project": project,
-        "blocker_count": len(blockers),
-        "blockers": blockers[:limit],
-        "cycles": scoped_cycles,
-        "dangling": scoped_dangling,
+        "mode": "overview", "project": project, "blocker_count": len(blockers), "blockers": blockers[:limit],
+        "cycles": [[ref(n) for n in cyc] for cyc in graph["cycles"] if any(n in scoped for n in cyc)],
+        "dangling": _resolve_dangling(executable, open_by_uuid, graph["external_refs"], scoped if project else None),
         "cycle_blocked_count": len(scoped & graph["cycle_blocked"]),
     }
 
