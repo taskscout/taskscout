@@ -739,14 +739,14 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
     else:
         all_rows = []
         open_rows = export_rows(executable, ["rc.context=none", *filters], OPEN_FILTER, "export")
+    empty = {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
     if not open_rows and not scoped_project:
-        return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
+        return empty
     glossary_projects = read_glossary(glossary_path()).get("projects", {})
     if not isinstance(glossary_projects, dict):
         glossary_projects = {}
-    has_scoped_history = bool(scoped_project and (all_rows or isinstance(glossary_projects.get(scoped_project), dict)))
-    if not open_rows and not has_scoped_history:
-        return {"count": 0, "total_projects": 0, "flagged_only": flagged_only, "unassigned_count": 0, "projects": []}
+    if not open_rows and not (scoped_project and (all_rows or isinstance(glossary_projects.get(scoped_project), dict))):
+        return empty
     now = datetime.now(timezone.utc)
     waiting_ids = {row["uuid"] for row in open_rows if is_waiting(row, now)}
     non_waiting = [row for row in open_rows if row["uuid"] not in waiting_ids]
@@ -801,35 +801,23 @@ def projects_report(executable, filters, zone, today, limit=20, stale_days=30, i
             latest_day = max(non_waiting_days)
             if latest_day <= stale_cutoff:
                 days_stale = (today - latest_day).days
-        flags = []
-        if rows and not ready:
-            flags.append("no_next_action")
-        if blocked_count:
-            flags.append("blocked")
-        if overdue_count:
-            flags.append("overdue")
-        if days_stale is not None:
-            flags.append("stale")
         meta_entry = glossary_projects.get(name)
-        if not has_complete_metadata(meta_entry):
-            flags.append("missing_metadata")
+        flags = [
+            label for cond, label in (
+                (rows and not ready, "no_next_action"),
+                (blocked_count, "blocked"),
+                (overdue_count, "overdue"),
+                (days_stale is not None, "stale"),
+                (not has_complete_metadata(meta_entry), "missing_metadata"),
+            ) if cond
+        ]
         summary = {
-            "project": name,
-            "open_count": len(rows),
-            "ready_count": len(ready),
-            "overdue_count": overdue_count,
-            "waiting_count": waiting_count,
-            "blocked_count": blocked_count,
-            "flags": flags,
+            "project": name, "open_count": len(rows), "ready_count": len(ready),
+            "overdue_count": overdue_count, "waiting_count": waiting_count,
+            "blocked_count": blocked_count, "flags": flags,
             "next_action": task_details(ready[0], zone, open_titles, include_records) if ready else None,
+            **{k: v for k, v in zip(("meaning", "intention", "finish_condition"), _project_meta(meta_entry)) if v},
         }
-        meaning, intention, finish = _project_meta(meta_entry)
-        if meaning:
-            summary["meaning"] = meaning
-        if intention:
-            summary["intention"] = intention
-        if finish:
-            summary["finish_condition"] = finish
         if isinstance(meta_entry, dict) and (first_obs := parse_project_timestamp(meta_entry.get("first_observed"), zone)):
             summary["first_observed"] = first_obs
         if scoped_project:
