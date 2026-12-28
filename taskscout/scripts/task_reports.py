@@ -617,15 +617,12 @@ def recent_report(
             details[field] = local_iso
         details.update(event_label=heading.casefold(), event_field=field, event_time=local_iso)
         grouped[heading].append(details)
-    result = {"days": effective_days, "count": len(events), "sections": grouped}
-    if has_range:
-        result["start_date"] = start_day.isoformat()
-        result["end_date"] = end_day.isoformat()
-    if event_filter:
-        result["event"] = event_filter
-    if search_text:
-        result["search"] = search_text
-    return result
+    return {
+        "days": effective_days, "count": len(events), "sections": grouped,
+        **({"start_date": start_day.isoformat(), "end_date": end_day.isoformat()} if has_range else {}),
+        **({"event": event_filter} if event_filter else {}),
+        **({"search": search_text} if search_text else {}),
+    }
 
 
 STATUS_FILTER_TOKENS = frozenset({
