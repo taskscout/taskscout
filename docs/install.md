@@ -1,6 +1,6 @@
 # Install TaskScout
 
-With Git installed, run this command to install or update TaskScout on supported UNIX-based operating systems: macOS, major Linux distributions, and FreeBSD. Native Windows is not supported (on Windows, use WSL2 with a supported Linux distribution). On FreeBSD, install Bash before running the command.
+With Git and Bash installed, run this command to install or update TaskScout on supported UNIX-based operating systems: macOS, Linux, or FreeBSD. Windows is not supported.
 
 ```sh
 curl -fsSL https://taskscout.org/install.sh | bash
