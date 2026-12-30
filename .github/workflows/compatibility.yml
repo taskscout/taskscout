@@ -1,0 +1,92 @@
+name: Compatibility
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+    paths:
+      - install.sh
+      - tests/run_tests.py
+      - tests/test_install_components.py
+      - taskscout/**
+      - .github/workflows/compatibility.yml
+  pull_request:
+    paths:
+      - install.sh
+      - tests/run_tests.py
+      - tests/test_install_components.py
+      - taskscout/**
+      - .github/workflows/compatibility.yml
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu:
+    name: Ubuntu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check installer syntax
+        run: bash -n install.sh
+      - name: Run installer tests
+        run: python3 tests/run_tests.py --pattern test_install_components.py --record /tmp/install-tests.json
+
+  linux-distros:
+    name: ${{ matrix.name }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian
+            image: debian:stable
+            install_deps: apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl git gzip python3 tar
+          - name: Fedora
+            image: fedora:latest
+            install_deps: dnf install -y bash curl git gzip python3 tar
+          - name: Arch Linux
+            image: archlinux:latest
+            install_deps: pacman -Sy --noconfirm bash curl git gzip python tar
+          - name: openSUSE Tumbleweed
+            image: opensuse/tumbleweed
+            install_deps: zypper --non-interactive install bash curl git gzip python3 tar
+    steps:
+      - name: Install dependencies
+        shell: sh
+        run: ${{ matrix.install_deps }}
+      - uses: actions/checkout@v6
+      - name: Check installer syntax
+        run: bash -n install.sh
+      - name: Run installer tests
+        run: python3 tests/run_tests.py --pattern test_install_components.py --record /tmp/install-tests.json
+
+  freebsd:
+    name: FreeBSD
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run installer checks on FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            pkg install -y bash git python3 curl
+          run: |
+            bash -n install.sh
+            python3 tests/run_tests.py --pattern test_install_components.py --record /tmp/install-tests.json

@@ -16,6 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 GIT = shutil.which("git")
+BASH = shutil.which("bash") or "/bin/bash"
 
 
 @unittest.skipUnless(GIT, "Git is required")
@@ -57,7 +58,7 @@ class ComponentInstallTests(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.data),
                         XDG_CONFIG_HOME=str(self.home / "config"),
                         CLAUDE_CONFIG_DIR=str(self.home / "claude"),
-                        PATH=f"{self.bin}:/usr/bin:/bin",
+                        PATH=f"{self.bin}:/usr/local/bin:/usr/bin:/bin",
                         FIXTURE_ARCHIVE=str(self.archive), FIXTURE_REVISION=self.revision,
                         REAL_GIT=GIT, REGISTRATION_LOG=str(self.log))
         self.stub("git", """if [ "$1" = ls-remote ]; then
@@ -74,6 +75,7 @@ done
 exit 1""")
         self.stub("opencode", 'printf "2.6.4\\n"')
         self.stub("uv", 'exit 0')
+        self.stub("task", 'printf "3.6.0\\n"')
         self.stub("codex", """if [ "$2" = get ]; then exit 1; fi
 printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.stub("claude", """if [ "$2" = get ]; then exit 1; fi
@@ -86,13 +88,13 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         target.chmod(0o755)
 
     def install(self, *args):
-        return subprocess.run(["/bin/bash", str(ROOT / "install.sh"), *args],
+        return subprocess.run([BASH, str(ROOT / "install.sh"), *args],
                               env=self.env, capture_output=True, text=True, check=True)
 
     def interactive_install(self, response=None, *args):
         pid, terminal = pty.fork()
         if pid == 0:
-            os.execve("/bin/bash", ["/bin/bash", str(ROOT / "install.sh"), *args], self.env)
+            os.execve(BASH, [BASH, str(ROOT / "install.sh"), *args], self.env)
         output = bytearray()
         try:
             if response is not None:
@@ -210,7 +212,7 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual(self.saved_choices()["remote_method"], "openai-tunnel")
 
     def test_direct_access_does_not_guess_a_method_without_a_terminal(self):
-        result = subprocess.run(["/bin/bash", str(ROOT / "install.sh"), "--non-interactive",
+        result = subprocess.run([BASH, str(ROOT / "install.sh"), "--non-interactive",
                                  "--access", "direct"], env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Choose --remote-method", result.stderr)
@@ -221,11 +223,86 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.preferences.parent.mkdir(parents=True)
         sentinel = self.home / "unexpected"
         self.preferences.write_text(f"access=$(touch {sentinel})\n")
-        result = subprocess.run(["/bin/bash", str(ROOT / "install.sh"), "--non-interactive"],
+        result = subprocess.run([BASH, str(ROOT / "install.sh"), "--non-interactive"],
                                 env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(sentinel.exists())
         self.assertFalse(self.mcp.exists())
+
+
+    def test_installer_rejects_unsupported_operating_systems(self):
+        for os_name, expected in (
+            ("MINGW64_NT-10.0-22631", "Native Windows is not supported"),
+            ("Plan9", "Unsupported operating system: Plan9"),
+        ):
+            with self.subTest(os_name=os_name):
+                self.stub("uname", f'printf "{os_name}\\n"')
+                result = subprocess.run(
+                    [BASH, str(ROOT / "install.sh"), "--non-interactive"],
+                    env=self.env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                self.assertFalse(self.preferences.exists())
+                self.assertFalse(self.mcp.exists())
+
+    def test_installer_allows_freebsd(self):
+        self.stub("uname", 'printf "FreeBSD\\n"')
+        self.install("--non-interactive")
+        self.assertTrue(self.server.is_file())
+
+    def test_ubuntu_installs_taskwarrior_with_homebrew_when_outdated(self):
+        os_release = self.home / "os-release"
+        os_release.write_text('ID=ubuntu\nNAME="Ubuntu"\n')
+        brew_log = self.home / "brew.log"
+        task_version = self.home / "task-version"
+        task_version.write_text("2.6.2\n")
+        self.stub("uname", 'printf "Linux\\n"')
+        self.stub("task", f'cat "{task_version}"')
+        self.stub("brew", f"""if [ "$1" = shellenv ]; then
+  exit 0
+fi
+printf '%s\\n' "$*" >> "{brew_log}"
+if [ "$1" = install ] && [ "$2" = task ]; then
+  printf "3.6.0\\n" > "{task_version}"
+fi""")
+        self.env["TASKSCOUT_OS_RELEASE"] = str(os_release)
+        self.env["SHELL"] = "/bin/bash"
+        result = self.install("--non-interactive")
+        self.assertEqual(brew_log.read_text().strip(), "install task")
+        self.assertIn("Taskwarrior 3.6.0 is ready via Homebrew.", result.stdout)
+        bashrc = self.home / ".bashrc"
+        self.assertIn("brew shellenv bash", bashrc.read_text())
+        self.assertTrue(self.server.is_file())
+        # Running again with an outdated task does not duplicate shellenv.
+        task_version.write_text("2.6.2\n")
+        self.install("--non-interactive")
+        self.assertEqual(bashrc.read_text().count("brew shellenv"), 1)
+
+    def test_ubuntu_shellenv_handles_fish_and_unknown_shells(self):
+        os_release = self.home / "os-release"
+        os_release.write_text('ID=ubuntu\nNAME="Ubuntu"\n')
+        task_version = self.home / "task-version"
+        self.stub("uname", 'printf "Linux\\n"')
+        self.stub("task", f'cat "{task_version}"')
+        self.stub("brew", f"""if [ "$1" = shellenv ]; then
+  exit 0
+fi
+if [ "$1" = install ] && [ "$2" = task ]; then
+  printf "3.6.0\\n" > "{task_version}"
+fi""")
+        self.env["TASKSCOUT_OS_RELEASE"] = str(os_release)
+
+        task_version.write_text("2.6.2\n")
+        self.env["SHELL"] = "/usr/bin/fish"
+        self.install("--non-interactive")
+        fish_config = self.home / "config" / "fish" / "config.fish"
+        self.assertIn("brew shellenv fish | source", fish_config.read_text())
+
+        task_version.write_text("2.6.2\n")
+        self.env["SHELL"] = "/bin/tcsh"
+        result = self.install("--non-interactive")
+        self.assertIn("Add Homebrew to your tcsh startup file", result.stdout)
+        self.assertFalse((self.home / ".tcshrc").exists())
 
 
 if __name__ == "__main__":

@@ -363,6 +363,126 @@ if versions:
   printf '%s\n' "$sha"
 }
 
+check_supported_os() {
+  local os
+  os=$(uname -s 2>/dev/null || echo unknown)
+  case "$os" in
+    Darwin|Linux|FreeBSD)
+      return 0
+      ;;
+    CYGWIN*|MINGW*|MSYS*|Windows_NT)
+      printf 'TaskScout supports only UNIX-based operating systems: macOS, major Linux distributions, and FreeBSD.\n' >&2
+      printf 'Native Windows is not supported. On Windows, run the installer inside WSL2 with a supported Linux distribution.\n' >&2
+      return 1
+      ;;
+    *)
+      printf 'Unsupported operating system: %s.\n' "$os" >&2
+      printf 'TaskScout supports only UNIX-based operating systems: macOS, major Linux distributions, and FreeBSD.\n' >&2
+      return 1
+      ;;
+  esac
+}
+
+taskwarrior_is_current() {
+  local version
+  command -v task >/dev/null 2>&1 || return 1
+  version=$(task --version 2>/dev/null) || return 1
+  if [[ "$version" =~ ^([0-9]+)\.([0-9]+) ]]; then
+    local major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}"
+    if (( major > 3 || (major == 3 && minor >= 6) )); then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+is_ubuntu() {
+  local os_release="${TASKSCOUT_OS_RELEASE:-/etc/os-release}"
+  [[ "$(uname -s 2>/dev/null || echo unknown)" == Linux && -f "$os_release" ]] || return 1
+  grep -Eq '^ID="?ubuntu"?$' "$os_release"
+}
+
+configure_homebrew_shellenv() {
+  local brew_bin="$1" shell_name profile line
+  shell_name=$(basename "${SHELL:-}")
+  case "$shell_name" in
+    bash)
+      profile="$HOME/.bashrc"
+      printf -v line 'eval "$(%q shellenv bash)"' "$brew_bin"
+      ;;
+    zsh)
+      profile="$HOME/.zprofile"
+      printf -v line 'eval "$(%q shellenv zsh)"' "$brew_bin"
+      ;;
+    fish)
+      profile="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+      printf -v line '%q shellenv fish | source' "$brew_bin"
+      ;;
+    *)
+      printf 'Add Homebrew to your %s startup file so future terminals find task:\n  eval "$(%s shellenv)"\n' "${shell_name:-shell}" "$brew_bin"
+      return 0
+      ;;
+  esac
+  if [[ -L "$profile" || ( -e "$profile" && ! -f "$profile" ) ]]; then
+    printf 'Could not update %s. Add this line manually so future terminals find task:\n  %s\n' "$profile" "$line" >&2
+    return 0
+  fi
+  if [[ -f "$profile" ]] && grep -Fq 'brew shellenv' "$profile"; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$profile")"
+  printf '\n%s\n' "$line" >> "$profile"
+  printf 'Added Homebrew to %s so future terminals find task.\n' "$profile"
+}
+
+ensure_ubuntu_taskwarrior() {
+  local interactive="$1" brew_bin=""
+  is_ubuntu || return 0
+  if taskwarrior_is_current; then
+    return 0
+  fi
+  if command -v brew >/dev/null 2>&1; then
+    brew_bin=$(command -v brew)
+  elif [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+    brew_bin=/home/linuxbrew/.linuxbrew/bin/brew
+  fi
+  if [[ -z "$brew_bin" ]]; then
+    printf 'Ubuntu apt ships Taskwarrior 2.6.x; installing Homebrew on Linux for Taskwarrior 3.6+.\n'
+    if [[ "$interactive" == true ]]; then
+      if ! /usr/bin/env bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+        printf 'Could not install Homebrew on Linux. Install it manually from https://brew.sh and rerun the TaskScout installer.\n' >&2
+        return 1
+      fi
+    else
+      if ! NONINTERACTIVE=1 /usr/bin/env bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+        printf 'Could not install Homebrew on Linux. Install it manually from https://brew.sh and rerun the TaskScout installer.\n' >&2
+        return 1
+      fi
+    fi
+    if command -v brew >/dev/null 2>&1; then
+      brew_bin=$(command -v brew)
+    elif [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+      brew_bin=/home/linuxbrew/.linuxbrew/bin/brew
+    else
+      printf 'Homebrew installed, but brew could not be found. Add Homebrew to your PATH and rerun the installer.\n' >&2
+      return 1
+    fi
+  fi
+  eval "$("$brew_bin" shellenv)"
+  printf 'Installing Taskwarrior 3.6+ via Homebrew.\n'
+  if ! "$brew_bin" install task; then
+    printf 'Could not install Taskwarrior via Homebrew. Run %q install task and rerun the TaskScout installer.\n' "$brew_bin" >&2
+    return 1
+  fi
+  if ! taskwarrior_is_current; then
+    printf 'Taskwarrior 3.6+ is still not active on PATH after Homebrew install.\n' >&2
+    printf 'Add Homebrew to your shell profile (eval "$(%s shellenv)") and verify task --version.\n' "$brew_bin" >&2
+    return 1
+  fi
+  printf 'Taskwarrior %s is ready via Homebrew.\n' "$(task --version 2>/dev/null || echo 3.6+)"
+  configure_homebrew_shellenv "$brew_bin"
+}
+
 install_taskscout() {
   local requested_access="" requested_method="" requested_destination="" requested_ref=""
   local reconfigure=false non_interactive=false interactive=false
@@ -386,6 +506,7 @@ install_taskscout() {
       *) usage >&2; return 1 ;;
     esac
   done
+  check_supported_os
   local mcp_parent="${XDG_DATA_HOME:-$HOME/.local/share}/taskscout"
   local mcp_destination="$mcp_parent/mcp"
   local repository="https://github.com/taskscout/taskscout"
@@ -403,6 +524,8 @@ install_taskscout() {
   if [[ "$interactive" == true ]]; then
     exec 3>&-
   fi
+
+  ensure_ubuntu_taskwarrior "$interactive"
 
   if ! command -v git >/dev/null 2>&1; then
     printf 'Install Git before running the TaskScout installer.\n' >&2

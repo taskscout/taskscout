@@ -1,6 +1,6 @@
 # Install TaskScout
 
-With Git installed, run this command to install or update TaskScout on macOS or Linux.
+With Git installed, run this command to install or update TaskScout on supported UNIX-based operating systems: macOS, major Linux distributions, and FreeBSD. Native Windows is not supported (on Windows, use WSL2 with a supported Linux distribution). On FreeBSD, install Bash before running the command.
 
 ```sh
 curl -fsSL https://taskscout.org/install.sh | bash
@@ -8,7 +8,7 @@ curl -fsSL https://taskscout.org/install.sh | bash
 
 The interactive installer asks how you intend to access TaskScout on first installation. Press Enter at any prompt to accept its displayed default. An unattended first installation uses local access.
 
-The **TaskScout MCP** server installs in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp`, with its runtime helpers and client instructions. It can use an existing Taskwarrior installation.
+The **TaskScout MCP** server installs in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp`, with its runtime helpers and client instructions. It can use an existing Taskwarrior 3.6+ installation. On **Ubuntu**, where `apt` still ships Taskwarrior 2.6.x, the installer uses **Homebrew on Linux** automatically to install Taskwarrior 3.6+ if it is missing.
 
 ## Configure Taskwarrior
 
