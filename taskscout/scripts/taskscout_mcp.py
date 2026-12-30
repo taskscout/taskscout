@@ -359,7 +359,7 @@ def history(
         pending_charts[chart_id] = Path(report["chart_path"])
         if len(pending_charts) > 64:
             del pending_charts[next(iter(pending_charts))]
-        return [TextContent(type="text", text=f'{report["summary"]}\n\nChart ID: {chart_id}\nChart path: {report["chart_path"]}')]
+        return [TextContent(type="text", text=f'{report["summary"]}\n\nChart ID: {chart_id}')]
     return [
         TextContent(type="text", text=f'{report["summary"]}\n\nChart: {report["chart_path"]}'),
         Image(path=report["chart_path"], format="png"),
