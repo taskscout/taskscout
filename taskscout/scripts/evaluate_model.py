@@ -128,7 +128,7 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         return datetime.combine(day, time(hour), zone).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     row = next((by_title[title] for title in titles if title in by_title), {})
-    expected_tool = "add" if case == "undated" else "add_with_details"
+    expected_tool = "add"
     if (len(replica) != 1 or not row
             or (row.get("due"), row.get("wait")) != (stamp(due_hour), stamp(wait_hour))
             or any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
@@ -197,7 +197,7 @@ def grade_dated_followup(before, first_tasks, replica, local, events, reply, tod
         return "incorrect task title or Monday deadline"
     verified = []
     for part in events:
-        if part.get("tool") not in {"taskscout_add_with_details", "taskscout_update_timing"}:
+        if part.get("tool") not in {"taskscout_add", "taskscout_add_with_details", "taskscout_modify", "taskscout_update_timing"}:
             continue
         try:
             payload = json.loads(part["state"]["output"])
@@ -344,7 +344,7 @@ def run_case(folder, case, options, zone):
         else:
             result = grade_rendered_report(payload, reply, before, agenda=case == "agenda")
     if result == "pass" and case in {"deadline", "reminder"}:
-        write = next(part for part in events if part.get("tool") == "taskscout_add_with_details")
+        write = next(part for part in events if part.get("tool") in {"taskscout_add", "taskscout_add_with_details"})
         try:
             verified_reply = json.loads(write["state"]["output"])["reply_to_user"]
         except (KeyError, TypeError, ValueError):
