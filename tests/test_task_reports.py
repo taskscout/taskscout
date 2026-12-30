@@ -1999,13 +1999,14 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(agenda["Overdue"]["tasks"][0]["blocked_by"], ["External prereq"])
         self.assertEqual(agenda["Due today"][0]["blocked_by"], ["Late task", "External prereq"])
 
+        today_ymd = datetime.now(ZoneInfo("America/Boise")).date().strftime("%Y%m%d")
         hidden_late_dep = "55555555-5555-4555-8555-555555555555"
         newer_late_rows = [
             {
                 "uuid": f"66666666-6666-4666-8666-00000000000{i}",
                 "description": f"Newer late {i}",
                 "status": "pending",
-                "due": f"20261227T1{i}0000Z",
+                "due": f"{today_ymd}T1{i}0000Z",
             }
             for i in range(1, 5)
         ]
@@ -2013,14 +2014,14 @@ class ReportTests(unittest.TestCase):
             "uuid": "66666666-6666-4666-8666-666666666666",
             "description": "Hidden overdue also due today",
             "status": "pending",
-            "due": "20261227T070000Z",
+            "due": f"{today_ymd}T070000Z",
             "depends": [hidden_late_dep],
         }
         due_row_plain = {
             "uuid": due_uuid,
             "description": "Due today task",
             "status": "pending",
-            "due": "20261227T235959Z",
+            "due": f"{today_ymd}T235959Z",
             "depends": [ext_uuid, closed_uuid],
         }
         dep_lookups.clear()
