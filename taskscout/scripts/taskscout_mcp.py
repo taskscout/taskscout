@@ -1574,12 +1574,13 @@ def add_task(
             labels=labels, project=project, reminder_date=wait_date, reminder_time=wait_time,
             priority=priority, note=note,
         )
-    if any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time)) or prerequisite_uuid is not None or start_now:
+    if any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time)) or prerequisite_uuid is not None:
         return add_with_details(
-            title=title, due_date=due_date, due_time=due_time, scheduled_date=scheduled_date,
-            scheduled_time=scheduled_time, wait_date=wait_date, wait_time=wait_time,
+            title=title, deadline_date=due_date, deadline_time=due_time,
+            scheduled_date=scheduled_date, scheduled_time=scheduled_time,
+            reminder_date=wait_date, reminder_time=wait_time,
             no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
-            note=note, prerequisite_uuid=prerequisite_uuid, start_now=start_now,
+            note=note, prerequisite_uuid=prerequisite_uuid,
         )
     return add_undated(
         title=title, no_auto_labels=no_auto_labels, labels=labels, project=project,
