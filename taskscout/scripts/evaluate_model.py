@@ -265,7 +265,7 @@ def run_case(folder, case, options, zone):
     settings = {
         "model": "lmstudio/" + options.model,
         "providers": {"lmstudio": {"settings": {"baseURL": options.base_url}, "models": {options.model: model}}},
-        "instructions": [str(SKILL / "SKILL.md")],
+        "instructions": [str(SKILL / "SKILL.md")] if (SKILL / "SKILL.md").is_file() else [],
         "permissions": [
             {"action": tool, "resource": "*", "effect": "deny"}
             for tool in ("shell", "bash", "write", "edit", "read", "glob", "grep", "execute", "task",

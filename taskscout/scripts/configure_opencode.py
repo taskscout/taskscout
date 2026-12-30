@@ -152,7 +152,6 @@ def taskscout_agent(script, global_rules=()):
     permissions = [
         {"action": "*", "resource": "*", "effect": "deny"},
         {"action": "taskscout_*", "resource": "*", "effect": "allow"},
-        {"action": "read", "resource": str(directory / "SKILL.md"), "effect": "allow"},
         {"action": "read", "resource": str(reference / "**"), "effect": "allow"},
         {"action": "external_directory", "resource": str(directory), "effect": "allow"},
         {"action": "external_directory", "resource": str(directory / "**"), "effect": "allow"},
