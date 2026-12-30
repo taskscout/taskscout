@@ -6,27 +6,9 @@ With Git installed, run this command to install or update TaskScout on macOS or 
 curl -fsSL https://taskscout.org/install.sh | bash
 ```
 
-The interactive installer asks which components to install or update, defaulting to both on first installation and to the previous selection on upgrades. If you install the MCP server for the first time, it also asks how you intend to access TaskScout. Press Enter at any prompt to accept its displayed default. An unattended first installation uses local access, with both components installed.
+The interactive installer asks how you intend to access TaskScout on first installation. Press Enter at any prompt to accept its displayed default. An unattended first installation uses local access.
 
-## Install either component independently
-
-The **TaskScout Skill** provides agent instructions, workflows, and Taskwarrior CLI helpers. Install it without registering an MCP server:
-
-```sh
-curl -fsSL https://taskscout.org/install.sh | bash -s -- --skill-only
-```
-
-The skill installs in `~/.agents/skills/taskscout`, a shared location that Codex, OpenCode, and other agents support. [Codex skill locations](https://developers.openai.com/api/reference/cli) · [OpenCode skill locations](https://opencode.ai/docs/skills/)
-
-When the installer finds Claude Code on your PATH, it links the installed skill into Claude Code’s skills directory if that location is available. [Claude Code skill locations](https://code.claude.com/docs/en/skills#where-skills-live)
-
-The **TaskScout MCP** server exposes Taskwarrior tools to MCP clients. Install it without installing the skill:
-
-```sh
-curl -fsSL https://taskscout.org/install.sh | bash -s -- --mcp-only
-```
-
-The server installs in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp`, with its own runtime helpers and client instructions. It can use an existing Taskwarrior installation independently of the skill.
+The **TaskScout MCP** server installs in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp`, with its runtime helpers and client instructions. It can use an existing Taskwarrior installation.
 
 ## Configure Taskwarrior
 
@@ -80,7 +62,7 @@ To connect remotely via an existing AI client, choose `--access agent`; for loca
 
 ## Dedicated MCP tools
 
-When installing the MCP component, if `uv` is on your PATH, the installer registers the TaskScout tools with Codex, Claude Code, and OpenCode when it finds them. Restart the client after installing. If the installer reports that `uv` is missing, install it and rerun the MCP installation.
+When `uv` is on your PATH, the installer registers the TaskScout tools with Codex, Claude Code, and OpenCode when it finds them. Restart the client after installing. If the installer reports that `uv` is missing, install it and rerun the installer.
 
 For any stdio MCP client, use this command with the actual server installation path:
 
@@ -96,18 +78,17 @@ Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#runnin
 
 ## Update TaskScout
 
-Run the same command or select `--skill-only` or `--mcp-only` to update one component independently. Each installed component has its own revision and backup. Your Taskwarrior data, sync settings, and private metadata stay in place.
+Run the same command to update TaskScout. The installer keeps a backup of the previous copy, and your Taskwarrior data, sync settings, and private metadata stay in place.
 
-The installer stores the component selection and non-secret access choices in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. Use `--all`, `--skill-only`, or `--mcp-only` to select components without a prompt. Each successful installation remembers that selection for the next upgrade. Components outside the selection remain installed. Subsequent MCP installations reuse the access choices. Use `--reconfigure` in a terminal to revisit access settings, or provide explicit access options as shown above. Use `--non-interactive` for an unattended upgrade that uses the saved choices.
+The installer stores non-secret access choices in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. Subsequent installations reuse those access choices. Use `--reconfigure` in a terminal to revisit access settings, or provide explicit access options as shown above. Use `--non-interactive` for an unattended upgrade that uses the saved choices.
 
 SSH keys, passwords, and tunnel credentials are maintained by the connection provider. To discontinue an independently configured remote connection, revoke or stop it through that provider.
 
 ## Check the installed revision
 
-The installer records the full Git commit separately for each component:
+The installer records the full Git commit for the installed server:
 
 ```sh
-cat ~/.agents/skills/taskscout/REVISION
 cat "${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp/REVISION"
 ```
 

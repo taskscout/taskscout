@@ -2,14 +2,11 @@
 
 Task management in AI chat, built on Taskwarrior. No Taskwarrior experience needed.
 
-[Documentation](https://taskscout.org/) · [Install](docs/install.md) · [Update](docs/install.md#update-taskscout) · [Skill](taskscout/SKILL.md)
+[Documentation](https://taskscout.org/) · [Install](docs/install.md) · [Update](docs/install.md#update-taskscout)
 
-## Components
+## Component
 
-- **TaskScout Skill:** AI-agent instructions, workflows, and Taskwarrior CLI helpers.
-- **TaskScout MCP:** A standalone MCP server with the shared Taskwarrior implementation.
-
-Install both together or [install either independently](docs/install.md#install-either-component-independently). They are maintained in this repository from the same source.
+- **TaskScout MCP:** A standalone MCP server with the Taskwarrior implementation.
 
 ## Project direction
 
@@ -25,11 +22,7 @@ The dedicated Tasks agent in OpenCode serves as the primary conversational inter
 - **Context efficiency.** Replace lengthy procedural instructions with executable logic, while keeping tool schemas and descriptions concise.
 - **Consistent behavior.** Provide the same dependable task management capabilities across MCP-compatible clients.
 
-### Future of the TaskScout skill
-
-As the MCP server matures, the standalone TaskScout skill should become progressively less necessary. Its operational workflows should migrate into the MCP implementation, with the skill remaining available as a compatibility option for clients without MCP support.
-
-The long-term goal is for the MCP server, together with minimal agent instructions, to provide the complete TaskScout experience.
+The goal is for the MCP server, together with minimal agent instructions, to provide the complete TaskScout experience.
 
 ## Documentation site
 

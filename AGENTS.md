@@ -2,11 +2,11 @@
 
 ## Efficiency guidelines
 
-Maintain these practices for both the MCP server and the compatibility skill. They reflect the MCP-first direction and the improvements documented in [benchmarks](docs/benchmarks.md).
+Maintain these practices for the MCP server. They reflect the MCP-first direction and the improvements documented in [benchmarks](docs/benchmarks.md).
 
 - Move synchronization, validation, writes, verification and report rendering into shared executable workflows. Reuse those workflows from MCP and CLI. Preserve required synchronization and verification even when optimizing latency.
 - Expose intent-level MCP tools that handle a complete operation, such as a timed add or creating a task with its prerequisite. Avoid redundant tool calls, exports, syncs and model-driven reconstruction of results.
-- Keep the skill, focused agent instructions, tool names, descriptions and schemas compact. Put specialized instructions in references loaded only when needed. Remove duplication while preserving behavioral requirements.
+- Keep focused agent instructions, tool names, descriptions and schemas compact. Put specialized instructions in references loaded only when needed. Remove duplication while preserving behavioral requirements.
 - Return concise verified Markdown replies and confirmations for direct presentation. Retain UUIDs and closeout events for follow-ups and expose extra task metadata on request. Avoid unnecessary payload fields, reasoning and follow-up turns.
 - Measure the actual cost of changes. Track elapsed time, tool calls, response size and prompt/reasoning tokens when available. Record demonstrated improvements and their measurement conditions in `docs/benchmarks.md`; update these guidelines when evidence establishes a reusable practice.
 

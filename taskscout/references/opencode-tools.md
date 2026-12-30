@@ -1,12 +1,12 @@
 # Dedicated OpenCode tools
 
-TaskScout exposes named OpenCode tools for agenda, overdue and due-today deadlines, next actions, weekly review, history and burndown, task creation, automatic label choices, open and closed task lookup, rename, completion, undo of completion and deletion, and lookup aliases. Each calls the same Taskwarrior helpers used by the skill.
+TaskScout exposes named OpenCode tools for agenda, overdue and due-today deadlines, next actions, weekly review, history and burndown, task creation, automatic label choices, open and closed task lookup, rename, completion, undo of completion and deletion, and lookup aliases. Each calls the shared Taskwarrior helpers.
 
 The OpenCode 2 installer also registers a **Tasks** primary agent when no custom agent with that ID exists. It uses [compact instructions](opencode-agent.md), TaskScout tools and read access to TaskScout documentation. Select it for personal task management or use `opencode run --agent Tasks`. For mixed requests that need general-purpose tools, select Build. The installer leaves existing custom TaskScout agents intact.
 
 Use `ensure_recurring_reminder` for new recurring tasks, supplying native Taskwarrior `iter` syntax, `recurrence_type`, `first_due_date` and optional `first_due_time`, plus optional `reminder_date`/`reminder_time` when the first occurrence should wait until a reminder date. Use `change_recurrence_interval` to set or change a bounded native rule on an existing series. See [Recurring tasks](recurrence.md). Calendar-date parameters use `_date` and clock-time parameters use `_time`.
 
-The TaskScout installer registers the server when installing the MCP component and finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The standalone runtime lives in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp` and can be updated independently of the skill.
+The TaskScout installer registers the server when it finds OpenCode and `uv` on your PATH. Restart OpenCode to load the tools. The standalone runtime lives in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp`.
 
 For manual setup in OpenCode 2, merge this server into `mcp.servers`. In OpenCode 1, place the server directly under `mcp` and omit `codemode`. Replace the path and time zone with your own. The server needs `uv`, Python 3.10 or later, and Taskwarrior on its PATH.
 
@@ -33,7 +33,7 @@ For a missing tag meaning, use `taskscout_save_tag_meaning` with `inferred: true
 
 For automatic labeling, use `taskscout_labels` before creating a task. Select at most one project; an invalid multi-project selection returns `needs_labels` before writing. The tool returns the consent setting and observed project and tag meanings when enabled. Add tools accept the chosen names as `labels`. With labeling enabled, an add that omits `labels` returns `needs_labels` before writing. Send the chosen names or an empty list if none fit.
 
-For local-only operation, use the skill’s direct CLI workflows. The report tools also respect `TASKSCOUT_SYNC=off`.
+For local-only operation, the report tools respect `TASKSCOUT_SYNC=off`.
 
 Ask for task history or burndown to get one sentence of activity totals and a PNG chart with the convergence estimate. The history tool uses `uv` to load Matplotlib on first use. The result includes the chart's path on the Taskwarrior host for clients that do not render MCP images.
 

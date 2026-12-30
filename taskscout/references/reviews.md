@@ -2,7 +2,7 @@
 
 ## Work in progress
 
-See the [next-action and work-in-progress instructions](../SKILL.md#reports).
+Use `taskscout_in_progress` and `taskscout_next` for active work and next actions.
 
 ## Weekly review
 

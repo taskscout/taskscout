@@ -28,21 +28,6 @@ register_taskscout_mcp() {
   fi
 }
 
-configure_skill_clients() {
-  local destination="$1"
-  if ! command -v claude >/dev/null 2>&1; then
-    return 0
-  fi
-  local skills_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
-  if [[ -e "$skills_dir/taskscout" || -L "$skills_dir/taskscout" ]]; then
-    if [[ ! "$skills_dir/taskscout" -ef "$destination" ]]; then
-      printf 'Claude Code has a separate TaskScout skill at %s. It was left in place.\n' "$skills_dir/taskscout" >&2
-    fi
-  elif ! (mkdir -p "$skills_dir" && ln -s "$destination" "$skills_dir/taskscout"); then
-    printf 'Could not link the TaskScout skill into Claude Code.\n' >&2
-  fi
-}
-
 configure_mcp_clients() {
   local destination="$1"
   local opencode="" codex="" claude="" uv
@@ -70,17 +55,14 @@ configure_mcp_clients() {
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--all | --skill-only | --mcp-only] [access options]
-
-  --all         Install or update both the TaskScout skill and MCP server (first-install default).
-  --skill-only  Install or update the agent skill and its CLI helpers.
-  --mcp-only    Install or update the standalone MCP server and register clients.
+Usage: install.sh [access options]
 
   --access local|agent|direct           Choose how to access TaskScout.
   --remote-method ssh|openai-tunnel    Choose the private direct MCP connection.
   --ssh-destination USER@HOST          Remember the SSH destination or host alias.
+  --ref REF                            Install a specific version tag, branch, or commit SHA.
   --reconfigure                       Ask again about remote access.
-  --non-interactive                    Reuse saved component and access choices or first-install defaults.
+  --non-interactive                    Reuse saved access choices or first-install defaults.
 EOF
 }
 
@@ -93,33 +75,12 @@ load_preferences() {
   if [[ -f "$file" ]]; then
     while IFS='=' read -r key value; do
       case "$key" in
-        components) saved_components="$value" ;;
         access) access_choice="$value" ;;
         remote_method) remote_method="$value" ;;
         ssh_destination) ssh_destination="$value" ;;
       esac
     done < "$file"
   fi
-}
-
-ask_components() {
-  local default=1 answer
-  case "$mode" in
-    --skill-only) default=2 ;;
-    --mcp-only) default=3 ;;
-  esac
-  printf '\nWhich TaskScout components would you like to install or update?\n' >&3
-  printf '  1. Both the skill and MCP server\n  2. Skill only\n  3. MCP server only\n' >&3
-  while true; do
-    printf 'Choose [1-3, default %s]: ' "$default" >&3
-    read -r answer <&3 || return 1
-    case "${answer:-$default}" in
-      1) mode=--all; return 0 ;;
-      2) mode=--skill-only; return 0 ;;
-      3) mode=--mcp-only; return 0 ;;
-      *) printf 'Enter 1, 2, or 3.\n' >&3 ;;
-    esac
-  done
 }
 
 ask_access() {
@@ -234,8 +195,8 @@ save_preferences() {
   local file="$1" pending
   mkdir -p "$(dirname "$file")"
   pending=$(mktemp "$(dirname "$file")/.installer-choices.XXXXXXXX")
-  printf 'components=%s\naccess=%s\nremote_method=%s\nssh_destination=%s\n' \
-    "${mode#--}" "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
+  printf 'access=%s\nremote_method=%s\nssh_destination=%s\n' \
+    "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
   if ! mv -f "$pending" "$file"; then
     rm -f "$pending"
     return 1
@@ -337,24 +298,77 @@ replace_component() {
 stage_mcp() {
   local source="$1" payload="$2"
   mkdir -p "$payload"
-  # Include the common implementation and client guidance without adding a
-  # discoverable skill or registering skill hooks.
+  # Include the common implementation and client guidance.
   cp -R "$source/scripts" "$source/references" "$source/LICENSE" "$payload/"
-  [[ -f "$source/SKILL.md" ]] && cp "$source/SKILL.md" "$payload/"
   if [[ -f "$source/REVISION" ]]; then
     cp "$source/REVISION" "$payload/"
   fi
 }
 
+resolve_revision() {
+  local repository="$1" requested_ref="$2" output line sha refname
+  if [[ -n "$requested_ref" ]]; then
+    if [[ "$requested_ref" =~ ^[0-9a-f]{40}$ ]]; then
+      printf '%s\n' "$requested_ref"
+      return 0
+    fi
+    if ! output=$(git ls-remote "$repository.git" "refs/tags/${requested_ref}^{}" "refs/tags/${requested_ref}" "refs/heads/${requested_ref}"); then
+      return 1
+    fi
+    local peeled="" tag="" head=""
+    while read -r sha refname; do
+      case "$refname" in
+        "refs/tags/${requested_ref}^{}") peeled="$sha" ;;
+        "refs/tags/${requested_ref}") tag="$sha" ;;
+        "refs/heads/${requested_ref}") head="$sha" ;;
+      esac
+    done <<< "$output"
+    sha="${peeled:-${tag:-$head}}"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    printf '%s\n' "$sha"
+    return 0
+  fi
+
+  if output=$(git ls-remote --tags "$repository.git" 'refs/tags/v*' 2>/dev/null) && [[ -n "$output" ]]; then
+    if sha=$(python3 -c '
+import re, sys
+versions = {}
+for line in sys.stdin:
+    parts = line.split()
+    if len(parts) != 2:
+        continue
+    sha, ref = parts
+    peeled = ref.endswith("^{}")
+    if peeled:
+        ref = ref[:-3]
+    if not ref.startswith("refs/tags/"):
+        continue
+    name = ref[len("refs/tags/"):]
+    if not re.fullmatch(r"v\d+(?:\.\d+)*", name):
+        continue
+    key = tuple(int(p) for p in name[1:].split("."))
+    if key not in versions or peeled:
+        versions[key] = sha
+if versions:
+    print(versions[max(versions)])
+' <<< "$output") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  fi
+
+  output=$(git ls-remote --exit-code "$repository.git" refs/heads/main) || return 1
+  read -r sha _ <<< "$output" || return 1
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s\n' "$sha"
+}
+
 install_taskscout() {
-  local mode="" requested_access="" requested_method="" requested_destination=""
+  local requested_access="" requested_method="" requested_destination="" requested_ref=""
   local reconfigure=false non_interactive=false interactive=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --all|--skill-only|--mcp-only) mode="$1"; shift ;;
-      --skill) mode=--skill-only; shift ;;
-      --mcp) mode=--mcp-only; shift ;;
-      --access|--remote-method|--ssh-destination)
+      --access|--remote-method|--ssh-destination|--ref)
         if [[ $# -lt 2 || "$2" == --* || -z "$2" ]]; then
           usage >&2; return 1
         fi
@@ -362,6 +376,7 @@ install_taskscout() {
           --access) requested_access="$2" ;;
           --remote-method) requested_method="$2" ;;
           --ssh-destination) requested_destination="$2" ;;
+          --ref) requested_ref="$2" ;;
         esac
         shift 2
         ;;
@@ -371,48 +386,20 @@ install_taskscout() {
       *) usage >&2; return 1 ;;
     esac
   done
-  local skills_dir="$HOME/.agents/skills"
-  local skill_destination="$skills_dir/taskscout"
   local mcp_parent="${XDG_DATA_HOME:-$HOME/.local/share}/taskscout"
   local mcp_destination="$mcp_parent/mcp"
   local repository="https://github.com/taskscout/taskscout"
   local ref revision downloaded_revision
   local preferences="${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf"
-  local saved_components="" access_choice="" remote_method="" ssh_destination=""
+  local access_choice="" remote_method="" ssh_destination=""
 
   load_preferences "$preferences"
   if [[ "$non_interactive" == false && ( -t 0 || -t 1 || -t 2 ) ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
     interactive=true
   fi
-  if [[ -z "$mode" ]]; then
-    case "$saved_components" in
-      all|skill-only|mcp-only) mode="--$saved_components" ;;
-      "")
-        mode=--all
-        if [[ -f "$skill_destination/SKILL.md" && ! -f "$mcp_destination/scripts/taskscout_mcp.py" ]]; then
-          mode=--skill-only
-        elif [[ ! -f "$skill_destination/SKILL.md" && -f "$mcp_destination/scripts/taskscout_mcp.py" ]]; then
-          mode=--mcp-only
-        fi
-        ;;
-      *) printf 'Invalid saved component selection. Use --all, --skill-only, or --mcp-only.\n' >&2; return 1 ;;
-    esac
-    if [[ "$interactive" == true ]]; then
-      ask_components
-    fi
-  fi
-  if [[ "$mode" == --skill-only && -n "$requested_access$requested_method$requested_destination" ]]; then
-    printf 'Access choices apply to the TaskScout MCP installation.\n' >&2
-    return 1
-  fi
 
-  if [[ "$mode" != --mcp-only ]]; then
-    [[ -f "$skill_destination/SKILL.md" ]] && check_destination "$skill_destination" SKILL.md
-  fi
-  if [[ "$mode" != --skill-only ]]; then
-    check_destination "$mcp_destination" scripts/taskscout_mcp.py
-    choose_access "$requested_access" "$requested_method" "$requested_destination" "$reconfigure" "$interactive"
-  fi
+  check_destination "$mcp_destination" scripts/taskscout_mcp.py
+  choose_access "$requested_access" "$requested_method" "$requested_destination" "$reconfigure" "$interactive"
   if [[ "$interactive" == true ]]; then
     exec 3>&-
   fi
@@ -421,8 +408,7 @@ install_taskscout() {
     printf 'Install Git before running the TaskScout installer.\n' >&2
     return 1
   fi
-  if ! ref=$(git ls-remote --exit-code "$repository.git" refs/heads/main) ||
-      ! read -r revision _ <<< "$ref" ||
+  if ! revision=$(resolve_revision "$repository" "$requested_ref") ||
       [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
     printf 'Could not resolve the published TaskScout commit.\n' >&2
     return 1
@@ -445,27 +431,15 @@ install_taskscout() {
   test -f "$staged_source/scripts/taskscout_mcp.py"
   printf '%s\n' "$revision" > "$staged_source/REVISION"
 
-  if [[ "$mode" != --skill-only ]]; then
-    stage_mcp "$staged_source" "$staging/mcp"
-    if [[ "$access_choice" == direct ]]; then
-      stage_remote_launcher "$staging/mcp" "$mcp_destination"
-    fi
-    replace_component "$staging/mcp" "$mcp_destination" "$mcp_parent" "TaskScout MCP $revision"
+  stage_mcp "$staged_source" "$staging/mcp"
+  if [[ "$access_choice" == direct ]]; then
+    stage_remote_launcher "$staging/mcp" "$mcp_destination"
   fi
-
-  if [[ "$mode" != --mcp-only ]]; then
-    rm "$staged_source/scripts/taskscout_mcp.py"
-    replace_component "$staged_source" "$skill_destination" "$skills_dir/.." "TaskScout Skill $revision"
-    configure_skill_clients "$skill_destination"
-  fi
-  if [[ "$mode" != --skill-only ]]; then
-    configure_mcp_clients "$mcp_destination"
-  fi
+  replace_component "$staging/mcp" "$mcp_destination" "$mcp_parent" "TaskScout MCP $revision"
+  configure_mcp_clients "$mcp_destination"
   save_preferences "$preferences"
-  if [[ "$mode" != --skill-only ]]; then
-    show_access_setup "$mcp_destination"
-  fi
-  printf 'Start a new chat or restart your client to use the installed components.\n'
+  show_access_setup "$mcp_destination"
+  printf 'Start a new chat or restart your client to use TaskScout.\n'
 }
 
 (install_taskscout "$@")

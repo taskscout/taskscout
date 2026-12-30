@@ -47,7 +47,7 @@ The helper saves the schedule. Use OpenCode's **Run now** for one verification r
 
 ### Codex or ChatGPT
 
-Use the client's own scheduled task or automation feature if present. Select a local execution environment with the installed TaskScout skill or MCP and its Taskwarrior data. In the desktop app, keep the machine and app running when local access is required. Verify that the chosen project or chat can read the user's task data. Schedule the daily prompt, then enable the available completion/push notification in the client's settings and verify delivery to the user's device. See [ChatGPT scheduled tasks](https://learn.chatgpt.com/docs/automations?surface=app).
+Use the client's own scheduled task or automation feature if present. Select a local execution environment with the installed TaskScout MCP server and its Taskwarrior data. In the desktop app, keep the machine and app running when local access is required. Verify that the chosen project or chat can read the user's task data. Schedule the daily prompt, then enable the available completion/push notification in the client's settings and verify delivery to the user's device. See [ChatGPT scheduled tasks](https://learn.chatgpt.com/docs/automations?surface=app).
 
 ### Claude Code or another local agent
 

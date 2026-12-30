@@ -1,6 +1,6 @@
 # Get to work with TaskScout
 
-Tackle your to-do list and plan your day, with an AI assistant. TaskScout is a skill for AI agents such as ChatGPT Codex. The agent runs Taskwarrior on your computer. Chat with it there or connect remotely from your phone. Turn a brain dump into a task list, or line up a whole project so each task unlocks the next.
+Tackle your to-do list and plan your day, with an AI assistant. TaskScout is an MCP server for AI agents such as ChatGPT Codex and OpenCode. The agent runs Taskwarrior on your computer. Chat with it there or connect remotely from your phone. Turn a brain dump into a task list, or line up a whole project so each task unlocks the next.
 
 [Install TaskScout](install.md) on your own computer with one command, or try [TaskScout Cloud](https://cloud.taskscout.org) for confidential, hardware-isolated hosting in Stockholm — no email or personal details required.
 

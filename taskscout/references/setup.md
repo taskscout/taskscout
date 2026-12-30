@@ -6,7 +6,7 @@ Run `task diagnostics` to find the config, database, and hooks. Keep local confi
 
 ## Access from another device
 
-The [TaskScout installer](https://taskscout.org/install/) prompts for components unless specified with `--all`, `--skill-only`, or `--mcp-only`. Both components are the first-install default. Later installations default to the last selection. Press Enter to accept the displayed default at any prompt. The installer also asks first-time MCP users whether they want local access, access through an AI client remotely, or direct private MCP access. It remembers component and non-secret access choices in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. When installing on the user's behalf in a noninteractive tool, reuse saved choices or ask which access option they want if it is relevant. Use explicit component, `--access`, and `--remote-method` flags for selected options. Local access and both components are unattended first-install defaults.
+The [TaskScout installer](https://taskscout.org/install/) asks first-time users whether they want local access, access through an AI client remotely, or direct private MCP access. Press Enter to accept the displayed default at any prompt. It remembers non-secret access choices in `${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf`. When installing on the user's behalf in a noninteractive tool, reuse saved choices or ask which access option they want if it is relevant. Use explicit `--access` and `--remote-method` flags for selected options. Local access is the unattended first-install default.
 
 For remote agent access, help pair the user’s preferred client with the local host. Use the official [OpenCode Mobile app](https://opencode.ai/mobile) with OpenCode 2. Run `opencode pair --remote` on the Taskwarrior host and have the user scan the one-time QR code or paste the link in the app. OpenTunnel supports remote access. Keep OpenCode running and verify that the mobile app can select the Tasks agent and read the agenda. For direct MCP access, the installer supplies a stable stdio launcher for a trusted SSH connection or an authorized [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels). Complete any required connection authorization with the user, then verify that the remote client can list TaskScout tools and read the agenda. SSH keys and tunnel credentials stay with the connection provider. Use `--reconfigure` to revisit the saved choices.
 
@@ -18,7 +18,7 @@ Keep any working sync settings. If none are configured, use the requested backen
 - **Other backends.** Configure a supported TaskChampion, cloud, Git, or local backend, then run `task sync`. When switching servers, back up the database and confirm the intended dataset before syncing. [Taskwarrior sync and recurrence guidance](https://taskwarrior.org/docs/man/task-sync.5/)
 - **Local only.** Leave sync unset. Tell the agent to verify changes locally. Use `--no-sync` for compact reports or set `TASKSCOUT_SYNC=off` in the execution environment.
 
-Verify setup with a read-only report and explain any steps the user needs to complete. From the skill directory, test with `python3 scripts/task_reports.py next`. Add `--no-sync` in local-only mode.
+Verify setup with a read-only report and explain any steps the user needs to complete. From the installed TaskScout MCP directory, test with `python3 scripts/task_reports.py next`. Add `--no-sync` in local-only mode.
 
 ## Default colors and search
 
@@ -40,7 +40,7 @@ On first-time TaskScout setup, follow the [TaskLocale offer guidance](tasklocale
 
 ## Optional hooks
 
-Taskwarrior discovers executable hook files by name in the Hooks location reported by `task diagnostics`. The `hooks` setting enables or disables hook execution. Individual hook paths are registered by placing files or symlinks in that directory. From the skill directory, link the hooks you want. Substitute the reported hooks directory if it differs, and check existing links before replacing them.
+Taskwarrior discovers executable hook files by name in the Hooks location reported by `task diagnostics`. The `hooks` setting enables or disables hook execution. Individual hook paths are registered by placing files or symlinks in that directory. From the TaskScout hooks directory, link the hooks you want. Substitute the reported hooks directory if it differs, and check existing links before replacing them.
 
 ```sh
 mkdir -p "$HOME/.task/hooks"
