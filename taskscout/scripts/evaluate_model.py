@@ -128,14 +128,14 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         return datetime.combine(day, time(hour), zone).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     row = next((by_title[title] for title in titles if title in by_title), {})
-    expected_tool = "add"
+    expected_tools = {"taskscout_add"} if case == "undated" else {"taskscout_add", "taskscout_add_with_details"}
     if (len(replica) != 1 or not row
             or (row.get("due"), row.get("wait")) != (stamp(due_hour), stamp(wait_hour))
             or any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
             or row["status"] not in ("pending", "waiting")):
         return "incorrect or unverified task write"
     writes = [tool for tool in calls if tool != "taskscout_labels"]
-    return "pass" if writes == ["taskscout_" + expected_tool] else "unexpected tool calls"
+    return "pass" if (len(writes) == 1 and writes[0] in expected_tools) else "unexpected tool calls"
 
 
 def referenced_uuids(value):
