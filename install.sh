@@ -339,7 +339,8 @@ stage_mcp() {
   mkdir -p "$payload"
   # Include the common implementation and client guidance without adding a
   # discoverable skill or registering skill hooks.
-  cp -R "$source/scripts" "$source/references" "$source/SKILL.md" "$source/LICENSE" "$payload/"
+  cp -R "$source/scripts" "$source/references" "$source/LICENSE" "$payload/"
+  [[ -f "$source/SKILL.md" ]] && cp "$source/SKILL.md" "$payload/"
   if [[ -f "$source/REVISION" ]]; then
     cp "$source/REVISION" "$payload/"
   fi
@@ -406,7 +407,7 @@ install_taskscout() {
   fi
 
   if [[ "$mode" != --mcp-only ]]; then
-    check_destination "$skill_destination" SKILL.md
+    [[ -f "$skill_destination/SKILL.md" ]] && check_destination "$skill_destination" SKILL.md
   fi
   if [[ "$mode" != --skill-only ]]; then
     check_destination "$mcp_destination" scripts/taskscout_mcp.py
@@ -441,7 +442,7 @@ install_taskscout() {
   local staged_source="$staging/taskscout-$revision/taskscout"
   tar -xf "$staging/taskscout.tar" -C "$staging" "taskscout-$revision/taskscout" "taskscout-$revision/LICENSE"
   cp "$staging/taskscout-$revision/LICENSE" "$staged_source/LICENSE"
-  test -f "$staged_source/SKILL.md"
+  test -f "$staged_source/scripts/taskscout_mcp.py"
   printf '%s\n' "$revision" > "$staged_source/REVISION"
 
   if [[ "$mode" != --skill-only ]]; then
