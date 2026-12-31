@@ -30,7 +30,7 @@ configure_opencode() {
     "$destination/scripts/taskscout_mcp.py" "$uv" "$major" "${agent_args[@]+"${agent_args[@]}"}"; then
     printf 'The TaskScout MCP server is installed. See the dedicated OpenCode tools guide for manual setup.\n' >&2
   elif [[ "$major" -ge 2 && "$install_agent_flag" != true ]]; then
-    printf 'OpenCode 2: TaskScout tools are available in existing agents (such as Build). Pass --install-agent to optionally add the dedicated Tasks agent.\n'
+    printf 'OpenCode 2: TaskScout tools are available in existing agents (such as Build). Pass --install-agent to optionally add the dedicated task agent.\n'
   fi
 }
 
@@ -81,8 +81,8 @@ Usage: install.sh [access options]
   --http-port PORT                     Loopback port for --access local-http (default: 8765).
   --install-service                    Install a persistent user service for --access local-http.
   --no-service                         Do not install a persistent service for --access local-http.
-  --install-agent                      Also register the optional dedicated OpenCode 2 Tasks agent.
-  --no-agent                           Do not register the dedicated OpenCode 2 Tasks agent (default).
+  --install-agent                      Also register the optional dedicated OpenCode 2 task agent.
+  --no-agent                           Do not register the dedicated OpenCode 2 task agent (default).
   --ref REF                            Install a specific version tag, branch, or commit SHA.
   --reconfigure                        Ask again about remote access.
   --non-interactive                    Reuse saved access choices or first-install defaults.
@@ -174,7 +174,7 @@ ask_opencode_agent() {
   fi
   printf '\nOpenCode 2 works with TaskScout in existing agents (such as Build).\n' >&3
   while true; do
-    printf 'Also register the optional dedicated Tasks agent? %s: ' "$prompt_hint" >&3
+    printf 'Also register the optional dedicated task agent? %s: ' "$prompt_hint" >&3
     read -r answer <&3 || return 1
     case "${answer:-$default}" in
       y|Y|yes|YES) install_agent=true; return 0 ;;

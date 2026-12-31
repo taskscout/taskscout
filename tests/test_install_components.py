@@ -151,7 +151,7 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertNotIn("Pass --install-agent", result.stdout)
         config = json.loads((self.home / "config" / "opencode" / "opencode.json").read_text())
         self.assertIn(str(self.mcp / "references" / "opencode-agent.md"),
-                      config["agents"]["Tasks"]["system"])
+                      config["agents"]["task"]["system"])
         self.assertEqual(self.saved_choices()["install_agent"], "true")
 
         # Upgrade preserves the opted-in preference.
@@ -166,16 +166,16 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
     def test_interactive_choice_is_remembered_until_reconfigured(self):
         output = self.interactive_install("2\n\n")
         self.assertIn("How will you access TaskScout?", output)
-        self.assertIn("optional dedicated Tasks agent", output)
+        self.assertIn("optional dedicated task agent", output)
         self.assertEqual(self.saved_choices()["access"], "agent")
         self.assertEqual(self.saved_choices()["install_agent"], "false")
         output = self.interactive_install()
         self.assertNotIn("How will you access TaskScout?", output)
-        self.assertNotIn("optional dedicated Tasks agent", output)
+        self.assertNotIn("optional dedicated task agent", output)
         self.assertIn("remote access through your AI client", output)
         output = self.interactive_install("1\ny\n", "--reconfigure")
         self.assertIn("How will you access TaskScout?", output)
-        self.assertIn("optional dedicated Tasks agent", output)
+        self.assertIn("optional dedicated task agent", output)
         self.assertEqual(self.saved_choices()["access"], "local")
         self.assertEqual(self.saved_choices()["install_agent"], "true")
 

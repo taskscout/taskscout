@@ -113,8 +113,76 @@ def migrate_tool_permissions(source):
     return source
 
 
-def require_alias_confirmation(source):
-    rule = {"action": "taskscout_save_alias", "resource": "*", "effect": "ask"}
+SERVER_FALLBACK = "taskscout"
+AGENT_FALLBACK = "task"
+
+
+def is_taskscout_local_server(entry):
+    if not isinstance(entry, dict) or entry.get("type") != "local":
+        return False
+    command = entry.get("command")
+    if not isinstance(command, list) or not command:
+        return False
+    last = command[-1]
+    return isinstance(last, str) and Path(last).name in ("taskscout-mcp.py", "taskscout_mcp.py")
+
+
+def is_taskscout_agent(entry):
+    return isinstance(entry, dict) and "opencode-agent.md" in entry.get("system", "")
+
+
+def next_available_name(preferred, taken_lower):
+    if preferred.lower() not in taken_lower:
+        return preferred
+    index = 2
+    while f"{preferred}-{index}".lower() in taken_lower:
+        index += 1
+    return f"{preferred}-{index}"
+
+
+def select_server_name(configs, route_prefix):
+    taken_lower = set()
+    for config in configs:
+        node = config
+        for key in route_prefix:
+            node = node.get(key, {}) if isinstance(node, dict) else {}
+        if not isinstance(node, dict):
+            continue
+        for name, entry in node.items():
+            if is_taskscout_local_server(entry):
+                return name, None
+            taken_lower.add(name.lower())
+    chosen = next_available_name(SERVER_FALLBACK, taken_lower)
+    note = None
+    if chosen != SERVER_FALLBACK:
+        note = f'MCP server name "{SERVER_FALLBACK}" is already in use; registered TaskScout as "{chosen}".'
+    return chosen, note
+
+
+def select_agent_name(config_dir, current, existing_configs):
+    taken_lower = set()
+    for folder in ("agents", "agent"):
+        parent = config_dir / folder
+        if parent.is_dir():
+            for path in parent.glob("*.md"):
+                taken_lower.add(path.stem.lower())
+    for config in [current, *existing_configs]:
+        agents = config.get("agents") if isinstance(config, dict) else None
+        if not isinstance(agents, dict):
+            continue
+        for name, entry in agents.items():
+            if is_taskscout_agent(entry) and name not in ("TaskScout", "taskscout"):
+                return name, None
+            taken_lower.add(name.lower())
+    chosen = next_available_name(AGENT_FALLBACK, taken_lower)
+    note = None
+    if chosen != AGENT_FALLBACK:
+        note = f'Agent name "{AGENT_FALLBACK}" is already in use; registered the optional TaskScout agent as "{chosen}".'
+    return chosen, note
+
+
+def require_alias_confirmation(source, server_name="taskscout"):
+    rule = {"action": f"{server_name}_save_alias", "resource": "*", "effect": "ask"}
     masked = mask_jsonc(source)
     member = members_at(masked, masked.index("{")).get("permissions")
     if member is None:
@@ -129,7 +197,7 @@ def require_alias_confirmation(source):
     return source[:insertion] + separator + "\n    " + json.dumps(rule) + source[insertion:]
 
 
-def taskscout_tool_names(script):
+def taskscout_tool_names(script, server_name="taskscout"):
     """Find the exposed MCP names without starting the server."""
     result = []
     for node in ast.walk(ast.parse(Path(script).read_text(encoding="utf-8"))):
@@ -141,41 +209,43 @@ def taskscout_tool_names(script):
                     isinstance(decorator.func.value, ast.Name) and decorator.func.value.id == "mcp"):
                 name = next((kw.value.value for kw in decorator.keywords
                              if kw.arg == "name" and isinstance(kw.value, ast.Constant)), node.name)
-                result.append("taskscout_" + name)
+                result.append(f"{server_name}_{name}")
     return sorted(result)
 
 
-def taskscout_agent(script, global_rules=()):
+def taskscout_agent(script, global_rules=(), server_name="taskscout"):
     """Build the focused agent while retaining applicable user tool restrictions."""
     directory = Path(script).resolve().parent.parent
     reference = directory / "references"
+    prefix = f"{server_name}_"
+    alias_tool = f"{prefix}save_alias"
     permissions = [
         {"action": "*", "resource": "*", "effect": "deny"},
-        {"action": "taskscout_*", "resource": "*", "effect": "allow"},
+        {"action": f"{prefix}*", "resource": "*", "effect": "allow"},
         {"action": "read", "resource": str(reference / "**"), "effect": "allow"},
         {"action": "external_directory", "resource": str(directory), "effect": "allow"},
         {"action": "external_directory", "resource": str(directory / "**"), "effect": "allow"},
     ]
-    names = taskscout_tool_names(script)
+    names = taskscout_tool_names(script, server_name)
     for rule in global_rules:
         if not isinstance(rule, dict) or not isinstance(rule.get("action"), str):
             continue
         action = rule["action"]
         if action == "*":
-            permissions.append({**rule, "action": "taskscout_*"})
-        elif action.startswith("taskscout_"):
+            permissions.append({**rule, "action": f"{prefix}*"})
+        elif action.startswith(prefix):
             permissions.append(rule.copy())
         else:
             matched = [name for name in names if fnmatchcase(name, action)]
-            if not matched and fnmatchcase("taskscout_save_alias", action):
-                matched = ["taskscout_save_alias"]
+            if not matched and fnmatchcase(alias_tool, action):
+                matched = [alias_tool]
             permissions.extend({**rule, "action": name} for name in matched)
     # Preserve an explicit denial. Otherwise an alias always needs a user decision.
     alias_effect = next((rule["effect"] for rule in reversed(permissions)
-                         if fnmatchcase("taskscout_save_alias", rule["action"])
+                         if fnmatchcase(alias_tool, rule["action"])
                          and rule.get("resource") == "*"), "ask")
     if alias_effect == "allow":
-        permissions.append({"action": "taskscout_save_alias", "resource": "*", "effect": "ask"})
+        permissions.append({"action": alias_tool, "resource": "*", "effect": "ask"})
     return {
         "description": "Manage personal tasks, reminders, agendas and projects with TaskScout.",
         "mode": "primary",
@@ -200,30 +270,49 @@ def register_confirmation_instructions(source, script, existing_configs):
 
 
 
-def register_agent(source, script, existing_configs):
+def register_agent(source, script, existing_configs, config_dir=None, server_name="taskscout"):
     current = json.loads(mask_jsonc(source))
+    target_dir = Path(config_dir) if config_dir is not None else None
+    taken_lower = set()
+    if target_dir is not None:
+        for folder in ("agents", "agent"):
+            parent = target_dir / folder
+            if parent.is_dir():
+                for path in parent.glob("*.md"):
+                    taken_lower.add(path.stem.lower())
     for config in [current, *existing_configs]:
         agents = config.get("agents") if isinstance(config, dict) else None
         if not isinstance(agents, dict):
             continue
-        if "Tasks" in agents:
-            return source
-        for legacy_id in ("TaskScout", "taskscout"):
-            if legacy_id not in agents:
-                continue
-            legacy = agents[legacy_id]
-            if config is current and isinstance(legacy, dict) and "opencode-agent.md" in legacy.get("system", ""):
-                masked = mask_jsonc(source)
-                _, start, _ = members_at(masked, masked.index("{"))["agents"]
-                _, begin, _ = members_at(masked, start)[legacy_id]
-                key = list(re.finditer(r'"' + re.escape(legacy_id) + r'"\s*:', masked[start:begin]))[-1]
-                return source[:start + key.start()] + '"Tasks"' + source[start + key.start() + len(json.dumps(legacy_id)):]
-            return source
+        for name, entry in agents.items():
+            if is_taskscout_agent(entry) and name not in ("TaskScout", "taskscout"):
+                return source, None
+            taken_lower.add(name.lower())
+    for legacy_id in ("TaskScout", "taskscout"):
+        agents = current.get("agents") if isinstance(current, dict) else None
+        if isinstance(agents, dict) and legacy_id in agents and is_taskscout_agent(agents[legacy_id]):
+            rename_taken = taken_lower - {legacy_id.lower()}
+            chosen = next_available_name(AGENT_FALLBACK, rename_taken)
+            if chosen == legacy_id:
+                return source, None
+            masked = mask_jsonc(source)
+            _, start, _ = members_at(masked, masked.index("{"))["agents"]
+            _, begin, _ = members_at(masked, start)[legacy_id]
+            key = list(re.finditer(r'"' + re.escape(legacy_id) + r'"\s*:', masked[start:begin]))[-1]
+            note = None
+            if chosen != AGENT_FALLBACK:
+                note = f'Agent name "{AGENT_FALLBACK}" is already in use; registered the optional TaskScout agent as "{chosen}".'
+            updated = source[:start + key.start()] + json.dumps(chosen) + source[start + key.start() + len(json.dumps(legacy_id)):]
+            return updated, note
+    chosen = next_available_name(AGENT_FALLBACK, taken_lower)
+    note = None
+    if chosen != AGENT_FALLBACK:
+        note = f'Agent name "{AGENT_FALLBACK}" is already in use; registered the optional TaskScout agent as "{chosen}".'
     rules = []
     for config in [*existing_configs, current]:
         if isinstance(config, dict) and isinstance(config.get("permissions"), list):
             rules.extend(config["permissions"])
-    return register(source, ("agents", "Tasks"), taskscout_agent(script, rules))
+    return register(source, ("agents", chosen), taskscout_agent(script, rules, server_name=server_name)), note
 
 
 def main():
@@ -241,34 +330,49 @@ def main():
         "type": "local",
         "command": [uv, "run", "--no-project", "--with", "mcp==1.30.0", "python", script],
     }
-    route = ("mcp", "taskscout")
+    route_prefix = ("mcp",)
     if int(major) >= 2:
-        route = ("mcp", "servers", "taskscout")
+        route_prefix = ("mcp", "servers")
         server["codemode"] = False
 
+    existing_data = []
     config = configs[-1]
+    chosen_existing = False
     for candidate in configs:
         if not candidate.exists():
             continue
-        config = candidate
         data = json.loads(mask_jsonc(candidate.read_text(encoding="utf-8")))
-        for key in route[:-1]:
-            data = data.get(key, {}) if isinstance(data, dict) else {}
-        if isinstance(data, dict) and route[-1] in data:
-            break
-    else:
+        existing_data.append(data)
+        node = data
+        for key in route_prefix:
+            node = node.get(key, {}) if isinstance(node, dict) else {}
+        if not chosen_existing and isinstance(node, dict) and any(
+            is_taskscout_local_server(entry) for entry in node.values()
+        ):
+            config = candidate
+            chosen_existing = True
+    if not chosen_existing:
         if configs[0].exists():
             config = configs[0]
+        elif configs[1].exists():
+            config = configs[1]
     config = config.resolve()
     source = config.read_text(encoding="utf-8") if config.exists() else "{}\n"
+    current_data = json.loads(mask_jsonc(source))
+    other_configs = [json.loads(mask_jsonc(candidate.read_text(encoding="utf-8")))
+                     for candidate in configs if candidate.is_file() and candidate.resolve() != config]
+    server_name, server_note = select_server_name([current_data, *other_configs], route_prefix)
+    route = (*route_prefix, server_name)
     updated = register(source, route, server)
+    notes = [server_note] if server_note else []
     if int(major) >= 2:
-        updated = require_alias_confirmation(migrate_tool_permissions(updated))
-        # Existing user-defined agents take precedence over the installed profile.
-        other_configs = [json.loads(mask_jsonc(candidate.read_text(encoding="utf-8")))
-                         for candidate in configs if candidate.is_file() and candidate.resolve() != config]
-        if with_agent and not any((directory / folder / "taskscout.md").exists() for folder in ("agents", "agent")):
-            updated = register_agent(updated, script, other_configs)
+        updated = require_alias_confirmation(migrate_tool_permissions(updated), server_name=server_name)
+        if with_agent:
+            updated, agent_note = register_agent(
+                updated, script, other_configs, config_dir=directory, server_name=server_name
+            )
+            if agent_note:
+                notes.append(agent_note)
         updated = register_confirmation_instructions(updated, script, other_configs)
     if updated == source:
         return
@@ -285,6 +389,8 @@ def main():
         finally:
             if pending.exists():
                 pending.unlink()
+    for note in notes:
+        print(note)
     print(f"Updated TaskScout configuration in {config}. Restart OpenCode to load it.")
 
 

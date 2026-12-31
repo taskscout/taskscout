@@ -12,7 +12,7 @@ Task management in AI chat, built on Taskwarrior. No Taskwarrior experience need
 
 TaskScout is moving toward an MCP-first architecture, with the goal of making its MCP server sufficiently comprehensive to support personal task management independently.
 
-An optional dedicated Tasks agent in OpenCode provides a focused conversational interface alongside TaskScout's tools in any general-purpose MCP client. It can handle routine and advanced task management through TaskScout's tools.
+An optional dedicated `task` agent in OpenCode provides a focused conversational interface alongside TaskScout's tools in any general-purpose MCP client. It can handle routine and advanced task management through TaskScout's tools.
 
 ### Architectural principles
 
