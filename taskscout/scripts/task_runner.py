@@ -16,7 +16,12 @@ ZERO_POST_ARG_COMMANDS = frozenset({
     "count", "delete", "done", "history.daily", "start", "stop", "sync",
 })
 MODIFIER_COMMANDS = frozenset({"add", "modify"})
-DISALLOWED_MODIFIER_FIELDS = frozenset({"id", "limit", "uuid"})
+DISALLOWED_MODIFIER_FIELDS = frozenset({
+    "entry", "id", "imask", "limit", "mask", "modified",
+    "parent", "rc", "recur", "rtype", "urgency", "uuid",
+})
+READ_ONLY_COMMANDS = frozenset({"count", "export", "history.daily"})
+READ_ONLY_RC_OVERRIDES = frozenset({"rc.hooks=off"})
 ALLOWED_EXPORT_REPORTS = frozenset({"active", "next"})
 TEXT_COMMANDS = frozenset({"add", "annotate", "denotate"})
 DENIED_COMMANDS = frozenset({
@@ -71,6 +76,7 @@ def validate_task_args(args):
     command = None
     pre_tokens = []
     post_tokens = []
+    rc_tokens = []
     tail_tokens = ()
     has_terminator = False
     for index, token in enumerate(args):
@@ -91,6 +97,7 @@ def validate_task_args(args):
         if _RC_TOKEN.match(token):
             if token not in ALLOWED_RC_OVERRIDES:
                 raise ValueError(f"Disallowed Taskwarrior config override: {token!r}.")
+            rc_tokens.append(token)
             continue
         if token == "-" and command == "import" and not pre_tokens and not post_tokens:
             post_tokens.append(token)
@@ -115,6 +122,10 @@ def validate_task_args(args):
         raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
     if command is None:
         raise ValueError("Disallowed Taskwarrior command: missing allowed command.")
+    if command not in READ_ONLY_COMMANDS:
+        for token in rc_tokens:
+            if token in READ_ONLY_RC_OVERRIDES:
+                raise ValueError(f"Disallowed Taskwarrior config override for {command!r}: {token!r}.")
     if command == "import":
         if pre_tokens or post_tokens != ["-"]:
             raise ValueError("Disallowed Taskwarrior import argument.")
@@ -139,9 +150,10 @@ def validate_task_args(args):
         if command == "modify" and not post_tokens:
             raise ValueError("Disallowed Taskwarrior command: 'modify' requires at least one modification.")
         for token in post_tokens:
+            base_field = token.partition(":")[0].split(".", 1)[0].casefold()
             is_modifier_field = (
                 _FIELD_TOKEN.fullmatch(token)
-                and token.partition(":")[0].casefold() not in DISALLOWED_MODIFIER_FIELDS
+                and base_field not in DISALLOWED_MODIFIER_FIELDS
             )
             if not (_TAG_TOKEN.fullmatch(token) or is_modifier_field):
                 raise ValueError(f"Disallowed Taskwarrior command: invalid modifier {token!r} for {command!r}.")

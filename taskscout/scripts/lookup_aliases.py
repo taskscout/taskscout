@@ -212,7 +212,7 @@ def label_filter(expression):
             continue
         field = token.partition(":")[0].casefold()
         if (re.fullmatch(r"[a-zA-Z][\w.-]*:[^\r\n]*", token)
-                and field not in {"rc", "limit"} and not field.startswith("rc.")):
+                and field.split(".", 1)[0] not in {"rc", "limit"}):
             normalized.append(token)
             expect_operand = False
             continue

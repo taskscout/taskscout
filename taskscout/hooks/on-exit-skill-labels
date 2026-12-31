@@ -33,7 +33,7 @@ def refresh(path, context):
         fcntl.flock(lock, fcntl.LOCK_EX)
         raw = subprocess.check_output(
             ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "export"],
-            env=env, text=True, stderr=subprocess.PIPE, timeout=30,
+            env=env, stdin=subprocess.DEVNULL, text=True, stderr=subprocess.PIPE, timeout=30,
         )
         rows = json.loads(raw)
         observed = {

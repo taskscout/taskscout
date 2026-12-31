@@ -125,7 +125,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
             and written_task.get("created") is not False
             and _needs_project_definition_check(written_project)
         ):
-            definitions = run(PROJECT_METADATA, "pending", "--project", written_project,
+            definitions = run(PROJECT_METADATA, "pending", *_option_args("--project", written_project),
                               key="definitions", expected=dict)
             if definitions["status"] == "ok":
                 projects = definitions["definitions"]["projects"]

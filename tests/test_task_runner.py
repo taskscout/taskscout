@@ -73,7 +73,7 @@ class TaskRunnerTests(unittest.TestCase):
 
         for expr in (
             "--", "++", "-.", "rc.hooks=off", "rc:/tmp/evil", "rc.hooks:off",
-            "limit:5", "execute", 'project:"foo\x1bbar"', "project:foo\tbar",
+            "limit:5", "limit.is:5", "limit.not:1", "execute", 'project:"foo\x1bbar"', "project:foo\tbar",
         ):
             with self.subTest(expr=expr):
                 with self.assertRaises(ValueError):
@@ -111,8 +111,15 @@ class TaskRunnerTests(unittest.TestCase):
             (uid, "modify"),
             (uid, "modify", "or"),
             (uid, "modify", "uuid:" + uid2),
+            (uid, "modify", "uuid.is:" + uid2),
             (uid, "modify", "id:1"),
             (uid, "modify", "limit:5"),
+            (uid, "modify", "limit.not:5"),
+            (uid, "modify", "entry:20260101T000000Z"),
+            (uid, "modify", "parent:" + uid2),
+            (uid, "modify", "recur:1d"),
+            ("add", "entry:20260101T000000Z", "--", "Title"),
+            ("add", "uuid.is:" + uid, "--", "Title"),
             (uid, "annotate"),
             (uid, "annotate", "+PENDING", "--", "note"),
             (uid, "annotate", "--"),
@@ -180,6 +187,43 @@ class TaskRunnerTests(unittest.TestCase):
     def test_allows_filter_field_values_containing_command_words(self):
         args = ("rc.json.array=on", "description:execute", "project:config", "export")
         self.assertEqual(validate_task_args(args), args)
+
+    def test_restricts_hooks_off_override_to_read_only_commands(self):
+        uid = "11111111-1111-4111-8111-111111111111"
+        for read_args in (
+            ("rc.hooks=off", "rc.json.array=on", "export"),
+            ("rc.hooks=off", "count"),
+            ("rc.hooks=off", "history.daily"),
+        ):
+            with self.subTest(read_args=read_args):
+                self.assertEqual(validate_task_args(read_args), read_args)
+        for write_args in (
+            ("rc.hooks=off", "add", "--", "Title"),
+            ("add", "rc.hooks=off", "--", "Title"),
+            ("rc.hooks=off", uid, "modify", "project:home"),
+            ("rc.hooks=off", uid, "delete"),
+            ("rc.hooks=off", uid, "done"),
+            ("rc.hooks=off", uid, "start"),
+            ("rc.hooks=off", uid, "stop"),
+            ("rc.hooks=off", uid, "annotate", "--", "Note"),
+            ("rc.hooks=off", uid, "denotate", "--", "Note"),
+            ("rc.hooks=off", "import", "-"),
+            ("rc.hooks=off", "sync"),
+        ):
+            with self.subTest(write_args=write_args):
+                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior config override"):
+                    validate_task_args(write_args)
+
+    def test_request_validates_wingtask_method_and_path(self):
+        from request import validate_request_target
+
+        self.assertEqual(validate_request_target("get", "/tasks?status=pending"), ("GET", "/tasks?status=pending"))
+        for bad_method in ("TRACE", "CONNECT", "GET\nX-Evil: 1"):
+            with self.assertRaises(ValueError):
+                validate_request_target(bad_method, "/tasks")
+        for bad_path in ("tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin", "/tasks\nHost: evil"):
+            with self.assertRaises(ValueError):
+                validate_request_target("GET", bad_path)
 
     def test_end_to_end_temp_taskwarrior(self):
         with TemporaryDirectory(prefix="taskscout-runner-test-") as directory:

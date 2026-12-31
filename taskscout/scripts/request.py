@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small authenticated WingTask API client. Reads token only from environment."""
+"""Small authenticated WingTask API client. Reads token from macOS Keychain."""
 import argparse
 import json
 import subprocess
@@ -8,6 +8,23 @@ import urllib.error
 import urllib.request
 
 BASE = "https://app.wingtask.com/api/v1"
+ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+
+
+def validate_request_target(method, path):
+    """Validate the HTTP method and relative WingTask API path."""
+    upper_method = method.upper()
+    if upper_method not in ALLOWED_METHODS:
+        raise ValueError(f"Unsupported HTTP method: {method}. Use GET, POST, PUT, PATCH, or DELETE.")
+    if not path.startswith("/") or path.startswith("//"):
+        raise ValueError("Path must begin with one slash and be relative to /api/v1.")
+    if "#" in path:
+        raise ValueError("Fragments are not valid API paths.")
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path):
+        raise ValueError("API path cannot contain whitespace or control characters.")
+    if ".." in path.split("?", 1)[0].split("/"):
+        raise ValueError("API path cannot contain '..' traversal segments.")
+    return upper_method, path
 
 
 def main():
@@ -19,6 +36,10 @@ def main():
 
     if sys.platform != "darwin":
         sys.exit("WingTask credentials must be read from macOS Keychain.")
+    try:
+        method, path = validate_request_target(args.method, args.path)
+    except ValueError as exc:
+        sys.exit(str(exc))
     token = None
     # Keychain Access may index the item by service or by visible label.
     for selector in ("-s", "-l"):
@@ -31,10 +52,6 @@ def main():
             break
     if not token:
         sys.exit("No WingTask token found in macOS Keychain as a generic password named wingtask-api-token.")
-    if not args.path.startswith("/") or args.path.startswith("//"):
-        sys.exit("Path must begin with one slash and be relative to /api/v1.")
-    if "#" in args.path:
-        sys.exit("Fragments are not valid API paths.")
 
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     data = None
@@ -45,8 +62,8 @@ def main():
             sys.exit(f"Invalid JSON body: {exc}")
         headers["Content-Type"] = "application/json"
 
-    request = urllib.request.Request(BASE + args.path, data=data, headers=headers,
-                                     method=args.method.upper())
+    request = urllib.request.Request(BASE + path, data=data, headers=headers,
+                                     method=method)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             body = response.read().decode("utf-8")
