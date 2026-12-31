@@ -6,9 +6,20 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 BASE = "https://app.wingtask.com/api/v1"
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects so Bearer tokens are never forwarded off-origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
 def validate_request_target(method, path):
@@ -62,10 +73,14 @@ def main():
             sys.exit(f"Invalid JSON body: {exc}")
         headers["Content-Type"] = "application/json"
 
-    request = urllib.request.Request(BASE + path, data=data, headers=headers,
+    target = BASE + path
+    parsed = urlsplit(target)
+    if parsed.scheme != "https" or parsed.netloc != "app.wingtask.com":
+        sys.exit("WingTask requests must target https://app.wingtask.com.")
+    request = urllib.request.Request(target, data=data, headers=headers,
                                      method=method)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with _NO_REDIRECT_OPENER.open(request, timeout=30) as response:
             body = response.read().decode("utf-8")
             if body:
                 try:

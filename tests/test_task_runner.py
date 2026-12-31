@@ -130,9 +130,14 @@ class TaskRunnerTests(unittest.TestCase):
             ("project:home", "sync"),
             ("sync", "+PENDING"),
             ("export", "active", "+PENDING"),
+            ("limit.is:5", "export"),
+            ("limit.not:5", "export"),
+            ("limit:-1", "export"),
+            ("limit:5", "count"),
+            ("limit:5", "history.daily"),
         ):
             with self.subTest(bad_args=bad_args):
-                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior command"):
+                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior "):
                     validate_task_args(bad_args)
 
     def test_rejects_multiple_commands_multiple_reports_and_non_text_terminators(self):
@@ -175,6 +180,8 @@ class TaskRunnerTests(unittest.TestCase):
                     validate_task_args(bad_ctrl)
 
     def test_does_not_invoke_subprocess_on_rejected_args(self):
+        import subprocess
+
         with patch("task_runner.subprocess.run") as mock_run:
             with self.assertRaises(ValueError):
                 run_task_command("task", ("execute", "id"))
@@ -183,6 +190,8 @@ class TaskRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior executable"):
                 run_task_command("sh", ("export",))
             mock_run.assert_not_called()
+            run_task_command("task", ("export",))
+            self.assertEqual(mock_run.call_args.kwargs["stdin"], subprocess.DEVNULL)
 
     def test_allows_filter_field_values_containing_command_words(self):
         args = ("rc.json.array=on", "description:execute", "project:config", "export")
@@ -215,7 +224,8 @@ class TaskRunnerTests(unittest.TestCase):
                     validate_task_args(write_args)
 
     def test_request_validates_wingtask_method_and_path(self):
-        from request import validate_request_target
+        import urllib.request
+        from request import _NoRedirectHandler, validate_request_target
 
         self.assertEqual(validate_request_target("get", "/tasks?status=pending"), ("GET", "/tasks?status=pending"))
         for bad_method in ("TRACE", "CONNECT", "GET\nX-Evil: 1"):
@@ -224,6 +234,8 @@ class TaskRunnerTests(unittest.TestCase):
         for bad_path in ("tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin", "/tasks\nHost: evil"):
             with self.assertRaises(ValueError):
                 validate_request_target("GET", bad_path)
+        req = urllib.request.Request("https://app.wingtask.com/api/v1/tasks", headers={"Authorization": "Bearer secret"})
+        self.assertIsNone(_NoRedirectHandler().redirect_request(req, None, 302, "Found", {}, "https://evil.example/"))
 
     def test_end_to_end_temp_taskwarrior(self):
         with TemporaryDirectory(prefix="taskscout-runner-test-") as directory:

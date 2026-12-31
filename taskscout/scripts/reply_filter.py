@@ -13,6 +13,17 @@ from verified_replies import direct_confirmation, direct_response
 
 KNOWN_PREFIXES = ("<|channel>thought\n<channel|>",)
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects from upstream so proxy traffic stays on loopback."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
 def loopback_origin(value):
@@ -62,7 +73,7 @@ def probe(upstream, model):
         upstream + "/v1/chat/completions", data, {"Content-Type": "application/json"},
     )
     content = []
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with _NO_REDIRECT_OPENER.open(request, timeout=30) as response:
         for line in response:
             if line.startswith(b"data: {"):
                 event = json.loads(line[6:])
@@ -121,7 +132,9 @@ def filter_stream_event(event, prefixes, marker):
 
 def is_valid_proxy_path(path):
     """Return whether path is a safe origin-form HTTP request target."""
-    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "\\" in path:
+        return False
+    if ".." in path.split("?", 1)[0].split("/"):
         return False
     return not any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path)
 
@@ -145,6 +158,9 @@ class Handler(BaseHTTPRequestHandler):
     def forward(self):
         if not is_valid_proxy_path(self.path):
             self.send_error(400, "Invalid request path")
+            return
+        if "Transfer-Encoding" in self.headers:
+            self.send_error(501, "Transfer-Encoding is not supported")
             return
         try:
             size = parse_content_length(self.headers.get("Content-Length"))
@@ -173,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         }
         request = urllib.request.Request(self.upstream + self.path, body, headers, method=self.command)
         try:
-            response = urllib.request.urlopen(request, timeout=120)
+            response = _NO_REDIRECT_OPENER.open(request, timeout=120)
         except urllib.error.HTTPError as error:
             response = error
         except OSError:
@@ -183,27 +199,39 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with response:
                 content_type = response.headers.get("Content-Type", "")
-                self.send_response(response.status)
-                self.send_header("Content-Type", content_type)
-                self.end_headers()
                 if "text/event-stream" in content_type:
+                    self.send_response(response.status)
+                    self.send_header("Content-Type", content_type)
+                    self.end_headers()
                     prefixes = {}
                     for line in response:
                         if marker and line.startswith(b"data: {"):
-                            event = json.loads(line[6:])
-                            filter_stream_event(event, prefixes, marker)
-                            line = b"data: " + json.dumps(event).encode() + b"\n"
+                            try:
+                                event = json.loads(line[6:])
+                                filter_stream_event(event, prefixes, marker)
+                                line = b"data: " + json.dumps(event).encode() + b"\n"
+                            except ValueError:
+                                pass
                         self.wfile.write(line)
                         self.wfile.flush()
                 else:
-                    payload = response.read()
+                    payload = response.read(MAX_RESPONSE_BYTES + 1)
+                    if len(payload) > MAX_RESPONSE_BYTES:
+                        self.send_error(502, "Upstream response too large")
+                        return
                     if marker and response.status == 200:
-                        event = json.loads(payload)
-                        for choice in event.get("choices", ()):
-                            message = choice.get("message", {})
-                            if isinstance(message.get("content"), str):
-                                message["content"] = message["content"].removeprefix(marker)
-                        payload = json.dumps(event).encode()
+                        try:
+                            event = json.loads(payload)
+                            for choice in event.get("choices", ()):
+                                message = choice.get("message", {})
+                                if isinstance(message.get("content"), str):
+                                    message["content"] = message["content"].removeprefix(marker)
+                            payload = json.dumps(event).encode()
+                        except ValueError:
+                            pass
+                    self.send_response(response.status)
+                    self.send_header("Content-Type", content_type)
+                    self.end_headers()
                     self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):
             return

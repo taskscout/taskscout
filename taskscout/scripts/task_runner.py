@@ -43,6 +43,7 @@ ALLOWED_RC_OVERRIDES = frozenset({
 _RC_TOKEN = re.compile(r"^rc(?:$|[.:=])", re.IGNORECASE)
 _TAG_TOKEN = re.compile(r"^[+-][\w][\w.-]*$")
 _FIELD_TOKEN = re.compile(r"^[a-zA-Z][\w.-]*:[^\r\n]*$")
+_LIMIT_TOKEN = re.compile(r"^limit:[0-9]+$")
 _UUID_TOKEN = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
 _FILTER_TOKENS = frozenset({"(", ")", "( +PENDING or +WAITING )"})
 _BOOLEAN_OPERATORS = frozenset({"and", "or", "xor"})
@@ -135,6 +136,10 @@ def validate_task_args(args):
             raise ValueError(f"Disallowed Taskwarrior command: {command!r} requires a single task UUID.")
     elif command in {"add", "sync"} and pre_tokens:
         raise ValueError(f"Disallowed Taskwarrior command: unexpected pre-command argument for {command!r}.")
+    for token in pre_tokens:
+        if token.partition(":")[0].split(".", 1)[0].casefold() == "limit":
+            if command != "export" or not _LIMIT_TOKEN.fullmatch(token):
+                raise ValueError(f"Disallowed Taskwarrior argument: {token!r}.")
     if command == "export":
         if len(post_tokens) > 1 or (post_tokens and post_tokens[0] not in ALLOWED_EXPORT_REPORTS):
             raise ValueError("Disallowed Taskwarrior command: unexpected argument after 'export'.")
@@ -173,6 +178,8 @@ def run_task_command(executable, args, *, env=None, input_data=None, timeout=30,
         "timeout": timeout,
         "check": check,
     }
+    if input_data is None:
+        kwargs["stdin"] = subprocess.DEVNULL
     if stdout is not None or stderr is not None:
         kwargs["stdout"] = stdout
         kwargs["stderr"] = stderr

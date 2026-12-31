@@ -100,14 +100,19 @@ class VerifiedReplyTests(unittest.TestCase):
         self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
 
     def test_reply_filter_validates_proxy_path_and_content_length(self):
+        import urllib.request
+        from reply_filter import _NoRedirectHandler
+
         self.assertTrue(is_valid_proxy_path("/v1/chat/completions"))
-        for bad_path in ("", "http://example.com/v1", "//evil.com/v1", "/v1/chat\nHost: evil"):
+        for bad_path in ("", "http://example.com/v1", "//evil.com/v1", "/v1/../secret", "/v1\\secret", "/v1/chat\nHost: evil"):
             self.assertFalse(is_valid_proxy_path(bad_path))
         self.assertEqual(parse_content_length(None), 0)
         self.assertEqual(parse_content_length("42"), 42)
         for bad_length in ("-1", "abc", "+5", "12 34"):
             with self.assertRaises(ValueError):
                 parse_content_length(bad_length)
+        req = urllib.request.Request("http://127.0.0.1:1234/v1/models", headers={"Authorization": "Bearer local"})
+        self.assertIsNone(_NoRedirectHandler().redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/"))
 
 
 if __name__ == "__main__":

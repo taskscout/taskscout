@@ -96,7 +96,7 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
             command = [uv, "run", "--no-project", "--script"]
         result = subprocess.run(
             [*command, str(helper), *args],
-            capture_output=True, text=True, timeout=180,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
         )
         if result.returncode:
             return _error_response(task_error_detail(result.stderr, result.stdout, "TaskScout command failed."))
