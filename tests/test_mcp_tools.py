@@ -3916,6 +3916,118 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertEqual(res2["status"], "ok")
         self.assertEqual(mock_note.call_count, 2)
 
+    def test_add_task_forwards_start_now_across_variants(self):
+        mock_reply = {
+            "status": "ok",
+            "task": {"iter": "P1D"},
+            "reply_to_user": "Added.",
+            "reply_to_user_bullet": "- Added.",
+        }
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP, "label_choices", return_value={"status": "ok", "enabled": False}),
+            patch.object(MCP, "run", return_value=mock_reply) as mocked,
+        ):
+            MCP.add_task(title="Write report", start_now=True)
+            MCP.add_task(title="Pay bill", due_date="today", start_now=True)
+            MCP.add_task(title="Stretch", iter="P1D", recurrence_type="chained", start_now=True)
+        self.assertEqual(mocked.call_args_list[0].args, (MCP.WRITE, "add", "--start", "--", "Write report"))
+        self.assertEqual(
+            mocked.call_args_list[1].args,
+            (MCP.WRITE, "add", "--timezone", "America/Boise", "--start", "--due", "today", "--", "Pay bill"),
+        )
+        self.assertEqual(
+            mocked.call_args_list[2].args,
+            (MCP.WRITE, "add", "--iter=P1D", "--repeat-type", "chained", "--due", "today",
+             "--timezone", "America/Boise", "--start", "--", "Stretch"),
+        )
+
+    def test_modify_task_combines_fields_validates_conflicts_and_supports_bulk_targets(self):
+        u1 = "11111111-2222-3333-4444-555555555551"
+        u2 = "11111111-2222-3333-4444-555555555552"
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(MCP, "run", return_value={"status": "ok", "reply_to_user_bullet": "- Updated."}) as mocked,
+        ):
+            self.assertEqual(MCP.modify_task()["status"], "error")
+            self.assertEqual(MCP.modify_task(uuid=UUID(u1), targets=[{"uuid": u2, "expected_title": "B"}])["status"], "error")
+            self.assertEqual(MCP.modify_task(uuid=UUID(u1))["status"], "error")
+            self.assertEqual(MCP.modify_task(uuid=UUID(u1), completed_date="2026-12-20")["status"], "error")
+            self.assertEqual(
+                MCP.modify_task(uuid=UUID(u1), expected_title="A", completed=True, project="home")["status"],
+                "error",
+            )
+            self.assertEqual(
+                MCP.modify_task(uuid=UUID(u1), project="home")["status"],
+                "error",
+            )
+            self.assertEqual(mocked.call_count, 0)
+
+            res = MCP.modify_task(
+                uuid=UUID(u1),
+                expected_title="Old title",
+                title="New title",
+                project="clear",
+                priority="H",
+                add_tags=["next"],
+                due_date="2027-01-10",
+            )
+            self.assertEqual(res["status"], "ok")
+            mocked.assert_called_once_with(
+                MCP.WRITE, "modify", u1, "--expect-title", "Old title", "--title=New title",
+                "--timezone", "America/Boise", "--due", "2027-01-10", "--project=clear",
+                "--priority=H", "--add-tag", "next", key="task", expected=dict,
+            )
+
+            mocked.reset_mock()
+            bulk = MCP.modify_task(
+                project="clear",
+                priority="L",
+                targets=[{"uuid": u1, "expected_title": "A"}, {"uuid": u2, "expected_title": "B"}],
+            )
+            self.assertEqual(bulk["status"], "ok")
+            self.assertEqual(bulk["count"], 2)
+            self.assertEqual(bulk["reply_to_user"], "- Updated.\n- Updated.")
+            self.assertEqual(mocked.call_count, 2)
+
+    def test_add_task_start_now_and_bulk_multi_field_modify_end_to_end(self):
+        with patch.dict(os.environ, self.env):
+            first = MCP.add_task(title="Draft design doc", project="work", start_now=True, no_auto_labels=True)
+            second = MCP.add_task(title="Review design doc", project="work", no_auto_labels=True)
+            self.assertEqual(first["status"], "ok")
+            self.assertEqual(second["status"], "ok")
+            self.assertIn("start", first["task"])
+            self.assertNotIn("start", second["task"])
+
+            u1 = UUID(first["task"]["uuid"])
+            u2 = UUID(second["task"]["uuid"])
+            combined = MCP.modify_task(
+                uuid=u1,
+                expected_title="Draft design doc",
+                title="Finalize design doc",
+                priority="H",
+                add_tags=["urgent"],
+            )
+            self.assertEqual(combined["status"], "ok")
+            self.assertEqual(combined["task"]["description"], "Finalize design doc")
+            self.assertEqual(combined["task"]["priority"], "H")
+            self.assertEqual(combined["task"]["tags"], ["urgent"])
+            self.assertEqual(combined["task"]["project"], "work")
+            self.assertIn("start", combined["task"])
+
+            cleared = MCP.modify_task(
+                project="clear",
+                targets=[
+                    {"uuid": str(u1), "expected_title": "Finalize design doc"},
+                    {"uuid": str(u2), "expected_title": "Review design doc"},
+                ],
+            )
+            self.assertEqual(cleared["status"], "ok")
+            self.assertEqual(cleared["count"], 2)
+            self.assertEqual(cleared["error_count"], 0)
+            for item in cleared["results"]:
+                self.assertNotIn("project", item["task"])
+
 
 
 

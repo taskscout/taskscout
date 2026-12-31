@@ -962,7 +962,8 @@ def _validate_priority(priority: str, *, allow_clear: bool = False) -> tuple[str
 
 def _build_add_args(
     *, no_auto_labels: bool = False, labels: list[str] | None = None,
-    project: str = "", priority: str = "", note: str = "", extra: tuple[str, ...] | list[str] = (),
+    project: str = "", priority: str = "", note: str = "", start_now: bool = False,
+    extra: tuple[str, ...] | list[str] = (),
 ) -> tuple[list[str] | None, dict | None]:
     if note and not note.strip():
         return None, _error_response("Provide non-empty note text.")
@@ -993,6 +994,8 @@ def _build_add_args(
         args.extend(["--priority", priority])
     if cleaned_note := note.strip():
         args.extend(_option_args("--annotate", cleaned_note))
+    if start_now:
+        args.append("--start")
     args.extend(extra)
     for label in labels or []:
         args.extend(["--labels", label])
@@ -1006,6 +1009,7 @@ def add_undated(
     project: ExplicitProject = "",
     priority: PriorityChoice = "",
     note: NoteText = "",
+    start_now: bool = False,
 ) -> dict:
     """Add, sync, and verify one undated task or reminder.
 
@@ -1015,7 +1019,8 @@ def add_undated(
     if title_error is not None:
         return title_error
     args, error = _build_add_args(
-        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
+        note=note, start_now=start_now,
     )
     if error is not None:
         return error
@@ -1034,11 +1039,12 @@ def ensure_rolling_reminder(
     reminder_time: str = "",
     priority: PriorityChoice = "",
     note: NoteText = "",
+    start_now: bool = False,
 ) -> dict:
     """Ensure a chained rolling reminder (measured from completion, e.g. 'at least every other day' -> iter='P2D')."""
     return ensure_recurring_reminder(
         title, iter, "chained", first_due_date, first_due_time, no_auto_labels, labels, project,
-        reminder_date, reminder_time, priority, note,
+        reminder_date, reminder_time, priority, note, start_now=start_now,
     )
 
 
@@ -1067,6 +1073,7 @@ def ensure_recurring_reminder(
     reminder_time: str = "",
     priority: PriorityChoice = "",
     note: NoteText = "",
+    start_now: bool = False,
 ) -> dict:
     """Find or create a recurring reminder ('at least every X' -> chained, 'every X' -> fixed, 'skip missed' -> fixed+).
 
@@ -1104,7 +1111,8 @@ def ensure_recurring_reminder(
     if wait_dt is not None and due_dt is not None and wait_dt > due_dt:
         return _error_response("The initial reminder/wait date cannot be after the first deadline.")
     common_args, error = _build_add_args(
-        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note,
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
+        note=note, start_now=start_now,
     )
     if error is not None:
         return error
@@ -1167,6 +1175,7 @@ def add_with_details(
     project: ExplicitProject = "",
     priority: PriorityChoice = "",
     note: NoteText = "",
+    start_now: bool = False,
 ) -> dict:
     """Add, sync, and verify one new task with due/wait/scheduled timing, priority, note, or prerequisite_uuid.
 
@@ -1187,7 +1196,8 @@ def add_with_details(
         return error
     extra = [*date_args, *(["--depends", str(prerequisite_uuid)] if prerequisite_uuid else [])]
     common_args, error = _build_add_args(
-        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority, note=note, extra=extra,
+        no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
+        note=note, start_now=start_now, extra=extra,
     )
     if error is not None:
         return error
@@ -1582,7 +1592,7 @@ def add_task(
             title=title, iter=iter, recurrence_type=recurrence_type or "chained",
             first_due_date=due_date, first_due_time=due_time, no_auto_labels=no_auto_labels,
             labels=labels, project=project, reminder_date=wait_date, reminder_time=wait_time,
-            priority=priority, note=note,
+            priority=priority, note=note, start_now=start_now,
         )
     if any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time)) or prerequisite_uuid is not None:
         return add_with_details(
@@ -1590,17 +1600,87 @@ def add_task(
             scheduled_date=scheduled_date, scheduled_time=scheduled_time,
             reminder_date=wait_date, reminder_time=wait_time,
             no_auto_labels=no_auto_labels, labels=labels, project=project, priority=priority,
-            note=note, prerequisite_uuid=prerequisite_uuid,
+            note=note, prerequisite_uuid=prerequisite_uuid, start_now=start_now,
         )
     return add_undated(
         title=title, no_auto_labels=no_auto_labels, labels=labels, project=project,
-        priority=priority, note=note,
+        priority=priority, note=note, start_now=start_now,
     )
+
+
+def _prepare_standard_modify_args(
+    *,
+    title: str = "",
+    project: str = "",
+    priority: str = "",
+    add_tags: list[str] | None = None,
+    remove_tags: list[str] | None = None,
+    clear_tags: bool = False,
+    due_date: str = "",
+    due_time: str = "",
+    scheduled_date: str = "",
+    scheduled_time: str = "",
+    wait_date: str = "",
+    wait_time: str = "",
+) -> tuple[list[str], bool, dict | None]:
+    """Validate combinable modify fields once and return (cli_args, requires_expected_title, error)."""
+    args = []
+    if title.strip():
+        cleaned_title, error = _validate_title(title)
+        if error is not None:
+            return [], False, error
+        args.append(f"--title={cleaned_title}")
+    has_timing = any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time))
+    if has_timing:
+        tz_args, date_args, error = _timing_cli_args(
+            (
+                ("--due", due_date, due_time, time(23, 59, 59)),
+                ("--wait", wait_date, wait_time, time.min),
+                ("--scheduled", scheduled_date, scheduled_time, time.min),
+            ),
+            "TaskScout's local server time zone is not configured.",
+            allow_clear=True,
+        )
+        if error is not None:
+            return [], False, error
+        args.extend([*tz_args, *date_args])
+    has_project = bool(project.strip())
+    if has_project:
+        target_project = project.strip()
+        if is_clear_value(target_project):
+            args.append("--project=clear")
+        else:
+            cleaned_project, error = validate_project_name(target_project)
+            if error:
+                return [], False, _error_response(error)
+            _, glossary_error = _read_glossary_or_error()
+            if glossary_error is not None:
+                return [], False, glossary_error
+            args.append(f"--project={cleaned_project}")
+    has_priority = bool(priority)
+    if has_priority:
+        cleaned_priority, error = _validate_priority(priority, allow_clear=True)
+        if error is not None:
+            return [], False, error
+        args.append(f"--priority={cleaned_priority}")
+    has_tags = bool(add_tags or remove_tags or clear_tags)
+    if has_tags:
+        cleaned_add, cleaned_remove, tag_error = validate_tag_updates(
+            add_tags, remove_tags, clear_tags, require_change=True,
+        )
+        if tag_error:
+            return [], False, _error_response(tag_error)
+        if clear_tags:
+            args.append("--clear-tags")
+        args.extend(arg for tag in cleaned_add for arg in ("--add-tag", tag))
+        args.extend(arg for tag in cleaned_remove for arg in ("--remove-tag", tag))
+    requires_expected = has_timing or has_project or has_priority or has_tags
+    return args, requires_expected, None
 
 
 @mcp.tool(name="modify")
 def modify_task(
-    uuid: UUID,
+    uuid: UUID | None = None,
     expected_title: str = "",
     title: str = "",
     project: str = "",
@@ -1621,34 +1701,80 @@ def modify_task(
     completed: bool = False,
     completed_date: str = "",
     reopen_from: Literal["", "completed", "deleted"] = "",
+    targets: list[dict] | None = None,
 ) -> dict:
-    """Modify, reschedule, re-link, adjust recurrence, rename, complete, or reopen a verified task. Look up the task's UUID with query first if unknown."""
-    if completed:
-        return complete_task(uuid=uuid, completed_date=completed_date)
-    if reopen_from:
-        return reopen_task(uuid=uuid, expected_title=expected_title, from_status=reopen_from)
-    if add_prerequisite is not None:
-        return link_dependency(uuid=uuid, prerequisite_uuid=add_prerequisite)
-    if remove_prerequisite is not None:
-        return unlink_dependency(uuid=uuid, prerequisite_uuid=remove_prerequisite)
-    if iter.strip():
-        return change_recurrence_interval(uuid=uuid, expected_title=expected_title, iter=iter)
-    if recurrence_type:
-        return change_recurrence_type(uuid=uuid, expected_title=expected_title, recurrence_type=recurrence_type)
-    if any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time)):
-        return update_timing(
-            uuid=uuid, expected_title=expected_title, deadline_date=due_date, deadline_time=due_time,
-            scheduled_date=scheduled_date, scheduled_time=scheduled_time, reminder_date=wait_date, reminder_time=wait_time,
+    """Modify fields (combinable in one call), reschedule, re-link, adjust recurrence, rename, complete, or reopen one or more verified tasks (pass uuid or targets). Look up UUIDs with query first."""
+    if targets is not None and uuid is not None:
+        return _error_response("Provide either uuid or targets, not both.")
+    if targets is None and uuid is None:
+        return _error_response("Provide uuid and expected_title, or targets.")
+    if completed_date.strip() and not completed:
+        return _error_response("Set completed=true when providing completed_date.")
+    has_standard = bool(
+        title.strip() or project.strip() or priority
+        or add_tags or remove_tags or clear_tags
+        or any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time))
+    )
+    active = [
+        name for name, enabled in (
+            ("completed", completed),
+            ("reopen", bool(reopen_from)),
+            ("add_prerequisite", add_prerequisite is not None),
+            ("remove_prerequisite", remove_prerequisite is not None),
+            ("iter", bool(iter.strip())),
+            ("recurrence_type", bool(recurrence_type)),
+            ("fields", has_standard),
         )
-    if title.strip():
-        return rename_task(uuid=uuid, title=title)
-    if project.strip():
-        return update_project(uuid=uuid, expected_title=expected_title, project=project)
-    if priority:
-        return update_priority(uuid=uuid, expected_title=expected_title, priority=priority)
-    if add_tags or remove_tags or clear_tags:
-        return update_tags(uuid=uuid, expected_title=expected_title, add_tags=add_tags, remove_tags=remove_tags, clear_tags=clear_tags)
-    return _error_response("Provide a modification field (title, timing, project, priority, tags, dependency, recurrence, completed, or reopen_from).")
+        if enabled
+    ]
+    if len(active) > 1:
+        return _error_response(
+            "Combine only standard field edits (title, timing, project, priority, tags) in one modify call; "
+            "run completion, reopen, dependency, or recurrence changes separately."
+        )
+    if not active:
+        return _error_response(
+            "Provide a modification field (title, timing, project, priority, tags, dependency, recurrence, completed, or reopen_from)."
+        )
+    mode = active[0]
+    if mode == "completed":
+        action = lambda u, _t: complete_task(uuid=u, completed_date=completed_date)
+    elif mode == "reopen":
+        action = lambda u, t: reopen_task(uuid=u, expected_title=t, from_status=reopen_from)
+    elif mode == "add_prerequisite":
+        action = lambda u, _t: link_dependency(uuid=u, prerequisite_uuid=add_prerequisite)
+    elif mode == "remove_prerequisite":
+        action = lambda u, _t: unlink_dependency(uuid=u, prerequisite_uuid=remove_prerequisite)
+    elif mode == "iter":
+        action = lambda u, t: change_recurrence_interval(uuid=u, expected_title=t, iter=iter)
+    elif mode == "recurrence_type":
+        action = lambda u, t: change_recurrence_type(uuid=u, expected_title=t, recurrence_type=recurrence_type)
+    else:
+        field_args, requires_expected, error = _prepare_standard_modify_args(
+            title=title, project=project, priority=priority,
+            add_tags=add_tags, remove_tags=remove_tags, clear_tags=clear_tags,
+            due_date=due_date, due_time=due_time,
+            scheduled_date=scheduled_date, scheduled_time=scheduled_time,
+            wait_date=wait_date, wait_time=wait_time,
+        )
+        if error is not None:
+            return error
+
+        def action(u: UUID, t: str) -> dict:
+            if requires_expected:
+                cleaned_expected, err = _require_expected_title(t)
+                if err is not None:
+                    return err
+                expect_args = _option_args("--expect-title", cleaned_expected)
+            elif cleaned := t.strip():
+                expect_args = _option_args("--expect-title", cleaned)
+            else:
+                expect_args = []
+            return run(WRITE, "modify", str(u), *expect_args, *field_args, key="task", expected=dict)
+
+    if targets is not None:
+        return _run_bulk_targets(action, targets)
+    return action(uuid, expected_title)
 
 
 def _is_loopback_host(host: str) -> bool:
