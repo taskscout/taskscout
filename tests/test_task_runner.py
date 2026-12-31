@@ -87,6 +87,8 @@ class TaskRunnerTests(unittest.TestCase):
         self.assertEqual(validate_task_args(note_args), note_args)
 
     def test_rejects_unscoped_single_task_commands_and_dangling_dash(self):
+        uid = "11111111-1111-4111-8111-111111111111"
+        uid2 = "22222222-2222-4222-8222-222222222222"
         for bad_args in (
             ("delete",),
             ("+PENDING", "delete"),
@@ -94,10 +96,33 @@ class TaskRunnerTests(unittest.TestCase):
             ("modify", "project:home"),
             ("start",),
             ("stop",),
-            ("11111111-1111-4111-8111-111111111111",),
-            ("modify", "11111111-1111-4111-8111-111111111111"),
+            (uid,),
+            ("modify", uid),
             ("export", "-"),
-            ("11111111-1111-4111-8111-111111111111", "delete", "-"),
+            (uid, "delete", "-"),
+            (uid, "or", "+PENDING", "delete"),
+            ("(", uid, "or", uid2, ")", "done"),
+            (uid, uid2, "delete"),
+            ("+PENDING", uid, "delete"),
+            (uid, "delete", "+PENDING"),
+            (uid, "done", "project:home"),
+            (uid, "start", "+PENDING"),
+            (uid, "stop", "project:home"),
+            (uid, "modify"),
+            (uid, "modify", "or"),
+            (uid, "modify", "uuid:" + uid2),
+            (uid, "modify", "id:1"),
+            (uid, "modify", "limit:5"),
+            (uid, "annotate"),
+            (uid, "annotate", "+PENDING", "--", "note"),
+            (uid, "annotate", "--"),
+            (uid, "denotate", "--"),
+            ("+PENDING", "add", "--", "Title"),
+            ("add", "or", "--", "Title"),
+            ("add", "--"),
+            ("project:home", "sync"),
+            ("sync", "+PENDING"),
+            ("export", "active", "+PENDING"),
         ):
             with self.subTest(bad_args=bad_args):
                 with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior command"):

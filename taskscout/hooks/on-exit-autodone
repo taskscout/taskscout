@@ -15,7 +15,7 @@ ELIGIBLE = ["status:pending", "autodone:yes", "-BLOCKED"]
 def run_task(env, *args):
     result = subprocess.run(
         [TASK, "rc.context=none", "rc.color=off", "rc.json.array=on", *args],
-        env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
     )
     return result
 
@@ -65,12 +65,15 @@ def main():
         return 0
 
     sys.stdin.read()
-    env = {**os.environ, GUARD: "1", "TASKRC": args["rc"], "TASKDATA": args["data"]}
+    env = {**os.environ, GUARD: "1"}
+    for argument, variable in (("rc", "TASKRC"), ("data", "TASKDATA")):
+        if args.get(argument):
+            env[variable] = args[argument]
     completed = set()
     exit_status = 0
     try:
         complete_ready_tasks(env, completed)
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Auto-completion error: {error}")
         exit_status = 1
 
@@ -81,7 +84,7 @@ def main():
             count = len(completed)
             noun = "task" if count == 1 else "tasks"
             print(f"Synced {count} auto-completed {noun}.")
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"Auto-completion sync error: {error}")
             exit_status = 1
     return exit_status

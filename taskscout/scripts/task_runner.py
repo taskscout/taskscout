@@ -12,6 +12,11 @@ ALLOWED_COMMANDS = frozenset({
 SINGLE_TASK_COMMANDS = frozenset({
     "annotate", "delete", "denotate", "done", "modify", "start", "stop",
 })
+ZERO_POST_ARG_COMMANDS = frozenset({
+    "count", "delete", "done", "history.daily", "start", "stop", "sync",
+})
+MODIFIER_COMMANDS = frozenset({"add", "modify"})
+DISALLOWED_MODIFIER_FIELDS = frozenset({"id", "limit", "uuid"})
 ALLOWED_EXPORT_REPORTS = frozenset({"active", "next"})
 TEXT_COMMANDS = frozenset({"add", "annotate", "denotate"})
 DENIED_COMMANDS = frozenset({
@@ -52,24 +57,34 @@ def _has_control_chars(token, *, allow_newline=False):
     )
 
 
+def _is_uuid_token(token):
+    return bool(
+        _UUID_TOKEN.fullmatch(token)
+        or (token[:5].casefold() == "uuid:" and _UUID_TOKEN.fullmatch(token[5:]))
+    )
+
+
 def validate_task_args(args):
-    """Enforce allowed Taskwarrior commands, UUID scoping, and hardcoded rc overrides."""
+    """Enforce allowed Taskwarrior commands, strict UUID scoping, and hardcoded rc overrides."""
     if any("\x00" in token for token in args):
         raise ValueError("Disallowed Taskwarrior argument: null byte.")
-    commands = []
-    reports = []
-    non_rc = []
-    has_uuid = False
+    command = None
+    pre_tokens = []
+    post_tokens = []
+    tail_tokens = ()
+    has_terminator = False
     for index, token in enumerate(args):
         if token == "--":
-            if not commands:
+            if command is None:
                 raise ValueError("Disallowed Taskwarrior command: missing allowed command before '--'.")
-            if commands[0] not in TEXT_COMMANDS:
-                raise ValueError(f"Disallowed Taskwarrior command: '--' is not permitted with {commands[0]!r}.")
-            allow_newline = commands[0] in {"annotate", "denotate"}
-            for tail in args[index + 1:]:
+            if command not in TEXT_COMMANDS:
+                raise ValueError(f"Disallowed Taskwarrior command: '--' is not permitted with {command!r}.")
+            allow_newline = command in {"annotate", "denotate"}
+            tail_tokens = args[index + 1:]
+            for tail in tail_tokens:
                 if _has_control_chars(tail, allow_newline=allow_newline):
                     raise ValueError("Disallowed Taskwarrior argument: control character.")
+            has_terminator = True
             break
         if _has_control_chars(token):
             raise ValueError("Disallowed Taskwarrior argument: control character.")
@@ -77,40 +92,59 @@ def validate_task_args(args):
             if token not in ALLOWED_RC_OVERRIDES:
                 raise ValueError(f"Disallowed Taskwarrior config override: {token!r}.")
             continue
-        non_rc.append(token)
-        if token == "-" and commands == ["import"] and non_rc == ["import", "-"]:
+        if token == "-" and command == "import" and not pre_tokens and not post_tokens:
+            post_tokens.append(token)
             continue
-        is_uuid = bool(
-            _UUID_TOKEN.fullmatch(token)
-            or (token[:5].casefold() == "uuid:" and _UUID_TOKEN.fullmatch(token[5:]))
-        )
-        if is_uuid and not commands:
-            has_uuid = True
+        if token in ALLOWED_EXPORT_REPORTS and command == "export" and not post_tokens:
+            post_tokens.append(token)
+            continue
         if (
             token in _FILTER_TOKENS
             or token.casefold() in _BOOLEAN_OPERATORS
-            or is_uuid
+            or _is_uuid_token(token)
             or _TAG_TOKEN.fullmatch(token)
             or _FIELD_TOKEN.fullmatch(token)
         ):
+            (pre_tokens if command is None else post_tokens).append(token)
             continue
         if _is_denied_command(token):
             raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
-        if token in ALLOWED_COMMANDS:
-            if commands:
-                raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
-            commands.append(token)
-            continue
-        if token in ALLOWED_EXPORT_REPORTS and commands == ["export"] and not reports:
-            reports.append(token)
+        if token in ALLOWED_COMMANDS and command is None:
+            command = token
             continue
         raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
-    if not commands:
+    if command is None:
         raise ValueError("Disallowed Taskwarrior command: missing allowed command.")
-    if commands[0] == "import" and non_rc != ["import", "-"]:
-        raise ValueError("Disallowed Taskwarrior import argument.")
-    if commands[0] in SINGLE_TASK_COMMANDS and not has_uuid:
-        raise ValueError(f"Disallowed Taskwarrior command: {commands[0]!r} requires a task UUID.")
+    if command == "import":
+        if pre_tokens or post_tokens != ["-"]:
+            raise ValueError("Disallowed Taskwarrior import argument.")
+        return tuple(args)
+    if command in SINGLE_TASK_COMMANDS:
+        if len(pre_tokens) != 1 or not _is_uuid_token(pre_tokens[0]):
+            raise ValueError(f"Disallowed Taskwarrior command: {command!r} requires a single task UUID.")
+    elif command in {"add", "sync"} and pre_tokens:
+        raise ValueError(f"Disallowed Taskwarrior command: unexpected pre-command argument for {command!r}.")
+    if command == "export":
+        if len(post_tokens) > 1 or (post_tokens and post_tokens[0] not in ALLOWED_EXPORT_REPORTS):
+            raise ValueError("Disallowed Taskwarrior command: unexpected argument after 'export'.")
+    elif command in ZERO_POST_ARG_COMMANDS:
+        if post_tokens:
+            raise ValueError(f"Disallowed Taskwarrior command: unexpected argument after {command!r}.")
+    elif command in {"annotate", "denotate"}:
+        if post_tokens or not has_terminator or not tail_tokens:
+            raise ValueError(f"Disallowed Taskwarrior command: {command!r} requires '--' and text.")
+    elif command in MODIFIER_COMMANDS:
+        if command == "add" and (not has_terminator or not tail_tokens):
+            raise ValueError("Disallowed Taskwarrior command: 'add' requires '--' and a title.")
+        if command == "modify" and not post_tokens:
+            raise ValueError("Disallowed Taskwarrior command: 'modify' requires at least one modification.")
+        for token in post_tokens:
+            is_modifier_field = (
+                _FIELD_TOKEN.fullmatch(token)
+                and token.partition(":")[0].casefold() not in DISALLOWED_MODIFIER_FIELDS
+            )
+            if not (_TAG_TOKEN.fullmatch(token) or is_modifier_field):
+                raise ValueError(f"Disallowed Taskwarrior command: invalid modifier {token!r} for {command!r}.")
     return tuple(args)
 
 
