@@ -114,6 +114,77 @@ class VerifiedReplyTests(unittest.TestCase):
         req = urllib.request.Request("http://127.0.0.1:1234/v1/models", headers={"Authorization": "Bearer local"})
         self.assertIsNone(_NoRedirectHandler().redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/"))
 
+    def test_reply_filter_handler_rejects_duplicate_content_length_and_truncated_body(self):
+        from email.message import Message
+        from io import BytesIO
+        from reply_filter import Handler
+
+        def run_handler(raw_headers, body_bytes):
+            errors = []
+            handler = Handler.__new__(Handler)
+            handler.command = "POST"
+            handler.path = "/v1/chat/completions"
+            headers = Message()
+            for key, value in raw_headers:
+                headers.add_header(key, value)
+            handler.headers = headers
+            handler.rfile = BytesIO(body_bytes)
+            handler.wfile = BytesIO()
+            handler.send_error = lambda code, msg=None: errors.append((code, msg))
+            handler.forward()
+            return errors
+
+        self.assertEqual(
+            run_handler([("Content-Length", "2"), ("Content-Length", "2")], b"{}")[0][0],
+            400,
+        )
+        self.assertEqual(
+            run_handler([("Content-Length", "10")], b"{}")[0][0],
+            400,
+        )
+        self.assertEqual(
+            run_handler([("Transfer-Encoding", "chunked")], b"0\r\n\r\n")[0][0],
+            501,
+        )
+
+    def test_reply_filter_streaming_enforces_response_byte_limit(self):
+        from email.message import Message
+        from io import BytesIO
+        from unittest.mock import patch
+        import reply_filter
+
+        class FakeResponse:
+            status = 200
+            def __init__(self, lines):
+                self.headers = Message()
+                self.headers.add_header("Content-Type", "text/event-stream")
+                self._lines = lines
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def __iter__(self):
+                return iter(self._lines)
+
+        handler = reply_filter.Handler.__new__(reply_filter.Handler)
+        handler.command = "POST"
+        handler.path = "/v1/chat/completions"
+        handler.upstream = "http://127.0.0.1:1234"
+        handler.rules = {}
+        handler.direct_taskscout_replies = False
+        handler.headers = Message()
+        handler.headers.add_header("Content-Length", "2")
+        handler.rfile = BytesIO(b"{}")
+        handler.wfile = BytesIO()
+        handler.send_response = lambda *_: None
+        handler.send_header = lambda *_: None
+        handler.end_headers = lambda: None
+
+        with patch.object(reply_filter, "MAX_RESPONSE_BYTES", 10), \
+             patch.object(reply_filter._NO_REDIRECT_OPENER, "open", return_value=FakeResponse([b"data: 12\n", b"data: 3456\n"])):
+            handler.forward()
+        self.assertEqual(handler.wfile.getvalue(), b"data: 12\n")
+
 
 if __name__ == "__main__":
     unittest.main()

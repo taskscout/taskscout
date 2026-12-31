@@ -70,8 +70,8 @@ def _is_uuid_token(token):
     )
 
 
-def validate_task_args(args):
-    """Enforce allowed Taskwarrior commands, strict UUID scoping, and hardcoded rc overrides."""
+def _validate_task_args_with_command(args):
+    """Validate Taskwarrior arguments and return (command, checked_args)."""
     if any("\x00" in token for token in args):
         raise ValueError("Disallowed Taskwarrior argument: null byte.")
     command = None
@@ -130,7 +130,7 @@ def validate_task_args(args):
     if command == "import":
         if pre_tokens or post_tokens != ["-"]:
             raise ValueError("Disallowed Taskwarrior import argument.")
-        return tuple(args)
+        return command, tuple(args)
     if command in SINGLE_TASK_COMMANDS:
         if len(pre_tokens) != 1 or not _is_uuid_token(pre_tokens[0]):
             raise ValueError(f"Disallowed Taskwarrior command: {command!r} requires a single task UUID.")
@@ -162,7 +162,12 @@ def validate_task_args(args):
             )
             if not (_TAG_TOKEN.fullmatch(token) or is_modifier_field):
                 raise ValueError(f"Disallowed Taskwarrior command: invalid modifier {token!r} for {command!r}.")
-    return tuple(args)
+    return command, tuple(args)
+
+
+def validate_task_args(args):
+    """Enforce allowed Taskwarrior commands, strict UUID scoping, and hardcoded rc overrides."""
+    return _validate_task_args_with_command(args)[1]
 
 
 def run_task_command(executable, args, *, env=None, input_data=None, timeout=30,
@@ -170,7 +175,12 @@ def run_task_command(executable, args, *, env=None, input_data=None, timeout=30,
     """Validate executable and arguments and invoke Taskwarrior without rc/execute bypasses."""
     if not executable or Path(executable).name not in {"task", "task.exe"}:
         raise ValueError(f"Disallowed Taskwarrior executable: {executable!r}.")
-    checked = validate_task_args(args)
+    command, checked = _validate_task_args_with_command(args)
+    if command == "import":
+        if input_data is None:
+            raise ValueError("Disallowed Taskwarrior import argument: missing stdin payload.")
+    elif input_data is not None:
+        raise ValueError(f"Disallowed Taskwarrior stdin for {command!r}.")
     kwargs = {
         "env": env,
         "input": input_data,

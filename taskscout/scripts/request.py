@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 BASE = "https://app.wingtask.com/api/v1"
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -29,6 +30,8 @@ def validate_request_target(method, path):
         raise ValueError(f"Unsupported HTTP method: {method}. Use GET, POST, PUT, PATCH, or DELETE.")
     if not path.startswith("/") or path.startswith("//"):
         raise ValueError("Path must begin with one slash and be relative to /api/v1.")
+    if "\\" in path:
+        raise ValueError("API path cannot contain backslashes.")
     if "#" in path:
         raise ValueError("Fragments are not valid API paths.")
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path):
@@ -36,6 +39,14 @@ def validate_request_target(method, path):
     if ".." in path.split("?", 1)[0].split("/"):
         raise ValueError("API path cannot contain '..' traversal segments.")
     return upper_method, path
+
+
+def read_bounded_body(stream, limit=MAX_RESPONSE_BYTES):
+    """Read a response stream up to limit bytes, raising ValueError if exceeded."""
+    payload = stream.read(limit + 1)
+    if len(payload) > limit:
+        raise ValueError(f"WingTask response exceeded {limit} bytes.")
+    return payload
 
 
 def main():
@@ -56,7 +67,7 @@ def main():
     for selector in ("-s", "-l"):
         result = subprocess.run(
             ["security", "find-generic-password", selector, "wingtask-api-token", "-w"],
-            capture_output=True, text=True, check=False,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=15,
         )
         if result.returncode == 0:
             token = result.stdout.rstrip("\n")
@@ -81,7 +92,7 @@ def main():
                                      method=method)
     try:
         with _NO_REDIRECT_OPENER.open(request, timeout=30) as response:
-            body = response.read().decode("utf-8")
+            body = read_bounded_body(response).decode("utf-8")
             if body:
                 try:
                     print(json.dumps(json.loads(body), ensure_ascii=False, indent=2))
@@ -89,8 +100,13 @@ def main():
                     print(body)
             else:
                 print("{}")
+    except ValueError as exc:
+        sys.exit(str(exc))
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
+        try:
+            body = read_bounded_body(exc).decode("utf-8", errors="replace")
+        except ValueError as size_exc:
+            sys.exit(str(size_exc))
         try:
             detail = json.dumps(json.loads(body), ensure_ascii=False)
         except json.JSONDecodeError:

@@ -73,8 +73,12 @@ def probe(upstream, model):
         upstream + "/v1/chat/completions", data, {"Content-Type": "application/json"},
     )
     content = []
+    total = 0
     with _NO_REDIRECT_OPENER.open(request, timeout=30) as response:
         for line in response:
+            total += len(line)
+            if total > MAX_RESPONSE_BYTES:
+                raise ValueError("Upstream response too large.")
             if line.startswith(b"data: {"):
                 event = json.loads(line[6:])
                 for choice in event.get("choices", ()):
@@ -162,20 +166,31 @@ class Handler(BaseHTTPRequestHandler):
         if "Transfer-Encoding" in self.headers:
             self.send_error(501, "Transfer-Encoding is not supported")
             return
+        content_lengths = self.headers.get_all("Content-Length") or ()
+        if len(content_lengths) > 1:
+            self.send_error(400, "Multiple Content-Length headers are not allowed")
+            return
         try:
-            size = parse_content_length(self.headers.get("Content-Length"))
+            size = parse_content_length(content_lengths[0] if content_lengths else None)
         except ValueError:
             self.send_error(400, "Invalid Content-Length")
             return
         if size > MAX_REQUEST_BYTES:
             self.send_error(413, "Request body too large")
             return
-        body = self.rfile.read(size) if size else None
+        if size:
+            body = self.rfile.read(size)
+            if len(body) != size:
+                self.send_error(400, "Incomplete request body")
+                return
+        else:
+            body = None
         if getattr(self, "direct_taskscout_replies", False):
             if confirmation := direct_confirmation(self.path, body):
                 content_type, payload = direct_response(*confirmation)
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
                 self.wfile.flush()
@@ -204,7 +219,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header("Content-Type", content_type)
                     self.end_headers()
                     prefixes = {}
+                    total = 0
                     for line in response:
+                        total += len(line)
+                        if total > MAX_RESPONSE_BYTES:
+                            return
                         if marker and line.startswith(b"data: {"):
                             try:
                                 event = json.loads(line[6:])
@@ -231,6 +250,7 @@ class Handler(BaseHTTPRequestHandler):
                             pass
                     self.send_response(response.status)
                     self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):
@@ -256,6 +276,8 @@ def main():
         if args.command == "probe":
             print(json.dumps(probe(args.upstream, args.model)))
         else:
+            if not 1 <= args.port <= 65535:
+                parser.error("--port must be between 1 and 65535")
             upstream_port = urlsplit(args.upstream).port
             if args.port == upstream_port:
                 parser.error("the filter and upstream must use different ports")

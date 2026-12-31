@@ -189,9 +189,15 @@ class TaskRunnerTests(unittest.TestCase):
                 run_task_command("task", ("rc:/tmp/alt", "export"))
             with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior executable"):
                 run_task_command("sh", ("export",))
+            with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior stdin"):
+                run_task_command("task", ("export",), input_data="{}")
+            with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior import argument"):
+                run_task_command("task", ("import", "-"))
             mock_run.assert_not_called()
             run_task_command("task", ("export",))
             self.assertEqual(mock_run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+            run_task_command("task", ("import", "-"), input_data="[]")
+            self.assertEqual(mock_run.call_args.kwargs["input"], "[]")
 
     def test_allows_filter_field_values_containing_command_words(self):
         args = ("rc.json.array=on", "description:execute", "project:config", "export")
@@ -231,9 +237,14 @@ class TaskRunnerTests(unittest.TestCase):
         for bad_method in ("TRACE", "CONNECT", "GET\nX-Evil: 1"):
             with self.assertRaises(ValueError):
                 validate_request_target(bad_method, "/tasks")
-        for bad_path in ("tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin", "/tasks\nHost: evil"):
+        for bad_path in ("tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin", "/tasks\\admin", "/tasks\nHost: evil"):
             with self.assertRaises(ValueError):
                 validate_request_target("GET", bad_path)
+        from io import BytesIO
+        from request import read_bounded_body
+        self.assertEqual(read_bounded_body(BytesIO(b"abc"), limit=3), b"abc")
+        with self.assertRaisesRegex(ValueError, "exceeded"):
+            read_bounded_body(BytesIO(b"abcd"), limit=3)
         req = urllib.request.Request("https://app.wingtask.com/api/v1/tasks", headers={"Authorization": "Bearer secret"})
         self.assertIsNone(_NoRedirectHandler().redirect_request(req, None, 302, "Found", {}, "https://evil.example/"))
 
