@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "taskscout" / "scripts"))
 from verified_replies import direct_confirmation, direct_response, standalone_confirmation
+from reply_filter import is_valid_proxy_path, parse_content_length
 
 
 TITLE = "Fix sample 3D printer"
@@ -97,6 +98,16 @@ class VerifiedReplyTests(unittest.TestCase):
         self.assertEqual(chunks[0]["choices"][0]["delta"]["content"], REPLY)
         self.assertEqual(chunks[1]["choices"][0]["finish_reason"], "stop")
         self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
+
+    def test_reply_filter_validates_proxy_path_and_content_length(self):
+        self.assertTrue(is_valid_proxy_path("/v1/chat/completions"))
+        for bad_path in ("", "http://example.com/v1", "//evil.com/v1", "/v1/chat\nHost: evil"):
+            self.assertFalse(is_valid_proxy_path(bad_path))
+        self.assertEqual(parse_content_length(None), 0)
+        self.assertEqual(parse_content_length("42"), 42)
+        for bad_length in ("-1", "abc", "+5", "12 34"):
+            with self.assertRaises(ValueError):
+                parse_content_length(bad_length)
 
 
 if __name__ == "__main__":

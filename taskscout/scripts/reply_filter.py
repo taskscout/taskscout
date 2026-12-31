@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from verified_replies import direct_confirmation, direct_response
 
 KNOWN_PREFIXES = ("<|channel>thought\n<channel|>",)
+MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
 def loopback_origin(value):
@@ -118,12 +119,41 @@ def filter_stream_event(event, prefixes, marker):
             delta["content"] = prefixes.pop(index)
 
 
+def is_valid_proxy_path(path):
+    """Return whether path is a safe origin-form HTTP request target."""
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+        return False
+    return not any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path)
+
+
+def parse_content_length(value):
+    """Parse Content-Length as a non-negative integer, or raise ValueError."""
+    if value is None:
+        return 0
+    if not value.strip().isdigit():
+        raise ValueError("invalid Content-Length")
+    size = int(value)
+    if size < 0:
+        raise ValueError("invalid Content-Length")
+    return size
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
     def forward(self):
-        size = int(self.headers.get("Content-Length", "0"))
+        if not is_valid_proxy_path(self.path):
+            self.send_error(400, "Invalid request path")
+            return
+        try:
+            size = parse_content_length(self.headers.get("Content-Length"))
+        except ValueError:
+            self.send_error(400, "Invalid Content-Length")
+            return
+        if size > MAX_REQUEST_BYTES:
+            self.send_error(413, "Request body too large")
+            return
         body = self.rfile.read(size) if size else None
         if getattr(self, "direct_taskscout_replies", False):
             if confirmation := direct_confirmation(self.path, body):

@@ -133,7 +133,15 @@ def export_rows(executable, filters, *command):
 
 def _export_by_field(executable, field, values, *extra_filters):
     """Export Taskwarrior records matching any value of a field in bounded batches."""
-    ordered = sorted(set(values))
+    if field == "uuid":
+        ordered = sorted({str(UUID(value)) for value in values})
+    elif field == "project.is":
+        ordered = sorted(set(values))
+        for value in ordered:
+            if not isinstance(value, str) or not LABEL_PATTERN.fullmatch(value):
+                raise ValueError(f"Invalid project filter value: {value!r}.")
+    else:
+        ordered = sorted(set(values))
     if not ordered:
         return []
     rows = []

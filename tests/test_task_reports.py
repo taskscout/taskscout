@@ -2144,3 +2144,11 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("status: waiting", compact_query["reply_to_user"].splitlines()[1])
         self.assertIn(expected_line, ambiguous_inspect["reply_to_user"])
         self.assertIn("- Renew passport — status: waiting · wait: 2099-01-01", hygiene["reply_to_user"])
+
+    def test_export_by_field_rejects_malformed_uuid_and_project_values(self):
+        import task_reports
+
+        with self.assertRaises(ValueError):
+            task_reports.export_by_uuids("task", ["not-a-uuid"])
+        with self.assertRaises(ValueError):
+            task_reports._export_by_field("task", "project.is", ["bad project"])

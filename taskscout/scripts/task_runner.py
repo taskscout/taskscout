@@ -9,6 +9,7 @@ ALLOWED_COMMANDS = frozenset({
     "export", "history.daily", "import", "modify", "start", "stop", "sync",
 })
 ALLOWED_EXPORT_REPORTS = frozenset({"active", "next"})
+TEXT_COMMANDS = frozenset({"add", "annotate", "denotate"})
 DENIED_COMMANDS = frozenset({
     "config", "context", "edit", "exec", "execute", "shell",
 })
@@ -40,18 +41,31 @@ def _is_denied_command(token):
     return len(lowered) >= 2 and any(cmd.startswith(lowered) for cmd in DENIED_COMMANDS)
 
 
+def _has_control_chars(token):
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in token)
+
+
 def validate_task_args(args):
     """Enforce allowed Taskwarrior commands and hardcoded rc overrides before '--'."""
+    if any("\x00" in token for token in args):
+        raise ValueError("Disallowed Taskwarrior argument: null byte.")
     commands = []
+    reports = []
+    non_rc = []
     for token in args:
         if token == "--":
             if not commands:
                 raise ValueError("Disallowed Taskwarrior command: missing allowed command before '--'.")
+            if commands[0] not in TEXT_COMMANDS:
+                raise ValueError(f"Disallowed Taskwarrior command: '--' is not permitted with {commands[0]!r}.")
             break
+        if _has_control_chars(token):
+            raise ValueError("Disallowed Taskwarrior argument: control character.")
         if _RC_TOKEN.match(token):
             if token not in ALLOWED_RC_OVERRIDES:
                 raise ValueError(f"Disallowed Taskwarrior config override: {token!r}.")
             continue
+        non_rc.append(token)
         if (
             token in _FILTER_TOKENS
             or token.casefold() in _BOOLEAN_OPERATORS
@@ -63,13 +77,18 @@ def validate_task_args(args):
         if _is_denied_command(token):
             raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
         if token in ALLOWED_COMMANDS:
+            if commands:
+                raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
             commands.append(token)
             continue
-        if token in ALLOWED_EXPORT_REPORTS and "export" in commands:
+        if token in ALLOWED_EXPORT_REPORTS and commands == ["export"] and not reports:
+            reports.append(token)
             continue
         raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
     if not commands:
         raise ValueError("Disallowed Taskwarrior command: missing allowed command.")
+    if commands[0] == "import" and non_rc != ["import", "-"]:
+        raise ValueError("Disallowed Taskwarrior import argument.")
     return tuple(args)
 
 

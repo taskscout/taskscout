@@ -80,6 +80,41 @@ class TaskRunnerTests(unittest.TestCase):
         args = ("add", "--", "Review task execute and rc.foo=bar or rc:/etc/passwd")
         self.assertEqual(validate_task_args(args), args)
 
+    def test_rejects_multiple_commands_multiple_reports_and_non_text_terminators(self):
+        for bad_args in (
+            ("export", "delete"),
+            ("add", "sync"),
+            ("export", "active", "next"),
+            ("export", "--", "execute"),
+            ("delete", "--", "rc.hooks=off"),
+            ("done", "--", "extra"),
+            ("import", "--", "-"),
+            ("sync", "--", "foo"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior command"):
+                    validate_task_args(bad_args)
+
+    def test_restricts_import_to_stdin_and_rejects_control_chars(self):
+        for bad_args in (
+            ("import", "file:///etc/passwd"),
+            ("import", "http://example.com/tasks.json"),
+            ("import", "+PENDING"),
+            ("file:///etc/passwd", "import"),
+            ("import",),
+        ):
+            with self.subTest(bad_args=bad_args):
+                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior import argument"):
+                    validate_task_args(bad_args)
+        for bad_ctrl in (
+            ("add", "--", "bad\x00title"),
+            ("rc.json.array=on", "project:foo\x1bbar", "export"),
+            ("rc.json.array=on", "project:foo\tbar", "export"),
+        ):
+            with self.subTest(bad_ctrl=bad_ctrl):
+                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior argument"):
+                    validate_task_args(bad_ctrl)
+
     def test_does_not_invoke_subprocess_on_rejected_args(self):
         with patch("task_runner.subprocess.run") as mock_run:
             with self.assertRaises(ValueError):

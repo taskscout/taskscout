@@ -197,7 +197,7 @@ def validate_iteration_change(before, interval):
 
 
 def classic_to_iterative(before, recurrence_type, *, interval=None):
-    template_uuid = before.get("parent", before["uuid"])
+    template_uuid = str(UUID(before.get("parent", before["uuid"])))
     replacement_uuid = str(uuid5(UUID(template_uuid), "taskscout-iterative-replacement"))
     rows = export(
         "(", "+PENDING", "or", "+WAITING", "or", f"uuid:{template_uuid}", "or", f"uuid:{replacement_uuid}", ")",
@@ -254,7 +254,7 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
             raise ValueError("The replacement exists, but the classic template could not be retired.")
     for child in export("parent:" + template_uuid):
         if child["status"] in OPEN:
-            write("rc.recurrence.confirmation=0", child["uuid"], "delete").check_returncode()
+            write("rc.recurrence.confirmation=0", str(UUID(child["uuid"])), "delete").check_returncode()
     if any(row["status"] in OPEN for row in export("parent:" + template_uuid)):
         raise ValueError("The replacement exists, but some classic occurrences are still open.")
     return record(replacement_uuid)
@@ -681,10 +681,10 @@ def main(stack):
             classic = before.get("recur") and (before.get("parent") or before["status"] in {"recurring", "deleted"})
             if classic:
                 if change_type and args.recurrence_type == "fixed":
-                    template = record(before.get("parent", task_uuid))
+                    template = record(str(UUID(before.get("parent", task_uuid))))
                     if template["status"] != "recurring" or template.get("rtype", "periodic") != "periodic":
                         raise ValueError("The selected record is not part of an active classic fixed series.")
-                    occurrences = [child for child in export("parent:" + template["uuid"])
+                    occurrences = [child for child in export("parent:" + str(UUID(template["uuid"])))
                                    if child["status"] in OPEN]
                     current = min(occurrences, key=lambda row: row["due"], default=template)
                     print_verified(current, "Found existing fixed reminder", configured_timezone("TASKSCOUT_TIMEZONE", "TZ"))
@@ -796,14 +796,14 @@ def main(stack):
                 raise ValueError("Completion could not be verified after sync.")
             if is_iterative:
                 if successor_modified:
-                    successor = record(successor["uuid"])
+                    successor = record(str(UUID(successor["uuid"])))
                 elif not successor_checked:
                     successor = _find_iterative_successor(prior_iterative, before["description"])
                 if successor is None:
                     row["series_ended"] = True
             elif classic_parent:
                 open_children = [
-                    item for item in export("parent:" + classic_parent)
+                    item for item in export("parent:" + str(UUID(classic_parent)))
                     if item["status"] in OPEN
                 ]
                 if open_children:

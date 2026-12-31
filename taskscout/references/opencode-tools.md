@@ -63,7 +63,7 @@ When the user clearly implies that one task is necessary to do another, link the
 
 ## Security and isolation notes
 
-TaskScout routes all script-level `task` CLI invocations through `scripts/task_runner.py`, which enforces an allowlist of Taskwarrior commands and hardcoded `rc.*` overrides while rejecting caller-supplied `rc`/`rc:`/`rc=`/`rc.*` overrides, command abbreviations, `--` before a command, and dangerous commands (`execute`, `exec`, `shell`, `edit`, `config`, `context`). TaskScout does not expose any MCP tool for editing `.taskrc`.
+TaskScout routes all script-level `task` CLI invocations through `scripts/task_runner.py`, which enforces a single-command allowlist, hardcoded `rc.*` overrides, `import -` (stdin only), `--` restricted to text commands (`add`, `annotate`, `denotate`), and control-character checks while rejecting caller-supplied `rc`/`rc:`/`rc=`/`rc.*` overrides, command abbreviations, `--` before a command, and dangerous commands (`execute`, `exec`, `shell`, `edit`, `config`, `context`). Database-sourced UUIDs and project filter values are re-validated before passing back into `task` CLI commands, and TaskScout exposes no MCP tool for editing `.taskrc`.
 
 The OpenCode **Tasks** primary agent uses a default-deny permission policy (no outbound web search, fetch, or general shell tools) to reduce data-exfiltration risk. Prompt instructions alone cannot reliably prevent task data from leaking if an agent combines private task reads with untrusted web/email content and outbound network access in the same session. For web lookups or mixed tasks, switch to a general-purpose agent without TaskScout read access rather than granting outbound network tools to **Tasks**.
 
