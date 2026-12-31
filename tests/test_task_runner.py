@@ -71,7 +71,10 @@ class TaskRunnerTests(unittest.TestCase):
     def test_label_filter_rejects_rc_and_dash_terminator(self):
         from lookup_aliases import label_filter
 
-        for expr in ("--", "++", "-.", "rc.hooks=off", "rc:/tmp/evil", "rc.hooks:off", "limit:5", "execute"):
+        for expr in (
+            "--", "++", "-.", "rc.hooks=off", "rc:/tmp/evil", "rc.hooks:off",
+            "limit:5", "execute", 'project:"foo\x1bbar"', "project:foo\tbar",
+        ):
             with self.subTest(expr=expr):
                 with self.assertRaises(ValueError):
                     label_filter(expr)
@@ -79,6 +82,26 @@ class TaskRunnerTests(unittest.TestCase):
     def test_allows_risky_looking_text_after_terminator(self):
         args = ("add", "--", "Review task execute and rc.foo=bar or rc:/etc/passwd")
         self.assertEqual(validate_task_args(args), args)
+        uid = "11111111-1111-4111-8111-111111111111"
+        note_args = (uid, "annotate", "--", "Line 1\nLine 2")
+        self.assertEqual(validate_task_args(note_args), note_args)
+
+    def test_rejects_unscoped_single_task_commands_and_dangling_dash(self):
+        for bad_args in (
+            ("delete",),
+            ("+PENDING", "delete"),
+            ("done",),
+            ("modify", "project:home"),
+            ("start",),
+            ("stop",),
+            ("11111111-1111-4111-8111-111111111111",),
+            ("modify", "11111111-1111-4111-8111-111111111111"),
+            ("export", "-"),
+            ("11111111-1111-4111-8111-111111111111", "delete", "-"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior command"):
+                    validate_task_args(bad_args)
 
     def test_rejects_multiple_commands_multiple_reports_and_non_text_terminators(self):
         for bad_args in (
@@ -108,6 +131,10 @@ class TaskRunnerTests(unittest.TestCase):
                     validate_task_args(bad_args)
         for bad_ctrl in (
             ("add", "--", "bad\x00title"),
+            ("add", "--", "bad\ntitle"),
+            ("add", "--", "bad\x1btitle"),
+            ("11111111-1111-4111-8111-111111111111", "annotate", "--", "bad\x1bnote"),
+            ("11111111-1111-4111-8111-111111111111", "denotate", "--", "bad\rnote"),
             ("rc.json.array=on", "project:foo\x1bbar", "export"),
             ("rc.json.array=on", "project:foo\tbar", "export"),
         ):
@@ -121,6 +148,8 @@ class TaskRunnerTests(unittest.TestCase):
                 run_task_command("task", ("execute", "id"))
             with self.assertRaises(ValueError):
                 run_task_command("task", ("rc:/tmp/alt", "export"))
+            with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior executable"):
+                run_task_command("sh", ("export",))
             mock_run.assert_not_called()
 
     def test_allows_filter_field_values_containing_command_words(self):

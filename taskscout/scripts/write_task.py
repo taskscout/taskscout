@@ -58,7 +58,7 @@ def export(*filters):
 
 def _uuid_or_filter(uuids):
     """Return Taskwarrior OR-filter tokens matching any of the supplied UUIDs."""
-    tokens = [token for uid in uuids for token in ("or", f"uuid:{uid}")][1:]
+    tokens = [token for uid in uuids for token in ("or", f"uuid:{UUID(str(uid))}")][1:]
     return ["(", *tokens, ")"]
 
 
@@ -788,7 +788,7 @@ def main(stack):
                                 for field in ("due", "wait") if (raw := successor.get(field))
                             ]
                             if shifts:
-                                write(successor["uuid"], "modify", *shifts, sync=False)
+                                write(str(UUID(successor["uuid"])), "modify", *shifts, sync=False)
                                 successor_modified = True
                     write(task_uuid, "modify", f"end:{backdated_end}", sync=False)
             row = record(task_uuid)

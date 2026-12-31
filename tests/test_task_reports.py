@@ -2147,8 +2147,13 @@ class ReportTests(unittest.TestCase):
 
     def test_export_by_field_rejects_malformed_uuid_and_project_values(self):
         import task_reports
+        import write_task
 
         with self.assertRaises(ValueError):
             task_reports.export_by_uuids("task", ["not-a-uuid"])
         with self.assertRaises(ValueError):
             task_reports._export_by_field("task", "project.is", ["bad project"])
+        with self.assertRaises(ValueError):
+            task_reports._export_by_field("task", "description.contains", ["anything"])
+        with self.assertRaises(ValueError):
+            write_task._uuid_or_filter(["not-a-uuid"])

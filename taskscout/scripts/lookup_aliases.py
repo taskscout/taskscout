@@ -182,6 +182,8 @@ def label_filter(expression):
     depth = 0
     expect_operand = True
     for token in tokens:
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in token):
+            raise ValueError("Control characters are not allowed in Taskwarrior filters.")
         if token == "(":
             depth += 1
             normalized.append(token)

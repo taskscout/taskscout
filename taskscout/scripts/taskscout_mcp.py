@@ -1405,13 +1405,16 @@ def _run_bulk_targets(action, targets: list[dict]) -> dict:
         return _error_response("Provide at least one target with uuid and expected_title.")
     results, bullets, errors = [], [], 0
     for item in targets:
-        raw_uuid, expected = item.get("uuid"), item.get("expected_title", "")
-        try:
-            task_uuid = raw_uuid if isinstance(raw_uuid, UUID) else UUID(str(raw_uuid))
-        except (TypeError, ValueError):
-            res = _error_response(f"Invalid target UUID: {raw_uuid!r}.")
+        if not isinstance(item, dict):
+            res = _error_response("Each target must be an object with uuid and expected_title.")
         else:
-            res = action(task_uuid, str(expected))
+            raw_uuid, expected = item.get("uuid"), item.get("expected_title", "")
+            try:
+                task_uuid = raw_uuid if isinstance(raw_uuid, UUID) else UUID(str(raw_uuid))
+            except (TypeError, ValueError):
+                res = _error_response(f"Invalid target UUID: {raw_uuid!r}.")
+            else:
+                res = action(task_uuid, str(expected))
         results.append(res)
         if res.get("status") != "ok":
             errors += 1

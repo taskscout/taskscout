@@ -3437,6 +3437,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             patch.dict(os.environ, {"TASKSCOUT_TIMEZONE": "America/Boise"}),
             patch.object(WT, "run_checked"),
             patch.object(WT, "write"),
+            patch.object(WT, "_sync_after_writes"),
             patch.object(WT, "record", side_effect=[before, completed]),
             patch.object(WT, "export", return_value=[]),
             patch("sys.argv", [
@@ -3889,9 +3890,13 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertEqual(started["count"], 2)
             self.assertEqual(started["error_count"], 0)
             self.assertEqual(started["reply_to_user"], "- Started A.\n- Started B.")
-            partial = MCP.delete_task(targets=[{"uuid": u1, "expected_title": "A"}, {"uuid": "not-a-uuid", "expected_title": "B"}])
+            partial = MCP.delete_task(targets=[
+                {"uuid": u1, "expected_title": "A"},
+                {"uuid": "not-a-uuid", "expected_title": "B"},
+                "not-a-dict",
+            ])
             self.assertEqual(partial["status"], "partial")
-            self.assertEqual(partial["error_count"], 1)
+            self.assertEqual(partial["error_count"], 2)
         self.assertEqual(mock_mod.call_count, 2)
         mock_del.assert_called_once_with("delete", UUID(u1), "A")
 

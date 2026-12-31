@@ -141,7 +141,7 @@ def _export_by_field(executable, field, values, *extra_filters):
             if not isinstance(value, str) or not LABEL_PATTERN.fullmatch(value):
                 raise ValueError(f"Invalid project filter value: {value!r}.")
     else:
-        ordered = sorted(set(values))
+        raise ValueError(f"Unsupported batch filter field: {field!r}.")
     if not ordered:
         return []
     rows = []
