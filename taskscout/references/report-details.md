@@ -13,7 +13,7 @@ Apply the sync conventions in [TaskScout](../SKILL.md) and [response presentatio
 | All overdue (or with due today) | `overdue` | `agenda --reports overdue [due] --render-report` |
 | Top next actions / what to finish | `next` / `in_progress` | `next` / `finish --render-report` |
 | Weekly review | `review` | `weekly --render-report` |
-| Filtered task list (project, tag, blocked, projectless, or topic search) | `query` | `query --filter FILTER [--search TEXT] --render-report` |
+| Filtered task list (project, tag, blocked, readiness breakdown, or topic search) | `query` | `query --filter FILTER [--search TEXT] [--group-by readiness] --render-report` |
 | Recent completions, starts, adds, updates, deletes | `recent` | `recent [--days N \| --start-date DATE --end-date DATE] [--event TYPE] [--search TEXT] --render-report` |
 | Project workload, stuck projects, next action per project | `projects` | `projects --render-report` |
 | Hygiene audit (missing dates/projects, stale tasks, duplicates) | `hygiene` | `hygiene [--project NAME] --render-report` |

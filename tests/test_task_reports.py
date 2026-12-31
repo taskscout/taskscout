@@ -2157,3 +2157,84 @@ class ReportTests(unittest.TestCase):
             task_reports._export_by_field("task", "description.contains", ["anything"])
         with self.assertRaises(ValueError):
             write_task._uuid_or_filter(["not-a-uuid"])
+
+    def test_query_report_groups_by_readiness(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        prereq = {
+            "uuid": "60000000-0000-4000-8000-000000000001",
+            "description": "Buy primer",
+            "status": "pending",
+            "project": "home",
+            "urgency": 5.0,
+        }
+        ready_low = {
+            "uuid": "60000000-0000-4000-8000-000000000002",
+            "description": "Sweep porch",
+            "status": "pending",
+            "project": "home",
+            "urgency": 2.0,
+        }
+        blocked_task = {
+            "uuid": "60000000-0000-4000-8000-000000000003",
+            "description": "Paint trim",
+            "status": "pending",
+            "project": "home",
+            "depends": [prereq["uuid"]],
+            "urgency": 7.0,
+        }
+        waiting_task = {
+            "uuid": "60000000-0000-4000-8000-000000000004",
+            "description": "Inspect paint",
+            "status": "waiting",
+            "project": "home",
+            "wait": "20990105T070000Z",
+            "urgency": 1.0,
+        }
+        scheduled_task = {
+            "uuid": "60000000-0000-4000-8000-000000000005",
+            "description": "Seal deck",
+            "status": "pending",
+            "project": "home",
+            "scheduled": "20990110T160000Z",
+            "urgency": 3.0,
+        }
+        all_rows = [ready_low, blocked_task, waiting_task, scheduled_task, prereq]
+
+        def fake_export(executable, filters, *command):
+            if "+READY" in command or "+READY" in filters:
+                return [prereq, ready_low]
+            return all_rows
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            report = task_reports.query_report(
+                "task", "project:home", zone, limit=1, include_records=True, group_by="readiness",
+            )
+            rendered = task_reports.render_query(report, include_details=False)
+            full_report = task_reports.query_report(
+                "task", "project:home", zone, limit=10, include_records=True, group_by="readiness",
+            )
+            rendered_full = task_reports.render_query(full_report, include_details=True)
+
+        self.assertEqual(report["count"], 5)
+        self.assertEqual(report["groups"]["ready"]["count"], 2)
+        self.assertEqual([item["description"] for item in rendered["groups"]["ready"]["tasks"]], ["Buy primer"])
+        self.assertEqual([item["description"] for item in rendered_full["groups"]["ready"]["tasks"]], ["Buy primer", "Sweep porch"])
+        self.assertEqual(rendered_full["groups"]["blocked"]["tasks"][0]["blocked_by"], ["Buy primer"])
+        self.assertEqual(rendered_full["groups"]["waiting"]["tasks"][0]["description"], "Inspect paint")
+        self.assertEqual(rendered_full["groups"]["scheduled_later"]["tasks"][0]["description"], "Seal deck")
+        self.assertIn("**Ready**\n\n- Buy primer — project: `home`\n- ... and 1 more", rendered["reply_to_user"])
+        self.assertIn("**Blocked**\n\n- Paint trim — project: `home` · depends on: *Buy primer*", rendered["reply_to_user"])
+        self.assertIn("**Waiting**\n\n- Inspect paint — status: waiting · project: `home` · wait: 2099-01-05", rendered["reply_to_user"])
+        self.assertIn("**Scheduled later**\n\n- Seal deck — project: `home` · scheduled: 2099-01-10 09:00", rendered["reply_to_user"])
+
+        with mock.patch.object(task_reports, "export_rows", return_value=[]):
+            empty = task_reports.render_query(
+                task_reports.query_report("task", "project:none", zone, 10, group_by="readiness"),
+            )
+        self.assertEqual(empty["reply_to_user"], "No matching open tasks.")
+
+        with self.assertRaisesRegex(ValueError, "open tasks"):
+            task_reports.query_report("task", "status:completed", zone, 10, group_by="readiness")

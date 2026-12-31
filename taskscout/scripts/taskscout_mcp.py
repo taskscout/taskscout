@@ -586,8 +586,16 @@ def query(
     start_date: str = "",
     end_date: str = "",
     event: Literal["", "completed", "started", "added", "updated", "deleted"] = "",
+    group_by: Literal["", "readiness"] = "",
 ) -> dict:
-    """List tasks, labels (via kind), exact title lookups (via title/status), or recent activity (via event/start_date/end_date)."""
+    """List tasks (group_by='readiness' for ready/blocked/waiting/scheduled-later), labels (kind), exact lookups (title/status), or recent activity."""
+    if group_by and (error := _validate_choice(group_by, ("readiness",), "group_by", include_reply=True)):
+        return error
+    if group_by == "readiness" and (
+        kind or title.strip() or status in ("completed", "deleted")
+        or event or start_date.strip() or end_date.strip()
+    ):
+        return _error_response("group_by='readiness' applies only to open-task queries.", include_reply=True)
     if kind:
         return list_labels(kind=kind, filter=filter)
     if title.strip():
@@ -604,6 +612,8 @@ def query(
     args = [f"--filter={expression}", "--limit", str(limit)]
     if phrase := search.strip():
         args.append(f"--search={phrase}")
+    if group_by:
+        args.extend(["--group-by", group_by])
     return rendered_report("query", *args, include_details=include_details)
 
 

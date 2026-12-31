@@ -687,11 +687,78 @@ def filter_rows_by_search(rows, search_text):
     return filtered
 
 
-def query_report(executable, expression, zone, limit, include_records=False, search="", filters=None):
+def _readiness_query_report(
+    executable, expression, effective_filters, open_rows, zone, limit, include_records, search_text,
+):
+    """Group matching open tasks into ready, blocked, waiting, and scheduled-later buckets."""
+    now = datetime.now(timezone.utc)
+    known_titles = {row["uuid"]: row["description"] for row in open_rows}
+    ready_ids = (
+        {row["uuid"] for row in export_rows(executable, ["rc.context=none", *effective_filters], "+PENDING", "+READY", "export")}
+        if any(not is_waiting(row, now) for row in open_rows)
+        else set()
+    )
+    dependencies = dependency_titles(executable, open_rows, known_titles=known_titles)
+    buckets = {"ready": [], "blocked": [], "waiting": [], "scheduled_later": []}
+    for row in open_rows:
+        if is_waiting(row, now):
+            buckets["waiting"].append(row)
+        elif row["uuid"] in ready_ids:
+            buckets["ready"].append(row)
+        elif any(dep in dependencies for dep in row.get("depends", ())):
+            buckets["blocked"].append(row)
+        elif (scheduled := row.get("scheduled")) and parse_task_timestamp(scheduled) > now:
+            buckets["scheduled_later"].append(row)
+        else:
+            buckets["ready"].append(row)
+    buckets["ready"].sort(key=task_sort_key)
+    buckets["blocked"].sort(key=task_sort_key)
+    buckets["waiting"].sort(key=lambda row: (row.get("wait", ""), *task_sort_key(row)))
+    buckets["scheduled_later"].sort(key=lambda row: (row.get("scheduled", ""), *task_sort_key(row)))
+    labels = (
+        ("ready", "Ready"),
+        ("blocked", "Blocked"),
+        ("waiting", "Waiting"),
+        ("scheduled_later", "Scheduled later"),
+    )
+    result = {
+        "filter": expression,
+        "group_by": "readiness",
+        "count": len(open_rows),
+        "groups": {
+            key: {
+                "label": heading,
+                "count": len(buckets[key]),
+                "tasks": [
+                    task_details(
+                        row, zone, dependencies, include_records,
+                        include_recurrence=True, include_meta=True, now=now,
+                    )
+                    for row in buckets[key][:limit]
+                ],
+            }
+            for key, heading in labels
+        },
+    }
+    if search_text:
+        result["search"] = search_text
+    return result
+
+
+def query_report(executable, expression, zone, limit, include_records=False, search="", filters=None, group_by=""):
+    if group_by not in ("", "readiness"):
+        raise ValueError("group_by must be '' or 'readiness'.")
     search_text = search.strip()
     if not expression.strip():
         expression = OPEN_FILTER
     filters = label_filter(expression) if filters is None else filters
+    if group_by == "readiness" and any(
+        tok.upper() in {"+COMPLETED", "+DELETED", "+RECURRING"}
+        or (tok.partition(":")[0].split(".", 1)[0].casefold() == "status"
+            and tok.partition(":")[2].casefold() in {"completed", "deleted", "recurring"})
+        for tok in filters
+    ):
+        raise ValueError("group_by='readiness' applies only to open tasks.")
     effective_filters = (
         filters if (not filters or has_status_filter(filters))
         else ["(", "+PENDING", "or", "+WAITING", ")", "(", *filters, ")"]
@@ -699,6 +766,11 @@ def query_report(executable, expression, zone, limit, include_records=False, sea
     rows = export_rows(executable, ["rc.context=none", *effective_filters], "export")
     known_titles = {row["uuid"]: row["description"] for row in rows if row.get("status") in OPEN_STATUSES}
     rows = filter_rows_by_search(rows, search_text)
+    if group_by == "readiness":
+        open_rows = [row for row in rows if row.get("status") not in CLOSED_STATUSES]
+        return _readiness_query_report(
+            executable, expression, effective_filters, open_rows, zone, limit, include_records, search_text,
+        )
     open_rows = [row for row in rows if row.get("status") not in CLOSED_STATUSES]
     closed_rows = [row for row in rows if row.get("status") in CLOSED_STATUSES]
     open_rows.sort(key=task_sort_key)
@@ -1383,7 +1455,8 @@ def read_reports(executable, args):
         return label_inventory(executable, args.kind, expression, filters=parsed_filters)
     if args.mode == "query":
         return query_report(
-            executable, expression, zone, args.limit, args.task_records, args.search, filters=parsed_filters,
+            executable, expression, zone, args.limit, args.task_records, args.search,
+            filters=parsed_filters, group_by=args.group_by,
         )
     if args.mode == "inspect":
         return inspect_report(
@@ -1733,6 +1806,28 @@ def render_weekly(report, include_details=False):
 
 
 def render_query(report, include_details=False):
+    if report.get("group_by") == "readiness":
+        sections, groups = [], {}
+        for key, group in report["groups"].items():
+            rows = group["tasks"]
+            groups[key] = {
+                "count": group["count"],
+                "tasks": [compact_task(row, include_details) for row in rows],
+            }
+            if rows:
+                bullets = [task_bullet(row, dates=True, meta=True, recur=True) for row in rows]
+                _append_more(bullets, group["count"] - len(rows))
+                sections.append(section(group["label"], bullets))
+        result = {
+            "filter": report["filter"],
+            "group_by": "readiness",
+            "count": report["count"],
+            "groups": groups,
+            "reply_to_user": report_text(sections, "No matching open tasks."),
+        }
+        if "search" in report:
+            result["search"] = report["search"]
+        return result
     rows = report["tasks"]
     bullets = [task_bullet(row, dates=True, meta=True, recur=True) for row in rows]
     _append_more(bullets, report["count"] - len(rows))
@@ -2064,6 +2159,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("next", "agenda", "weekly", "deadlines", "finish", "labels", "query", "recent", "projects", "inspect", "dependencies", "hygiene", "set-wip-limit"))
     parser.add_argument("--filter", default=None, help="Taskwarrior filter for labels or query")
+    parser.add_argument("--group-by", choices=("readiness",), default="", help="group query results by readiness")
     parser.add_argument("--search", default="", help="case-insensitive text search across description, project, tags, and annotations")
     parser.add_argument("--uuid", default=None, help="task UUID for inspect")
     parser.add_argument("--title", default="", help="task title or phrase for inspect")
@@ -2098,6 +2194,8 @@ def main():
         parser.error("--days must be at least 1 for recent")
     if args.mode != "recent" and (args.start is not None or args.end is not None or args.event):
         parser.error("--start-date, --end-date, and --event are only supported with recent")
+    if args.group_by and args.mode != "query":
+        parser.error("--group-by is only supported with query")
     if args.stale_days < 1:
         parser.error("--stale-days must be at least 1")
     if args.limit is None:

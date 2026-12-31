@@ -4247,6 +4247,50 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             )
             self.assertEqual(missing["status"], "error")
 
+    def test_query_group_by_readiness_end_to_end(self):
+        with patch.dict(os.environ, self.env):
+            first = MCP.add_task(title="Buy paint", project="home", no_auto_labels=True)
+            self.assertEqual(first["status"], "ok")
+            prereq_uuid = first["task"]["uuid"]
+            second = MCP.add_task(
+                title="Paint fence",
+                project="home",
+                prerequisite_uuid=UUID(prereq_uuid),
+                no_auto_labels=True,
+            )
+            self.assertEqual(second["status"], "ok")
+            waiting = MCP.add_task(
+                title="Check fence warranty",
+                project="home",
+                wait_date="2099-01-05",
+                no_auto_labels=True,
+            )
+            self.assertEqual(waiting["status"], "ok")
+            scheduled = MCP.add_task(
+                title="Wash brushes",
+                project="home",
+                scheduled_date="2099-01-10",
+                no_auto_labels=True,
+            )
+            self.assertEqual(scheduled["status"], "ok")
 
+            grouped = MCP.query(filter="project:home", group_by="readiness")
+            self.assertEqual(grouped["status"], "ok")
+            self.assertEqual(grouped["group_by"], "readiness")
+            self.assertEqual(grouped["count"], 4)
+            self.assertEqual([t["description"] for t in grouped["groups"]["ready"]["tasks"]], ["Buy paint"])
+            self.assertEqual([t["description"] for t in grouped["groups"]["blocked"]["tasks"]], ["Paint fence"])
+            self.assertEqual(grouped["groups"]["blocked"]["tasks"][0]["blocked_by"], ["Buy paint"])
+            self.assertEqual([t["description"] for t in grouped["groups"]["waiting"]["tasks"]], ["Check fence warranty"])
+            self.assertEqual([t["description"] for t in grouped["groups"]["scheduled_later"]["tasks"]], ["Wash brushes"])
+            self.assertIn("**Ready**", grouped["reply_to_user"])
+            self.assertIn("**Blocked**", grouped["reply_to_user"])
+            self.assertIn("depends on: *Buy paint*", grouped["reply_to_user"])
+            self.assertIn("**Waiting**", grouped["reply_to_user"])
+            self.assertIn("**Scheduled later**", grouped["reply_to_user"])
+
+            invalid = MCP.query(status="completed", title="Paint", group_by="readiness")
+            self.assertEqual(invalid["status"], "error")
+            self.assertIn("open-task queries", invalid["message"])
 
 
