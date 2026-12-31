@@ -55,19 +55,25 @@ class FocusedAgentTests(unittest.TestCase):
         self.assertTrue(instructions[1].endswith("opencode-confirmations.md"))
         self.assertEqual(register_confirmation_instructions(result, SCRIPTS / "taskscout_mcp.py", []), result)
 
-    def test_installer_v2_registers_agent_and_v1_preserves_config(self):
-        for version in ("1", "2"):
-            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+    def test_installer_v2_registers_agent_only_when_requested(self):
+        for version, extra, expect_agent in (
+            ("1", [], False),
+            ("1", ["--with-agent"], False),
+            ("2", [], False),
+            ("2", ["--no-agent"], False),
+            ("2", ["--with-agent"], True),
+        ):
+            with self.subTest(version=version, extra=extra), tempfile.TemporaryDirectory() as tmp:
                 directory = Path(tmp)
                 config = directory / "opencode.json"
                 config.write_text('{"model":"local/model"}\n')
                 args = [sys.executable, str(SCRIPTS / "configure_opencode.py"), tmp,
-                        str(SCRIPTS / "taskscout_mcp.py"), "uv", version]
+                        str(SCRIPTS / "taskscout_mcp.py"), "uv", version, *extra]
                 subprocess.run(args, check=True, capture_output=True)
                 before = config.read_text()
                 data = json.loads(mask_jsonc(before))
                 self.assertEqual(data["model"], "local/model")
-                self.assertEqual("agents" in data, version == "2")
+                self.assertEqual("agents" in data, expect_agent)
                 subprocess.run(args, check=True, capture_output=True)
                 self.assertEqual(config.read_text(), before)
 

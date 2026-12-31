@@ -139,46 +139,69 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual(self.log.read_text().count(str(self.server)), 2)
         config = json.loads((self.home / "config" / "opencode" / "opencode.json").read_text())
         self.assertEqual(config["mcp"]["servers"]["taskscout"]["command"][-1], str(self.server))
-        self.assertIn(str(self.mcp / "references" / "opencode-agent.md"),
-                      config["agents"]["Tasks"]["system"])
+        self.assertNotIn("agents", config)
         self.assertEqual(self.saved_choices(), {
             "access": "local", "remote_method": "", "ssh_destination": "",
         })
         self.assertEqual(self.preferences.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.launcher.exists())
 
+    def test_install_agent_flag_is_opt_in_and_remembered(self):
+        result = self.install("--non-interactive", "--install-agent")
+        self.assertNotIn("Pass --install-agent", result.stdout)
+        config = json.loads((self.home / "config" / "opencode" / "opencode.json").read_text())
+        self.assertIn(str(self.mcp / "references" / "opencode-agent.md"),
+                      config["agents"]["Tasks"]["system"])
+        self.assertEqual(self.saved_choices()["install_agent"], "true")
+
+        # Upgrade preserves the opted-in preference.
+        self.install("--non-interactive")
+        self.assertEqual(self.saved_choices()["install_agent"], "true")
+
+        # Opting back out records install_agent=false without deleting user config.
+        result = self.install("--non-interactive", "--no-agent")
+        self.assertIn("Pass --install-agent", result.stdout)
+        self.assertEqual(self.saved_choices()["install_agent"], "false")
+
     def test_interactive_choice_is_remembered_until_reconfigured(self):
-        output = self.interactive_install("2\n")
+        output = self.interactive_install("2\n\n")
         self.assertIn("How will you access TaskScout?", output)
+        self.assertIn("optional dedicated Tasks agent", output)
         self.assertEqual(self.saved_choices()["access"], "agent")
+        self.assertEqual(self.saved_choices()["install_agent"], "false")
         output = self.interactive_install()
         self.assertNotIn("How will you access TaskScout?", output)
+        self.assertNotIn("optional dedicated Tasks agent", output)
         self.assertIn("remote access through your AI client", output)
-        output = self.interactive_install("1\n", "--reconfigure")
+        output = self.interactive_install("1\ny\n", "--reconfigure")
         self.assertIn("How will you access TaskScout?", output)
+        self.assertIn("optional dedicated Tasks agent", output)
         self.assertEqual(self.saved_choices()["access"], "local")
+        self.assertEqual(self.saved_choices()["install_agent"], "true")
 
     def test_interactive_direct_install_remembers_connection_details(self):
-        output = self.interactive_install("3\n\nmy-task-host\n")
+        output = self.interactive_install("3\n\nmy-task-host\n\n")
         self.assertIn("Choose a private direct MCP connection", output)
         self.assertEqual(self.saved_choices(), {
             "access": "direct", "remote_method": "ssh", "ssh_destination": "my-task-host",
+            "install_agent": "false",
         })
         output = self.interactive_install()
         self.assertNotIn("How will you access TaskScout?", output)
         self.assertNotIn("Choose a private direct MCP connection", output)
         self.assertIn("ssh -T -o BatchMode=yes my-task-host", output)
         original = self.saved_choices()
-        output = self.interactive_install("\n\n\n", "--reconfigure")
+        output = self.interactive_install("\n\n\n\n", "--reconfigure")
         self.assertIn("Choose [1-5, default 3]", output)
         self.assertIn("Choose [1-2, default 1]", output)
         self.assertIn("[my-task-host]", output)
         self.assertEqual(self.saved_choices(), original)
 
     def test_enter_selects_local_on_first_install(self):
-        output = self.interactive_install("\n")
+        output = self.interactive_install("\n\n")
         self.assertIn("Choose [1-5, default 1]", output)
         self.assertEqual(self.saved_choices()["access"], "local")
+        self.assertEqual(self.saved_choices()["install_agent"], "false")
         self.assertTrue(self.server.is_file())
 
     def test_direct_ssh_preferences_and_launcher_survive_upgrade(self):
@@ -371,12 +394,12 @@ fi""")
     def test_interactive_local_http_prompts_for_port_and_service(self):
         self.stub("uname", 'printf "Linux\\n"')
         self.stub("systemctl", 'exit 0')
-        output = self.interactive_install("4\n9001\nn\n")
+        output = self.interactive_install("4\n9001\nn\n\n")
         self.assertIn("Local HTTP listener runs a private Streamable HTTP server on 127.0.0.1", output)
         self.assertIn("persistent user-level system service", output)
         self.assertEqual(self.saved_choices(), {
             "access": "local-http", "remote_method": "", "ssh_destination": "",
-            "http_port": "9001", "install_service": "false",
+            "http_port": "9001", "install_service": "false", "install_agent": "false",
         })
         self.assertFalse((self.home / "config" / "systemd" / "user" / "taskscout-mcp-http.service").exists())
 

@@ -227,7 +227,14 @@ def register_agent(source, script, existing_configs):
 
 
 def main():
-    config_dir, script, uv, major = sys.argv[1:]
+    args = sys.argv[1:]
+    with_agent = False
+    if "--with-agent" in args:
+        with_agent = True
+        args.remove("--with-agent")
+    elif "--no-agent" in args:
+        args.remove("--no-agent")
+    config_dir, script, uv, major = args
     directory = Path(config_dir)
     configs = [directory / "opencode.jsonc", directory / "opencode.json"]
     server = {
@@ -260,7 +267,7 @@ def main():
         # Existing user-defined agents take precedence over the installed profile.
         other_configs = [json.loads(mask_jsonc(candidate.read_text(encoding="utf-8")))
                          for candidate in configs if candidate.is_file() and candidate.resolve() != config]
-        if not any((directory / folder / "taskscout.md").exists() for folder in ("agents", "agent")):
+        if with_agent and not any((directory / folder / "taskscout.md").exists() for folder in ("agents", "agent")):
             updated = register_agent(updated, script, other_configs)
         updated = register_confirmation_instructions(updated, script, other_configs)
     if updated == source:

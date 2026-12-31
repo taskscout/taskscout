@@ -30,7 +30,7 @@ Once TaskScout is working, you can [set up a daily agenda with notifications](sc
 opencode pair --remote
 ```
 
-Scan the one-time QR code in the app or paste the pairing link. OpenTunnel provides remote access from outside your home network. Keep OpenCode running on the computer, and choose the **Tasks** agent in the mobile app. For local-network-only pairing, see the [official mobile setup guide](https://opencode.ai/mobile).
+Scan the one-time QR code in the app or paste the pairing link. OpenTunnel provides remote access from outside your home network. Keep OpenCode running on the computer, and choose your preferred agent (or the optional **Tasks** agent, if installed) in the mobile app. For local-network-only pairing, see the [official mobile setup guide](https://opencode.ai/mobile).
 
 ## Access TaskScout remotely
 
@@ -117,7 +117,7 @@ uv run --no-project --with mcp==1.30.0 python "$HOME/.local/share/taskscout/mcp/
 
 If you use `XDG_DATA_HOME`, substitute that directory for `$HOME/.local/share`.
 
-OpenCode 2 also gets a **Tasks** primary agent for routine personal task management. Select it in the agent menu (in the terminal, `opencode run --agent Tasks "What's on my agenda today?"`). The focused agent loads compact instructions and reads detailed references on demand. Use the general Build agent for mixed requests needing research, code, or other tools.
+In OpenCode 2, TaskScout tools work in existing agents such as Build. If you prefer a focused primary agent, pass `--install-agent` (or answer yes when prompted interactively) to optionally register the **Tasks** agent (in the terminal, `opencode run --agent Tasks "What's on my agenda today?"`). The optional focused agent loads compact instructions and reads detailed references on demand. Use `--no-agent` to keep it skipped in unattended runs.
 
 Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#running-taskscout-locally) for setup and reply troubleshooting.
 

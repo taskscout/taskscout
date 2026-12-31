@@ -1,19 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+opencode_major_version() {
+  local version
+  command -v opencode >/dev/null 2>&1 || return 1
+  version=$(opencode --version 2>/dev/null) || return 1
+  if [[ "$version" =~ (^|[[:space:]v])([0-9]+)\. ]]; then
+    printf '%s\n' "${BASH_REMATCH[2]}"
+    return 0
+  fi
+  return 1
+}
+
 configure_opencode() {
   local destination="$1"
   local uv="$2"
-  local version
-  if ! version=$(opencode --version) || [[ ! "$version" =~ (^|[[:space:]v])([0-9]+)\. ]]; then
+  local install_agent_flag="${3:-false}"
+  local major
+  if ! major=$(opencode_major_version); then
     printf 'Could not determine the OpenCode version. The TaskScout MCP server is installed.\n' >&2
     return 0
   fi
-  local major="${BASH_REMATCH[2]}"
+  local agent_args=()
+  if [[ "$major" -ge 2 && "$install_agent_flag" == true ]]; then
+    agent_args=(--with-agent)
+  fi
   if ! python3 "$destination/scripts/configure_opencode.py" \
     "${XDG_CONFIG_HOME:-$HOME/.config}/opencode" \
-    "$destination/scripts/taskscout_mcp.py" "$uv" "$major"; then
+    "$destination/scripts/taskscout_mcp.py" "$uv" "$major" "${agent_args[@]+"${agent_args[@]}"}"; then
     printf 'The TaskScout MCP server is installed. See the dedicated OpenCode tools guide for manual setup.\n' >&2
+  elif [[ "$major" -ge 2 && "$install_agent_flag" != true ]]; then
+    printf 'OpenCode 2: TaskScout tools are available in existing agents (such as Build). Pass --install-agent to optionally add the dedicated Tasks agent.\n'
   fi
 }
 
@@ -43,7 +60,7 @@ configure_mcp_clients() {
     return 0
   fi
   if [[ -n "$opencode" ]]; then
-    configure_opencode "$destination" "$uv"
+    configure_opencode "$destination" "$uv" "$install_agent"
   fi
   if [[ -n "$codex" ]]; then
     register_taskscout_mcp "$codex" Codex "$destination" "$uv"
@@ -64,6 +81,8 @@ Usage: install.sh [access options]
   --http-port PORT                     Loopback port for --access local-http (default: 8765).
   --install-service                    Install a persistent user service for --access local-http.
   --no-service                         Do not install a persistent service for --access local-http.
+  --install-agent                      Also register the optional dedicated OpenCode 2 Tasks agent.
+  --no-agent                           Do not register the dedicated OpenCode 2 Tasks agent (default).
   --ref REF                            Install a specific version tag, branch, or commit SHA.
   --reconfigure                        Ask again about remote access.
   --non-interactive                    Reuse saved access choices or first-install defaults.
@@ -84,6 +103,7 @@ load_preferences() {
         ssh_destination) ssh_destination="$value" ;;
         http_port) http_port="$value" ;;
         install_service) install_service="$value" ;;
+        install_agent) install_agent="$value" ;;
       esac
     done < "$file"
   fi
@@ -141,6 +161,24 @@ ask_local_http_options() {
     case "${answer:-$service_default}" in
       y|Y|yes|YES) install_service=true; return 0 ;;
       n|N|no|NO) install_service=false; return 0 ;;
+      *) printf 'Enter y or n.\n' >&3 ;;
+    esac
+  done
+}
+
+ask_opencode_agent() {
+  local answer default="n" prompt_hint="[y/N]"
+  if [[ "$install_agent" == true ]]; then
+    default="y"
+    prompt_hint="[Y/n]"
+  fi
+  printf '\nOpenCode 2 works with TaskScout in existing agents (such as Build).\n' >&3
+  while true; do
+    printf 'Also register the optional dedicated Tasks agent? %s: ' "$prompt_hint" >&3
+    read -r answer <&3 || return 1
+    case "${answer:-$default}" in
+      y|Y|yes|YES) install_agent=true; return 0 ;;
+      n|N|no|NO) install_agent=false; return 0 ;;
       *) printf 'Enter y or n.\n' >&3 ;;
     esac
   done
@@ -282,6 +320,9 @@ save_preferences() {
   else
     printf 'access=%s\nremote_method=%s\nssh_destination=%s\n' \
       "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
+  fi
+  if [[ -n "$install_agent" ]]; then
+    printf 'install_agent=%s\n' "$install_agent" >> "$pending"
   fi
   if ! mv -f "$pending" "$file"; then
     rm -f "$pending"
@@ -691,7 +732,7 @@ ensure_ubuntu_taskwarrior() {
 
 install_taskscout() {
   local requested_access="" requested_method="" requested_destination="" requested_ref=""
-  local requested_port="" requested_service=""
+  local requested_port="" requested_service="" requested_agent=""
   local reconfigure=false non_interactive=false interactive=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -710,6 +751,8 @@ install_taskscout() {
         ;;
       --install-service) requested_service=true; shift ;;
       --no-service) requested_service=false; shift ;;
+      --install-agent) requested_agent=true; shift ;;
+      --no-agent) requested_agent=false; shift ;;
       --reconfigure) reconfigure=true; shift ;;
       --non-interactive) non_interactive=true; shift ;;
       --help|-h) usage; return 0 ;;
@@ -722,7 +765,7 @@ install_taskscout() {
   local repository="https://github.com/taskscout/taskscout"
   local ref revision downloaded_revision
   local preferences="${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf"
-  local access_choice="" remote_method="" ssh_destination="" http_port="" install_service=""
+  local access_choice="" remote_method="" ssh_destination="" http_port="" install_service="" install_agent=""
 
   load_preferences "$preferences"
   if [[ "$non_interactive" == false && ( -t 0 || -t 1 || -t 2 ) ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
@@ -731,6 +774,14 @@ install_taskscout() {
 
   check_destination "$mcp_destination" scripts/taskscout_mcp.py
   choose_access "$requested_access" "$requested_method" "$requested_destination" "$requested_port" "$requested_service" "$reconfigure" "$interactive"
+  if [[ -n "$requested_agent" ]]; then
+    install_agent="$requested_agent"
+  elif [[ "$interactive" == true && ( "$reconfigure" == true || -z "$install_agent" ) ]]; then
+    local oc_major=""
+    if oc_major=$(opencode_major_version) && [[ "$oc_major" -ge 2 ]]; then
+      ask_opencode_agent
+    fi
+  fi
   if [[ "$interactive" == true ]]; then
     exec 3>&-
   fi
