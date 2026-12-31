@@ -81,6 +81,8 @@ curl -fsSL https://taskscout.org/install.sh | bash -s -- --access cloud
 
 The installer prints the TaskScout Cloud setup steps while keeping local `stdio` MCP client registration available on this computer.
 
+To use Taskwarrior from your terminal alongside TaskScout Cloud and keep an automated daily local backup, [set up local Taskwarrior sync with recurrence disabled](cloud-local-sync.md).
+
 ### Direct access (SSH or OpenAI Secure MCP Tunnel)
 
 For direct access with SSH, first establish a trusted SSH connection to the Taskwarrior host from the other computer. When you choose SSH, the installer displays a command suitable for a stdio MCP client, using your chosen destination and the installed launcher.

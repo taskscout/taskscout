@@ -451,6 +451,7 @@ show_access_setup() {
       printf '  - Managed HTTPS, OAuth 2.1, and updates with no local background service to maintain.\n'
       printf '  - Syncs with your existing Taskwarrior data via your configured sync backend (e.g., WingTask).\n'
       printf 'Next steps: visit https://taskscout.org/install/#taskscout-cloud-hosted to create or sign in to your TaskScout Cloud account, connect your sync backend, and add your connector URL in ChatGPT or Claude.\n'
+      printf 'For a local Taskwarrior 3 backup synced daily with recurrence disabled, see https://taskscout.org/cloud-local-sync/.\n'
       ;;
   esac
 }

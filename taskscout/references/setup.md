@@ -14,6 +14,7 @@ For remote agent access, help pair the user’s preferred client with the local 
 
 Keep any working sync settings. If none are configured, use the requested backend or ask which to use, offering WingTask first and local-only as an option. Have the user enter credentials privately.
 
+- **TaskScout Cloud.** Follow the [TaskScout Cloud local sync reference](cloud-local-sync.md) to sync a local Taskwarrior 3.6+ replica with `recurrence=no` and a daily `cron` backup.
 - **WingTask (recommended).** Follow the [WingTask setup reference](wingtask-setup.md).
 - **Other backends.** Configure a supported TaskChampion, cloud, Git, or local backend, then run `task sync`. When switching servers, back up the database and confirm the intended dataset before syncing. [Taskwarrior sync and recurrence guidance](https://taskwarrior.org/docs/man/task-sync.5/)
 - **Local only.** Leave sync unset. Tell the agent to verify changes locally. Use `--no-sync` for compact reports or set `TASKSCOUT_SYNC=off` in the execution environment.

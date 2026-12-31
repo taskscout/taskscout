@@ -1963,7 +1963,11 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertIs(MCP.add_with_details.__annotations__[field], MCP.LocalTime)
             self.assertIs(MCP.update_timing.__annotations__[field], MCP.LocalTime)
         inst = (MCP.mcp.instructions or "").casefold()
-        for phrase in ("reply_to_user", "project_definition_prompt", "find_open", "find_closed", "inspect", "recent", "hygiene", "listed distinct item"):
+        for phrase in (
+            "reply_to_user", "project_definition_prompt", "find_open", "find_closed",
+            "inspect", "recent", "hygiene", "listed distinct item",
+            "cloud-local-sync.md", "recurrence=no", "rc.recurrence=no", "rc.hooks=off", "cron",
+        ):
             self.assertIn(phrase, inst)
 
     def test_conversational_completion_stopwords_and_irregular_lemmas(self):
