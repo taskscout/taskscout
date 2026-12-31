@@ -1,0 +1,102 @@
+name: Bump TaskScout Cloud revision
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref or tag to bump TaskScout Cloud to"
+        required: true
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-taskscout-cloud
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out TaskScout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve target revision and guard against older major/minor tags
+        id: target
+        shell: python3 {0}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          import os, re, subprocess
+
+          def parse_semver(tag):
+              m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", tag)
+              return tuple(map(int, m.groups())) if m else None
+
+          ref = os.environ["REF_NAME"] if os.environ["EVENT_NAME"] == "push" else os.environ["INPUT_REF"]
+          rev = subprocess.check_output(["git", "rev-parse", f"{ref}^{{commit}}"], text=True).strip()
+
+          if os.environ["EVENT_NAME"] == "push" and ref.startswith("v"):
+              current = parse_semver(ref)
+              if current is None:
+                  print(f"Skipping non-semver tag: {ref}")
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                      f.write("should_bump=false\n")
+                  raise SystemExit(0)
+              tags = subprocess.check_output(["git", "tag", "-l", "v*"], text=True).splitlines()
+              versions = [v for t in tags if (v := parse_semver(t)) is not None]
+              latest = max(versions) if versions else current
+              if current < latest:
+                  print(f"Skipping {ref}: newer version v{'.'.join(map(str, latest))} exists.")
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                      f.write("should_bump=false\n")
+                  raise SystemExit(0)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("should_bump=true\n")
+              f.write(f"ref={ref}\n")
+              f.write(f"rev={rev}\n")
+
+      - name: Require CLOUD_BUMP_TOKEN secret
+        if: steps.target.outputs.should_bump == 'true'
+        env:
+          HAS_TOKEN: ${{ secrets.CLOUD_BUMP_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::error::Add the CLOUD_BUMP_TOKEN secret (fine-grained PAT with Contents write on taskscout/taskscout-cloud)."
+            exit 1
+          fi
+
+      - name: Check out TaskScout Cloud
+        if: steps.target.outputs.should_bump == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: taskscout/taskscout-cloud
+          token: ${{ secrets.CLOUD_BUMP_TOKEN }}
+          path: taskscout-cloud
+
+      - name: Update TASKSCOUT_REV and push
+        if: steps.target.outputs.should_bump == 'true'
+        working-directory: taskscout-cloud
+        env:
+          REV: ${{ steps.target.outputs.rev }}
+          REF: ${{ steps.target.outputs.ref }}
+        run: |
+          sed -i "s/^ARG TASKSCOUT_REV=.*/ARG TASKSCOUT_REV=${REV}/" Dockerfile
+          if git diff --quiet Dockerfile; then
+            echo "TASKSCOUT_REV is already ${REV}."
+            exit 0
+          fi
+          git config user.name "taskscout-bot"
+          git config user.email "bot@taskscout.org"
+          git add Dockerfile
+          git commit -m "Bump TASKSCOUT_REV to ${REF} (${REV:0:7})"
+          git push origin main
