@@ -204,7 +204,7 @@ def label_filter(expression):
             normalized.append(token.lower())
             expect_operand = True
             continue
-        if re.fullmatch(r"[+-][\w.-]+", token):
+        if re.fullmatch(r"[+-][\w][\w.-]*", token):
             normalized.append(token)
             expect_operand = False
             continue

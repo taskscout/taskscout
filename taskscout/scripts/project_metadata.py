@@ -32,6 +32,10 @@ def task_rows(*filters):
 
 
 def pending(review=False, project=None):
+    if project is not None:
+        project, project_error = validate_project_name(project)
+        if project_error:
+            raise ValueError(project_error)
     limit = 3 if review else 1
     projects = read_glossary(glossary_path()).get("projects", {})
     now = datetime.now(timezone.utc).timestamp()
@@ -207,6 +211,9 @@ def closeout_cycle(rows):
 
 
 def update_closeout(name, event, *, snooze=False, days=None, until=None):
+    name, name_error = validate_project_name(name)
+    if name_error:
+        raise ValueError(name_error)
     resume = resolve_snooze_until(days, until) if snooze else None
 
     with edit_glossary() as glossary:

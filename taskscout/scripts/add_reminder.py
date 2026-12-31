@@ -11,6 +11,7 @@ import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from lookup_aliases import validate_project_name, validate_tag_name
 from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp
 
 from task_runner import run_task_command
@@ -50,9 +51,20 @@ def main():
     expected_wait = task_timestamp(local)
     env = {**os.environ, "TZ": zone.key}
     fields = [f"wait:{expected_wait}"]
-    if args.project:
-        fields.append(f"project:{args.project}")
-    fields.extend(f"+{tag}" for tag in args.tag)
+    if args.project is not None:
+        cleaned_project, project_error = validate_project_name(args.project)
+        if project_error:
+            parser.error(project_error)
+        args.project = cleaned_project
+        fields.append(f"project:{cleaned_project}")
+    cleaned_tags = []
+    for tag in args.tag:
+        cleaned_tag, tag_error = validate_tag_name(tag)
+        if tag_error:
+            parser.error(tag_error)
+        cleaned_tags.append(cleaned_tag)
+        fields.append(f"+{cleaned_tag}")
+    args.tag = cleaned_tags
 
     print(task(env, "sync"), end="", file=sys.stderr)
     try:

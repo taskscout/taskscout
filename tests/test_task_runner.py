@@ -16,15 +16,32 @@ from task_runner import ALLOWED_RC_OVERRIDES, run_task_command, validate_task_ar
 
 class TaskRunnerTests(unittest.TestCase):
     def test_rejects_disallowed_commands_before_terminator(self):
-        for cmd in ("execute", "EXECUTE", "exec", "shell", "edit", "config", "context"):
+        for cmd in (
+            "execute", "EXECUTE", "exe", "execu", "exec", "shell", "sh",
+            "edit", "ed", "config", "conf", "context", "cont",
+            "diagnostics", "show", "calc",
+        ):
             with self.subTest(cmd=cmd):
                 with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior command"):
                     validate_task_args((cmd, "echo", "hi"))
+
+    def test_rejects_missing_command_or_terminator_before_command(self):
+        for bad_args in (
+            ("--", "execute", "echo", "hi"),
+            ("--", "export"),
+            ("+PENDING",),
+            ("rc.json.array=on",),
+        ):
+            with self.subTest(bad_args=bad_args):
+                with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior command"):
+                    validate_task_args(bad_args)
 
     def test_rejects_disallowed_rc_overrides_before_terminator(self):
         bad_tokens = (
             "rc:/tmp/evil.taskrc",
             "RC:/tmp/evil.taskrc",
+            "rc=/tmp/evil.taskrc",
+            "RC=/tmp/evil.taskrc",
             "rc.foo=bar",
             "rc.foo:bar",
             "rc.alias.foo=execute",
@@ -36,10 +53,28 @@ class TaskRunnerTests(unittest.TestCase):
             with self.subTest(token=token):
                 with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior config override"):
                     validate_task_args((token, "export"))
+        with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior config override"):
+            validate_task_args(("rc", "/tmp/evil.taskrc", "export"))
 
     def test_allows_hardcoded_rc_overrides_and_normal_commands(self):
         args = (*sorted(ALLOWED_RC_OVERRIDES), "+PENDING", "export")
         self.assertEqual(validate_task_args(args), args)
+        for report_args in (
+            ("rc.json.array=on", "export", "active"),
+            ("rc.json.array=on", "+READY", "limit:5", "export", "next"),
+            ("rc.recurrence.confirmation=0", "import", "-"),
+            ("11111111-1111-4111-8111-111111111111", "modify", "description:execute"),
+        ):
+            with self.subTest(report_args=report_args):
+                self.assertEqual(validate_task_args(report_args), report_args)
+
+    def test_label_filter_rejects_rc_and_dash_terminator(self):
+        from lookup_aliases import label_filter
+
+        for expr in ("--", "++", "-.", "rc.hooks=off", "rc:/tmp/evil", "rc.hooks:off", "limit:5", "execute"):
+            with self.subTest(expr=expr):
+                with self.assertRaises(ValueError):
+                    label_filter(expr)
 
     def test_allows_risky_looking_text_after_terminator(self):
         args = ("add", "--", "Review task execute and rc.foo=bar or rc:/etc/passwd")

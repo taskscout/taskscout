@@ -8,6 +8,7 @@ ALLOWED_COMMANDS = frozenset({
     "add", "annotate", "count", "delete", "denotate", "done",
     "export", "history.daily", "import", "modify", "start", "stop", "sync",
 })
+ALLOWED_EXPORT_REPORTS = frozenset({"active", "next"})
 DENIED_COMMANDS = frozenset({
     "config", "context", "edit", "exec", "execute", "shell",
 })
@@ -24,20 +25,51 @@ ALLOWED_RC_OVERRIDES = frozenset({
     "rc.verbose=nothing",
 })
 
-_RC_TOKEN = re.compile(r"^rc[:.]", re.IGNORECASE)
+_RC_TOKEN = re.compile(r"^rc(?:$|[.:=])", re.IGNORECASE)
+_TAG_TOKEN = re.compile(r"^[+-][\w][\w.-]*$")
+_FIELD_TOKEN = re.compile(r"^[a-zA-Z][\w.-]*:[^\r\n]*$")
+_UUID_TOKEN = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
+_FILTER_TOKENS = frozenset({"(", ")", "-", "( +PENDING or +WAITING )"})
+_BOOLEAN_OPERATORS = frozenset({"and", "or", "xor"})
+
+
+def _is_denied_command(token):
+    lowered = token.casefold()
+    if lowered in DENIED_COMMANDS:
+        return True
+    return len(lowered) >= 2 and any(cmd.startswith(lowered) for cmd in DENIED_COMMANDS)
 
 
 def validate_task_args(args):
-    """Reject disallowed Taskwarrior rc overrides and dangerous commands before '--'."""
+    """Enforce allowed Taskwarrior commands and hardcoded rc overrides before '--'."""
+    commands = []
     for token in args:
         if token == "--":
+            if not commands:
+                raise ValueError("Disallowed Taskwarrior command: missing allowed command before '--'.")
             break
         if _RC_TOKEN.match(token):
             if token not in ALLOWED_RC_OVERRIDES:
                 raise ValueError(f"Disallowed Taskwarrior config override: {token!r}.")
             continue
-        if token.casefold() in DENIED_COMMANDS:
+        if (
+            token in _FILTER_TOKENS
+            or token.casefold() in _BOOLEAN_OPERATORS
+            or _UUID_TOKEN.fullmatch(token)
+            or _TAG_TOKEN.fullmatch(token)
+            or _FIELD_TOKEN.fullmatch(token)
+        ):
+            continue
+        if _is_denied_command(token):
             raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
+        if token in ALLOWED_COMMANDS:
+            commands.append(token)
+            continue
+        if token in ALLOWED_EXPORT_REPORTS and "export" in commands:
+            continue
+        raise ValueError(f"Disallowed Taskwarrior command: {token!r}.")
+    if not commands:
+        raise ValueError("Disallowed Taskwarrior command: missing allowed command.")
     return tuple(args)
 
 
