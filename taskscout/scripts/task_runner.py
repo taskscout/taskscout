@@ -20,6 +20,7 @@ DISALLOWED_MODIFIER_FIELDS = frozenset({
     "entry", "id", "imask", "limit", "mask", "modified",
     "parent", "rc", "recur", "rtype", "urgency", "uuid",
 })
+DISALLOWED_ADD_MODIFIER_FIELDS = frozenset({"end", "status"})
 READ_ONLY_COMMANDS = frozenset({"count", "export", "history.daily"})
 READ_ONLY_RC_OVERRIDES = frozenset({"rc.hooks=off"})
 ALLOWED_EXPORT_REPORTS = frozenset({"active", "next"})
@@ -156,10 +157,12 @@ def _validate_task_args_with_command(args):
             raise ValueError("Disallowed Taskwarrior command: 'modify' requires at least one modification.")
         for token in post_tokens:
             base_field = token.partition(":")[0].split(".", 1)[0].casefold()
-            is_modifier_field = (
-                _FIELD_TOKEN.fullmatch(token)
-                and base_field not in DISALLOWED_MODIFIER_FIELDS
+            disallowed = (
+                base_field in DISALLOWED_MODIFIER_FIELDS
+                or (command == "add" and base_field in DISALLOWED_ADD_MODIFIER_FIELDS)
+                or (command == "modify" and base_field == "status" and token.casefold() != "status:pending")
             )
+            is_modifier_field = _FIELD_TOKEN.fullmatch(token) and not disallowed
             if not (_TAG_TOKEN.fullmatch(token) or is_modifier_field):
                 raise ValueError(f"Disallowed Taskwarrior command: invalid modifier {token!r} for {command!r}.")
     return command, tuple(args)

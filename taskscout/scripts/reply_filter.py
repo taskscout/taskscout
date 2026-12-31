@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from request import validate_relative_http_path
 from verified_replies import direct_confirmation, direct_response
 
 KNOWN_PREFIXES = ("<|channel>thought\n<channel|>",)
@@ -81,11 +82,14 @@ def probe(upstream, model):
                 raise ValueError("Upstream response too large.")
             if line.startswith(b"data: {"):
                 event = json.loads(line[6:])
-                for choice in event.get("choices", ()):
-                    if choice.get("index") == 0:
-                        value = choice.get("delta", {}).get("content")
-                        if isinstance(value, str):
-                            content.append(value)
+                choices = event.get("choices", ()) if isinstance(event, dict) else ()
+                if isinstance(choices, list):
+                    for choice in choices:
+                        if isinstance(choice, dict) and choice.get("index") == 0:
+                            delta = choice.get("delta")
+                            value = delta.get("content") if isinstance(delta, dict) else None
+                            if isinstance(value, str):
+                                content.append(value)
     reply = "".join(content)
     result = diagnose(reply)
     if result["status"] == "clean" and "sample receipts" not in reply.casefold():
@@ -115,9 +119,18 @@ def reply_prefix(path, body, rules):
 
 
 def filter_stream_event(event, prefixes, marker):
-    for choice in event.get("choices", ()):
+    if not isinstance(event, dict):
+        return
+    choices = event.get("choices", ())
+    if not isinstance(choices, list):
+        return
+    for choice in choices:
+        if not isinstance(choice, dict) or "index" not in choice:
+            continue
         index = choice["index"]
-        delta = choice.get("delta", {})
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            continue
         content = delta.get("content")
         if index in prefixes and prefixes[index] is None:
             continue
@@ -136,11 +149,11 @@ def filter_stream_event(event, prefixes, marker):
 
 def is_valid_proxy_path(path):
     """Return whether path is a safe origin-form HTTP request target."""
-    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "\\" in path:
+    try:
+        validate_relative_http_path(path, prefix_label="the upstream server")
+        return True
+    except ValueError:
         return False
-    if ".." in path.split("?", 1)[0].split("/"):
-        return False
-    return not any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path)
 
 
 def parse_content_length(value):
@@ -178,6 +191,9 @@ class Handler(BaseHTTPRequestHandler):
         if size > MAX_REQUEST_BYTES:
             self.send_error(413, "Request body too large")
             return
+        if self.command == "GET" and size > 0:
+            self.send_error(400, "GET requests cannot include a body")
+            return
         if size:
             body = self.rfile.read(size)
             if len(body) != size:
@@ -214,7 +230,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with response:
                 content_type = response.headers.get("Content-Type", "")
-                if "text/event-stream" in content_type:
+                media_type = content_type.split(";", 1)[0].strip().casefold()
+                if media_type == "text/event-stream":
                     self.send_response(response.status)
                     self.send_header("Content-Type", content_type)
                     self.end_headers()
@@ -229,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
                                 event = json.loads(line[6:])
                                 filter_stream_event(event, prefixes, marker)
                                 line = b"data: " + json.dumps(event).encode() + b"\n"
-                            except ValueError:
+                            except (ValueError, TypeError, KeyError, AttributeError):
                                 pass
                         self.wfile.write(line)
                         self.wfile.flush()
@@ -241,12 +258,14 @@ class Handler(BaseHTTPRequestHandler):
                     if marker and response.status == 200:
                         try:
                             event = json.loads(payload)
-                            for choice in event.get("choices", ()):
-                                message = choice.get("message", {})
-                                if isinstance(message.get("content"), str):
-                                    message["content"] = message["content"].removeprefix(marker)
+                            choices = event.get("choices", ()) if isinstance(event, dict) else ()
+                            if isinstance(choices, list):
+                                for choice in choices:
+                                    message = choice.get("message") if isinstance(choice, dict) else None
+                                    if isinstance(message, dict) and isinstance(message.get("content"), str):
+                                        message["content"] = message["content"].removeprefix(marker)
                             payload = json.dumps(event).encode()
-                        except ValueError:
+                        except (ValueError, TypeError, KeyError, AttributeError):
                             pass
                     self.send_response(response.status)
                     self.send_header("Content-Type", content_type)

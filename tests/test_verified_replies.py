@@ -104,7 +104,13 @@ class VerifiedReplyTests(unittest.TestCase):
         from reply_filter import _NoRedirectHandler
 
         self.assertTrue(is_valid_proxy_path("/v1/chat/completions"))
-        for bad_path in ("", "http://example.com/v1", "//evil.com/v1", "/v1/../secret", "/v1\\secret", "/v1/chat\nHost: evil"):
+        self.assertTrue(is_valid_proxy_path("/v1/models?filter=a%20b"))
+        for bad_path in (
+            "", "http://example.com/v1", "//evil.com/v1", "/v1/../secret",
+            "/v1\\secret", "/v1/chat\nHost: evil", "/v1/chat#frag",
+            "/v1/%2e%2e/secret", "/v1/%252e%252e/secret", "/v1/chat%5csecret",
+            "/v1/chat?q=a%0d%0ab",
+        ):
             self.assertFalse(is_valid_proxy_path(bad_path))
         self.assertEqual(parse_content_length(None), 0)
         self.assertEqual(parse_content_length("42"), 42)
@@ -146,6 +152,55 @@ class VerifiedReplyTests(unittest.TestCase):
             run_handler([("Transfer-Encoding", "chunked")], b"0\r\n\r\n")[0][0],
             501,
         )
+
+    def test_reply_filter_rejects_get_body_and_handles_malformed_json_choices(self):
+        from email.message import Message
+        from io import BytesIO
+        from unittest.mock import patch
+        import reply_filter
+
+        errors = []
+        get_handler = reply_filter.Handler.__new__(reply_filter.Handler)
+        get_handler.command = "GET"
+        get_handler.path = "/v1/models"
+        get_handler.headers = Message()
+        get_handler.headers.add_header("Content-Length", "2")
+        get_handler.rfile = BytesIO(b"{}")
+        get_handler.wfile = BytesIO()
+        get_handler.send_error = lambda code, msg=None: errors.append((code, msg))
+        get_handler.forward()
+        self.assertEqual(errors[0][0], 400)
+
+        class FakeStream:
+            status = 200
+            def __init__(self, lines):
+                self.headers = Message()
+                self.headers.add_header("Content-Type", "text/event-stream; charset=utf-8")
+                self._lines = lines
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def __iter__(self):
+                return iter(self._lines)
+
+        handler = reply_filter.Handler.__new__(reply_filter.Handler)
+        handler.command = "POST"
+        handler.path = "/v1/chat/completions"
+        handler.upstream = "http://127.0.0.1:1234"
+        handler.rules = {"sample": "<|thought|>"}
+        handler.direct_taskscout_replies = False
+        handler.headers = Message()
+        handler.headers.add_header("Content-Length", "18")
+        handler.rfile = BytesIO(b'{"model":"sample"}')
+        handler.wfile = BytesIO()
+        handler.send_response = lambda *_: None
+        handler.send_header = lambda *_: None
+        handler.end_headers = lambda: None
+        with patch.object(reply_filter._NO_REDIRECT_OPENER, "open",
+                          return_value=FakeStream([b'data: {"choices": null}\n', b'data: {"choices": [{}]}\n'])):
+            handler.forward()
+        self.assertIn(b'data: {"choices": null}\n', handler.wfile.getvalue())
 
     def test_reply_filter_streaming_enforces_response_byte_limit(self):
         from email.message import Message

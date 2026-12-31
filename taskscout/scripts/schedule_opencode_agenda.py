@@ -43,7 +43,7 @@ def request(executable, method, route, payload=None):
     command = [executable, "api", method, route]
     if payload is not None:
         command += ["--data", json.dumps(payload)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if result.returncode:
         raise RuntimeError(f"OpenCode API {method} {route} failed: {result.stderr.strip()}")
     return json.loads(result.stdout)["data"] if result.stdout.strip() else None

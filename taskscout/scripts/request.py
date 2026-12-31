@@ -2,15 +2,17 @@
 """Small authenticated WingTask API client. Reads token from macOS Keychain."""
 import argparse
 import json
+import re
 import subprocess
 import sys
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 BASE = "https://app.wingtask.com/api/v1"
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+_ENCODED_CONTROL = re.compile(r"%(?:0[0-9a-f]|1[0-9a-f]|7f)", re.IGNORECASE)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -23,22 +25,38 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 _NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
-def validate_request_target(method, path):
-    """Validate the HTTP method and relative WingTask API path."""
-    upper_method = method.upper()
-    if upper_method not in ALLOWED_METHODS:
-        raise ValueError(f"Unsupported HTTP method: {method}. Use GET, POST, PUT, PATCH, or DELETE.")
-    if not path.startswith("/") or path.startswith("//"):
-        raise ValueError("Path must begin with one slash and be relative to /api/v1.")
+def validate_relative_http_path(path, *, prefix_label="/api/v1"):
+    """Validate an origin-form HTTP path against fragments, control chars, and traversal."""
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+        raise ValueError(f"Path must begin with one slash and be relative to {prefix_label}.")
     if "\\" in path:
         raise ValueError("API path cannot contain backslashes.")
     if "#" in path:
         raise ValueError("Fragments are not valid API paths.")
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path):
         raise ValueError("API path cannot contain whitespace or control characters.")
-    if ".." in path.split("?", 1)[0].split("/"):
-        raise ValueError("API path cannot contain '..' traversal segments.")
-    return upper_method, path
+    if _ENCODED_CONTROL.search(path):
+        raise ValueError("API path cannot contain encoded control characters.")
+    path_only = path.split("?", 1)[0]
+    candidate = path_only
+    for _ in range(3):
+        if "\\" in candidate or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in candidate):
+            raise ValueError("API path cannot contain encoded backslashes or control characters.")
+        if ".." in candidate.split("/"):
+            raise ValueError("API path cannot contain '..' traversal segments.")
+        decoded = unquote(candidate)
+        if decoded == candidate:
+            break
+        candidate = decoded
+    return path
+
+
+def validate_request_target(method, path):
+    """Validate the HTTP method and relative WingTask API path."""
+    upper_method = method.upper()
+    if upper_method not in ALLOWED_METHODS:
+        raise ValueError(f"Unsupported HTTP method: {method}. Use GET, POST, PUT, PATCH, or DELETE.")
+    return upper_method, validate_relative_http_path(path)
 
 
 def read_bounded_body(stream, limit=MAX_RESPONSE_BYTES):
@@ -74,6 +92,8 @@ def main():
             break
     if not token:
         sys.exit("No WingTask token found in macOS Keychain as a generic password named wingtask-api-token.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in token):
+        sys.exit("WingTask token in macOS Keychain contains invalid control characters.")
 
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     data = None

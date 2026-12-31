@@ -64,6 +64,7 @@ class TaskRunnerTests(unittest.TestCase):
             ("rc.json.array=on", "+READY", "limit:5", "export", "next"),
             ("rc.recurrence.confirmation=0", "import", "-"),
             ("11111111-1111-4111-8111-111111111111", "modify", "description:execute"),
+            ("11111111-1111-4111-8111-111111111111", "modify", "status:pending", "end:"),
         ):
             with self.subTest(report_args=report_args):
                 self.assertEqual(validate_task_args(report_args), report_args)
@@ -118,7 +119,13 @@ class TaskRunnerTests(unittest.TestCase):
             (uid, "modify", "entry:20260101T000000Z"),
             (uid, "modify", "parent:" + uid2),
             (uid, "modify", "recur:1d"),
+            (uid, "modify", "status:deleted"),
+            (uid, "modify", "status:completed"),
+            (uid, "modify", "status:recurring"),
+            (uid, "modify", "status.is:pending"),
             ("add", "entry:20260101T000000Z", "--", "Title"),
+            ("add", "status:completed", "--", "Title"),
+            ("add", "end:20260101T000000Z", "--", "Title"),
             ("add", "uuid.is:" + uid, "--", "Title"),
             (uid, "annotate"),
             (uid, "annotate", "+PENDING", "--", "note"),
@@ -237,9 +244,16 @@ class TaskRunnerTests(unittest.TestCase):
         for bad_method in ("TRACE", "CONNECT", "GET\nX-Evil: 1"):
             with self.assertRaises(ValueError):
                 validate_request_target(bad_method, "/tasks")
-        for bad_path in ("tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin", "/tasks\\admin", "/tasks\nHost: evil"):
-            with self.assertRaises(ValueError):
-                validate_request_target("GET", bad_path)
+        for bad_path in (
+            "tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin",
+            "/tasks\\admin", "/tasks\nHost: evil", "/tasks/%2e%2e/admin",
+            "/tasks/%252e%252e/admin", "/tasks/..%2fadmin", "/tasks%5cadmin",
+            "/tasks?q=a%0d%0ab",
+        ):
+            with self.subTest(bad_path=bad_path):
+                with self.assertRaises(ValueError):
+                    validate_request_target("GET", bad_path)
+        self.assertEqual(validate_request_target("get", "/tasks?q=a%20b"), ("GET", "/tasks?q=a%20b"))
         from io import BytesIO
         from request import read_bounded_body
         self.assertEqual(read_bounded_body(BytesIO(b"abc"), limit=3), b"abc")
