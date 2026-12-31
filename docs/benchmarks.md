@@ -19,6 +19,13 @@ The Python script generates complete Markdown for the agenda, deadlines, overdue
 
 With a disposable database of 36 synthetic tasks, the median script runtime for each of the six reports was **0.063–0.094 seconds** over three runs, excluding sync (2026-12-30; previously 0.065–0.089 seconds on 2026-12-19). The JSON responses, including the rendered Markdown and task references, ranged from 648 to 2,069 bytes (previously 877 to 2,807 bytes).
 
+## v1 vs. v2 summary
+
+| Version | Swift-Qwen4 | Gemma 4 26B | Report helpers (36 tasks, no sync) |
+| --- | ---: | ---: | ---: |
+| **v1** (2026-12-19, 39 tools) | 12/12 Pass · 25.6 s median | 12/12 Pass · 9.6 s median | 0.065–0.089 s · 877–2,807 bytes |
+| **v2** (2026-12-30, 16 tools) | 12/12 Pass\* · 15.82 s median | 12/12 Pass · 19.93 s median | 0.063–0.094 s · 648–2,069 bytes |
+
 ## Performance and accuracy
 
 Latest 16-tool MCP evaluation (2026-12-30, OpenCode 2.6.4, `mcp==1.30.0`, single run per scenario over tunneled LM Studio `http://127.0.0.1:1236/v1`; Gemma used `temperature: 0.2` and `--disable-thinking` matching `opencode.json`; Swift-Qwen4 used default settings):
