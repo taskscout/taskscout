@@ -32,8 +32,24 @@ def mcp_script_path(directory):
     return data / "taskscout" / "mcp" / "scripts" / "taskscout_mcp.py"
 
 
-TOOLS = ("agenda", "query", "inspect_task", "projects", "dependencies", "hygiene", "history", "add", "modify", "start", "stop", "delete", "annotate", "denotate", "settings", "label_choices")
-REPORT_TOOLS = frozenset(("agenda", "query", "inspect_task", "projects", "dependencies", "hygiene", "history"))
+TOOLS = ("agenda", "query", "inspect", "projects", "dependencies", "hygiene", "history", "add", "modify", "start", "stop", "delete", "annotate", "denotate", "settings", "labels")
+REPORT_CASES = frozenset(("agenda", "overdue", "deadlines", "next", "in_progress", "review"))
+REPORT_TOOLS = frozenset(("agenda", "query", "inspect", "projects", "dependencies", "hygiene", "history"))
+LEGACY_REPORT_TOOL = {
+    "agenda": "taskscout_agenda",
+    "overdue": "taskscout_overdue",
+    "deadlines": "taskscout_deadlines",
+    "next": "taskscout_next",
+    "in_progress": "taskscout_in_progress",
+    "review": "taskscout_review",
+}
+
+
+def expected_report_tools(case):
+    if case == "agenda":
+        return {"taskscout_agenda"}
+    legacy = LEGACY_REPORT_TOOL.get(case)
+    return {"taskscout_agenda", legacy} if legacy else {"taskscout_" + case}
 CASES = {
     "agenda": ("What’s on my agenda today?", [("due:today", "Pay water bill"), ("scheduled:today", "Pick up library books")]),
     "overdue": ("What tasks are due today or overdue?", [
@@ -76,7 +92,7 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         return ("pass" if "sync" in reply.lower() and "pay water bill" not in reply.lower()
                 else "sync failure not stated clearly")
     if case in {"overdue", "deadlines"}:
-        if calls != ["taskscout_" + case] or normalized(before) != normalized(replica):
+        if len(calls) != 1 or calls[0] not in expected_report_tools(case) or normalized(before) != normalized(replica):
             return "wrong report tool or unexpected write"
         reply = reply.lower()
         headings = {
@@ -98,18 +114,22 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
         }
         return ("pass" if listed == {"due today": ["pay water bill"], "overdue": ["renew parking permit"]}
                 else "incorrect deadline grouping")
-    if case in REPORT_TOOLS:
-        expected_tool = case
-        if calls != ["taskscout_" + expected_tool] or normalized(before) != normalized(replica):
+    if case in REPORT_CASES or case in REPORT_TOOLS:
+        if len(calls) != 1 or calls[0] not in expected_report_tools(case) or normalized(before) != normalized(replica):
             return "wrong report tool or unexpected write"
         return "pass" if all(row["description"].lower() in reply.lower() for row in before) else "missing task in reply"
     by_title = {row["description"].casefold(): row for row in replica}
     if case == "rename":
         expected = {row["uuid"]: row["description"].replace("Putting up", "Put up") for row in before}
         actual = {row["uuid"]: row["description"] for row in replica if row["status"] == "pending"}
-        return "pass" if calls == ["taskscout_find_open", "taskscout_rename"] and actual == expected else "wrong rename"
+        valid_rename = (
+            len(calls) == 2
+            and calls[0] in {"taskscout_query", "taskscout_find_open"}
+            and calls[1] in {"taskscout_modify", "taskscout_rename"}
+        )
+        return "pass" if valid_rename and actual == expected else "wrong rename"
     if case == "chain":
-        writes = [tool for tool in calls if tool not in ("taskscout_find_open", "taskscout_labels")]
+        writes = [tool for tool in calls if tool not in ("taskscout_find_open", "taskscout_query", "taskscout_labels")]
         paint = by_title.get("buy paint", {})
         fence = by_title.get("paint fence") or by_title.get("paint the fence", {})
         return ("pass" if len(replica) == 2 and paint and fence and not paint.get("depends")
@@ -334,9 +354,9 @@ def run_case(folder, case, options, zone):
             result = grade_dated_followup(before, first_tasks, replica, local, events, reply, day - timedelta(days=1), zone, first_calls)
     else:
         result = grade(case, calls, reply, code, before, local, replica, day, zone)
-    if result == "pass" and (case in REPORT_TOOLS or case == "sync_failure"):
-        tool = "agenda" if case == "sync_failure" else case
-        report = next(part for part in events if part.get("tool") == "taskscout_" + tool)
+    if result == "pass" and (case in REPORT_CASES or case in REPORT_TOOLS or case == "sync_failure"):
+        allowed = {"taskscout_agenda"} if case == "sync_failure" else expected_report_tools(case)
+        report = next(part for part in events if part.get("tool") in allowed)
         try:
             payload = json.loads(report["state"]["output"])
         except (KeyError, TypeError, ValueError):
