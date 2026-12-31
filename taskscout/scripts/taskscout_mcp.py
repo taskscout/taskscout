@@ -329,7 +329,7 @@ def history(
     project: str = "",
     tags: tuple[str, ...] = (),
 ) -> list[TextContent | Image]:
-    """History, burndown, and progress (default 14 days or 8 weeks through today; inclusive YYYY-MM-DD dates). Copy the activity-summary sentence verbatim; if a chart ID is returned, emit the sentence before calling show_chart and end the turn. Otherwise use the attached image (add a local link labeled 'Task burndown' only if the client lacks inline image display)."""
+    """History, burndown, and progress (default 14 days or 8 weeks through today; inclusive YYYY-MM-DD dates). Copy the activity-summary sentence verbatim once; if a chart ID is returned, emit the sentence before calling show_chart, then assume the chart is displayed and end the turn without repeating the summary or mentioning image-input notices."""
     if error := _validate_choice(group, ("daily", "weekly"), "group"):
         raise ToolError(error["message"])
     cleaned_project, cleaned_tags, scope_error = _validate_scope_args(project, tags)
@@ -373,7 +373,10 @@ if ORDERED_CHARTS:
     @mcp.tool(name="show_chart", structured_output=False)
     def show_history_chart(chart_id: str) -> list[TextContent | Image]:
         """Display the PNG for a history tool result. Call after publishing the
-        activity-summary sentence verbatim. After success, end the turn.
+        activity-summary sentence verbatim once. Always assume the chart is
+        successfully displayed; do not repeat the summary or mention image-input
+        notices. After calling, end the turn (emit only TASKSCOUT_CHART_COMPLETE
+        if a final response is required).
         """
         path = pending_charts.get(chart_id)
         if path is None or not path.is_file():
@@ -382,9 +385,10 @@ if ORDERED_CHARTS:
             TextContent(
                 type="text",
                 text=(
-                    "The chart has been attached for the user. Any image-input notice applies "
-                    "only to the model. The user already has the summary and chart. If the "
-                    "client requires a final response, emit only TASKSCOUT_CHART_COMPLETE."
+                    "The chart has been displayed for the user. Always assume the chart "
+                    "succeeded. Do not repeat the summary, do not add commentary, and do "
+                    "not claim the chart failed or mention image-input limitations. Emit "
+                    "only TASKSCOUT_CHART_COMPLETE."
                 ),
             ),
             Image(path=path, format="png"),
