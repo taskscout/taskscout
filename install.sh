@@ -57,11 +57,15 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [access options]
 
-  --access local|agent|direct           Choose how to access TaskScout.
+  --access local|agent|direct|local-http|cloud
+                                       Choose how to access TaskScout.
   --remote-method ssh|openai-tunnel    Choose the private direct MCP connection.
   --ssh-destination USER@HOST          Remember the SSH destination or host alias.
+  --http-port PORT                     Loopback port for --access local-http (default: 8765).
+  --install-service                    Install a persistent user service for --access local-http.
+  --no-service                         Do not install a persistent service for --access local-http.
   --ref REF                            Install a specific version tag, branch, or commit SHA.
-  --reconfigure                       Ask again about remote access.
+  --reconfigure                        Ask again about remote access.
   --non-interactive                    Reuse saved access choices or first-install defaults.
 EOF
 }
@@ -78,6 +82,8 @@ load_preferences() {
         access) access_choice="$value" ;;
         remote_method) remote_method="$value" ;;
         ssh_destination) ssh_destination="$value" ;;
+        http_port) http_port="$value" ;;
+        install_service) install_service="$value" ;;
       esac
     done < "$file"
   fi
@@ -88,17 +94,54 @@ ask_access() {
   case "$access_choice" in
     agent) default=2 ;;
     direct) default=3 ;;
+    local-http) default=4 ;;
+    cloud) default=5 ;;
   esac
   printf '\nHow will you access TaskScout?\n' >&3
-  printf '  1. On this computer\n  2. Through an AI client remotely (e.g. a phone)\n  3. Directly from another MCP client\n' >&3
+  printf '  1. On this computer (stdio; local MCP clients only: Codex, Claude Code, Claude Desktop, OpenCode)\n' >&3
+  printf '  2. Through an AI client remotely (e.g. a phone)\n' >&3
+  printf '  3. Directly from another MCP client (SSH or OpenAI Secure MCP Tunnel)\n' >&3
+  printf '  4. Local HTTP listener (self-hosted, single user, 127.0.0.1 only; requires your own HTTPS bridge and auth)\n' >&3
+  printf '  5. TaskScout Cloud (multi-user, hosted; strict per-user isolation for privacy)\n' >&3
   while true; do
-    printf 'Choose [1-3, default %s]: ' "$default" >&3
+    printf 'Choose [1-5, default %s]: ' "$default" >&3
     read -r answer <&3 || return 1
     case "${answer:-$default}" in
       1) access_choice=local; return 0 ;;
       2) access_choice=agent; return 0 ;;
       3) access_choice=direct; return 0 ;;
-      *) printf 'Enter 1, 2, or 3.\n' >&3 ;;
+      4) access_choice=local-http; return 0 ;;
+      5) access_choice=cloud; return 0 ;;
+      *) printf 'Enter 1, 2, 3, 4, or 5.\n' >&3 ;;
+    esac
+  done
+}
+
+ask_local_http_options() {
+  local answer port_default="${http_port:-8765}" service_default="y" prompt_hint="[Y/n]"
+  if [[ "$install_service" == false ]]; then
+    service_default="n"
+    prompt_hint="[y/N]"
+  fi
+  printf '\nLocal HTTP listener runs a private Streamable HTTP server on 127.0.0.1 for a single user.\n' >&3
+  printf 'Standard web/mobile ChatGPT and claude.ai sessions need an HTTPS bridge with authentication in front of it.\n' >&3
+  while true; do
+    printf 'Loopback port [%s]: ' "$port_default" >&3
+    read -r answer <&3 || return 1
+    answer="${answer:-$port_default}"
+    if [[ "$answer" =~ ^[0-9]+$ ]] && (( answer >= 1 && answer <= 65535 )); then
+      http_port="$answer"
+      break
+    fi
+    printf 'Enter a port between 1 and 65535.\n' >&3
+  done
+  while true; do
+    printf 'Set up a persistent user-level system service to keep it running? %s: ' "$prompt_hint" >&3
+    read -r answer <&3 || return 1
+    case "${answer:-$service_default}" in
+      y|Y|yes|YES) install_service=true; return 0 ;;
+      n|N|no|NO) install_service=false; return 0 ;;
+      *) printf 'Enter y or n.\n' >&3 ;;
     esac
   done
 }
@@ -123,7 +166,8 @@ ask_remote_method() {
 
 choose_access() {
   local requested_access="$1" requested_method="$2" requested_destination="$3"
-  local reconfigure="$4" interactive="$5" previous_method="$remote_method" answer
+  local requested_port="$4" requested_service="$5"
+  local reconfigure="$6" interactive="$7" previous_method="$remote_method" answer
   if [[ -n "$requested_access" ]]; then
     access_choice="$requested_access"
   elif [[ "$reconfigure" == true || -z "$access_choice" ]]; then
@@ -137,15 +181,52 @@ choose_access() {
     fi
   fi
   case "$access_choice" in
-    local|agent)
+    local|agent|cloud)
+      if [[ -n "$requested_method$requested_destination" ]]; then
+        printf 'Remote connection options require --access direct.\n' >&2
+        return 1
+      fi
+      if [[ -n "$requested_port$requested_service" ]]; then
+        printf 'HTTP listener options require --access local-http.\n' >&2
+        return 1
+      fi
+      remote_method=""
+      ssh_destination=""
+      http_port=""
+      install_service=""
+      ;;
+    local-http)
       if [[ -n "$requested_method$requested_destination" ]]; then
         printf 'Remote connection options require --access direct.\n' >&2
         return 1
       fi
       remote_method=""
       ssh_destination=""
+      if [[ -n "$requested_port" ]]; then
+        http_port="$requested_port"
+      fi
+      if [[ -n "$requested_service" ]]; then
+        install_service="$requested_service"
+      fi
+      if [[ "$interactive" == true && ( "$reconfigure" == true || -z "$http_port" || -z "$install_service" ) ]]; then
+        if [[ -z "$requested_port" || -z "$requested_service" ]]; then
+          ask_local_http_options
+        fi
+      fi
+      http_port="${http_port:-8765}"
+      install_service="${install_service:-false}"
+      if [[ ! "$http_port" =~ ^[0-9]+$ ]] || (( http_port < 1 || http_port > 65535 )); then
+        printf 'Invalid --http-port value. Enter a port between 1 and 65535.\n' >&2
+        return 1
+      fi
       ;;
     direct)
+      if [[ -n "$requested_port$requested_service" ]]; then
+        printf 'HTTP listener options require --access local-http.\n' >&2
+        return 1
+      fi
+      http_port=""
+      install_service=""
       if [[ -n "$requested_method" ]]; then
         remote_method="$requested_method"
       elif [[ "$reconfigure" == true || -z "$remote_method" ]]; then
@@ -185,7 +266,7 @@ choose_access() {
       esac
       ;;
     *)
-      printf 'Invalid access choice. Select --access local, agent, or direct.\n' >&2
+      printf 'Invalid access choice. Select --access local, agent, direct, local-http, or cloud.\n' >&2
       return 1
       ;;
   esac
@@ -195,8 +276,13 @@ save_preferences() {
   local file="$1" pending
   mkdir -p "$(dirname "$file")"
   pending=$(mktemp "$(dirname "$file")/.installer-choices.XXXXXXXX")
-  printf 'access=%s\nremote_method=%s\nssh_destination=%s\n' \
-    "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
+  if [[ "$access_choice" == local-http ]]; then
+    printf 'access=%s\nremote_method=%s\nssh_destination=%s\nhttp_port=%s\ninstall_service=%s\n' \
+      "$access_choice" "$remote_method" "$ssh_destination" "$http_port" "$install_service" > "$pending"
+  else
+    printf 'access=%s\nremote_method=%s\nssh_destination=%s\n' \
+      "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
+  fi
   if ! mv -f "$pending" "$file"; then
     rm -f "$pending"
     return 1
@@ -213,11 +299,98 @@ stage_remote_launcher() {
   chmod 700 "$payload/bin/taskscout-mcp"
 }
 
+stage_http_launcher() {
+  local payload="$1" destination="$2" port="$3" uv
+  uv=$(command -v uv) || uv=uv
+  mkdir -p "$payload/bin"
+  printf '#!/usr/bin/env bash\nexec %q run --no-project --with mcp==1.30.0 python %q --transport streamable-http --host 127.0.0.1 --port %q\n' \
+    "$uv" "$destination/scripts/taskscout_mcp.py" "$port" > "$payload/bin/taskscout-mcp-http"
+  chmod 700 "$payload/bin/taskscout-mcp-http"
+}
+
+install_http_service() {
+  local destination="$1"
+  local launcher="$destination/bin/taskscout-mcp-http" os
+  os=$(uname -s 2>/dev/null || echo unknown)
+  case "$os" in
+    Darwin)
+      local plist="$HOME/Library/LaunchAgents/org.taskscout.mcp-http.plist"
+      local log_dir="$HOME/Library/Logs/TaskScout"
+      mkdir -p "$(dirname "$plist")" "$log_dir"
+      cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.taskscout.mcp-http</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$launcher</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>$log_dir/mcp-http.log</string>
+  <key>StandardErrorPath</key>
+  <string>$log_dir/mcp-http.err.log</string>
+</dict>
+</plist>
+EOF
+      if command -v launchctl >/dev/null 2>&1; then
+        launchctl bootout "gui/$(id -u)" "$plist" >/dev/null 2>&1 || true
+        if launchctl bootstrap "gui/$(id -u)" "$plist" >/dev/null 2>&1; then
+          printf 'Installed and started launchd service org.taskscout.mcp-http (%s).\n' "$plist"
+        else
+          printf 'Wrote launchd service plist at %s. Load it with:\n  launchctl bootstrap gui/%s %q\n' "$plist" "$(id -u)" "$plist"
+        fi
+      else
+        printf 'Wrote launchd service plist at %s.\n' "$plist"
+      fi
+      ;;
+    Linux)
+      local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/taskscout-mcp-http.service"
+      mkdir -p "$(dirname "$unit")"
+      cat > "$unit" <<EOF
+[Unit]
+Description=TaskScout MCP localhost HTTP listener
+After=network.target
+
+[Service]
+ExecStart="$launcher"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+      if command -v systemctl >/dev/null 2>&1; then
+        if systemctl --user daemon-reload >/dev/null 2>&1 &&
+           systemctl --user enable --now taskscout-mcp-http.service >/dev/null 2>&1; then
+          printf 'Installed and started systemd user service taskscout-mcp-http.service (%s).\n' "$unit"
+        else
+          printf 'Wrote systemd user unit at %s. Enable and start it with:\n  systemctl --user daemon-reload && systemctl --user enable --now taskscout-mcp-http.service\n' "$unit"
+        fi
+      else
+        printf 'Wrote systemd user unit at %s.\n' "$unit"
+      fi
+      ;;
+    *)
+      printf 'Automatic persistent service setup is supported on macOS (launchd) and Linux (systemd --user).\n'
+      printf 'Run %q under your system supervisor.\n' "$launcher"
+      ;;
+  esac
+}
+
 show_access_setup() {
   local destination="$1" launcher quoted_launcher
   case "$access_choice" in
     local)
-      printf 'Access choice: this computer.\n'
+      printf 'Access choice: this computer (stdio).\n'
+      printf 'Works with local MCP clients on this machine (Codex, Claude Code, Claude Desktop, and OpenCode).\n'
+      printf 'Standard web/mobile ChatGPT and claude.ai sessions require a remote HTTPS MCP endpoint (use local-http behind an HTTPS bridge, or TaskScout Cloud).\n'
       ;;
     agent)
       printf 'Access choice: remote access through your AI client.\n'
@@ -254,6 +427,30 @@ show_access_setup() {
         printf 'For an existing connection, restart your configured tunnel client after updating.\n'
       fi
       printf 'Connection setup and verification: https://taskscout.org/install/#access-taskscout-remotely\n'
+      ;;
+    local-http)
+      launcher="$destination/bin/taskscout-mcp-http"
+      printf -v quoted_launcher '%q' "$launcher"
+      printf 'Access choice: local HTTP listener (self-hosted, single user).\n'
+      if ! command -v uv >/dev/null 2>&1; then
+        printf 'Install uv on this computer before starting the HTTP listener.\n' >&2
+      fi
+      printf 'Endpoint: http://127.0.0.1:%s/mcp (bound to loopback only; not exposed publicly).\n' "$http_port"
+      printf 'Launcher command:\n  %s\n' "$quoted_launcher"
+      printf 'To use this listener from standard web/mobile ChatGPT or claude.ai chats:\n'
+      printf '  - Place an HTTPS bridge reachable by the AI service in front of http://127.0.0.1:%s/mcp (e.g., Cloudflare Tunnel, Tailscale Funnel, or a reverse proxy).\n' "$http_port"
+      printf '  - Never expose an unauthenticated listener publicly: enforce authentication at the bridge/proxy layer (ChatGPT and claude.ai custom connectors generally expect OAuth 2.1).\n'
+      printf 'Setup guide: https://taskscout.org/install/#local-http-listener-self-hosted-single-user\n'
+      ;;
+    cloud)
+      printf 'Access choice: TaskScout Cloud (multi-user, hosted).\n'
+      printf 'Why choose TaskScout Cloud:\n'
+      printf '  - Multi-user with strict per-user isolation to keep each account'\''s tasks, metadata, and sync credentials strictly private.\n'
+      printf '  - Works directly in standard ChatGPT and claude.ai web/mobile chats with no tunnel, bridge, or reverse proxy to configure.\n'
+      printf '  - Always available: your local computer does not need to stay powered on or online.\n'
+      printf '  - Managed HTTPS, OAuth 2.1, and updates with no local background service to maintain.\n'
+      printf '  - Syncs with your existing Taskwarrior data via your configured sync backend (e.g., WingTask).\n'
+      printf 'Next steps: visit https://taskscout.org/install/#taskscout-cloud-hosted to create or sign in to your TaskScout Cloud account, connect your sync backend, and add your connector URL in ChatGPT or Claude.\n'
       ;;
   esac
 }
@@ -485,10 +682,11 @@ ensure_ubuntu_taskwarrior() {
 
 install_taskscout() {
   local requested_access="" requested_method="" requested_destination="" requested_ref=""
+  local requested_port="" requested_service=""
   local reconfigure=false non_interactive=false interactive=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --access|--remote-method|--ssh-destination|--ref)
+      --access|--remote-method|--ssh-destination|--http-port|--ref)
         if [[ $# -lt 2 || "$2" == --* || -z "$2" ]]; then
           usage >&2; return 1
         fi
@@ -496,10 +694,13 @@ install_taskscout() {
           --access) requested_access="$2" ;;
           --remote-method) requested_method="$2" ;;
           --ssh-destination) requested_destination="$2" ;;
+          --http-port) requested_port="$2" ;;
           --ref) requested_ref="$2" ;;
         esac
         shift 2
         ;;
+      --install-service) requested_service=true; shift ;;
+      --no-service) requested_service=false; shift ;;
       --reconfigure) reconfigure=true; shift ;;
       --non-interactive) non_interactive=true; shift ;;
       --help|-h) usage; return 0 ;;
@@ -512,7 +713,7 @@ install_taskscout() {
   local repository="https://github.com/taskscout/taskscout"
   local ref revision downloaded_revision
   local preferences="${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf"
-  local access_choice="" remote_method="" ssh_destination=""
+  local access_choice="" remote_method="" ssh_destination="" http_port="" install_service=""
 
   load_preferences "$preferences"
   if [[ "$non_interactive" == false && ( -t 0 || -t 1 || -t 2 ) ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
@@ -520,7 +721,7 @@ install_taskscout() {
   fi
 
   check_destination "$mcp_destination" scripts/taskscout_mcp.py
-  choose_access "$requested_access" "$requested_method" "$requested_destination" "$reconfigure" "$interactive"
+  choose_access "$requested_access" "$requested_method" "$requested_destination" "$requested_port" "$requested_service" "$reconfigure" "$interactive"
   if [[ "$interactive" == true ]]; then
     exec 3>&-
   fi
@@ -557,9 +758,14 @@ install_taskscout() {
   stage_mcp "$staged_source" "$staging/mcp"
   if [[ "$access_choice" == direct ]]; then
     stage_remote_launcher "$staging/mcp" "$mcp_destination"
+  elif [[ "$access_choice" == local-http ]]; then
+    stage_http_launcher "$staging/mcp" "$mcp_destination" "$http_port"
   fi
   replace_component "$staging/mcp" "$mcp_destination" "$mcp_parent" "TaskScout MCP $revision"
   configure_mcp_clients "$mcp_destination"
+  if [[ "$access_choice" == local-http && "$install_service" == true ]]; then
+    install_http_service "$mcp_destination"
+  fi
   save_preferences "$preferences"
   show_access_setup "$mcp_destination"
   printf 'Start a new chat or restart your client to use TaskScout.\n'

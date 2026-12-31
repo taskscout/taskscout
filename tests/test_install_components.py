@@ -169,14 +169,14 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertIn("ssh -T -o BatchMode=yes my-task-host", output)
         original = self.saved_choices()
         output = self.interactive_install("\n\n\n", "--reconfigure")
-        self.assertIn("Choose [1-3, default 3]", output)
+        self.assertIn("Choose [1-5, default 3]", output)
         self.assertIn("Choose [1-2, default 1]", output)
         self.assertIn("[my-task-host]", output)
         self.assertEqual(self.saved_choices(), original)
 
     def test_enter_selects_local_on_first_install(self):
         output = self.interactive_install("\n")
-        self.assertIn("Choose [1-3, default 1]", output)
+        self.assertIn("Choose [1-5, default 1]", output)
         self.assertEqual(self.saved_choices()["access"], "local")
         self.assertTrue(self.server.is_file())
 
@@ -303,6 +303,106 @@ fi""")
         result = self.install("--non-interactive")
         self.assertIn("Add Homebrew to your tcsh startup file", result.stdout)
         self.assertFalse((self.home / ".tcshrc").exists())
+
+    def test_local_http_launcher_and_service_setup(self):
+        http_launcher = self.mcp / "bin" / "taskscout-mcp-http"
+        # macOS launchd service
+        self.stub("uname", 'printf "Darwin\\n"')
+        self.stub("launchctl", 'exit 0')
+        result = self.install("--non-interactive", "--access", "local-http",
+                              "--http-port", "9123", "--install-service")
+        self.assertIn("http://127.0.0.1:9123/mcp", result.stdout)
+        self.assertIn("HTTPS bridge", result.stdout)
+        self.assertIn("single user", result.stdout)
+        self.assertTrue(http_launcher.is_file())
+        self.assertTrue(os.access(http_launcher, os.X_OK))
+        launcher_text = http_launcher.read_text()
+        self.assertIn("--transport streamable-http --host 127.0.0.1 --port 9123", launcher_text)
+        plist = self.home / "Library" / "LaunchAgents" / "org.taskscout.mcp-http.plist"
+        self.assertTrue(plist.is_file())
+        self.assertIn(str(http_launcher), plist.read_text())
+        self.assertEqual(self.saved_choices(), {
+            "access": "local-http", "remote_method": "", "ssh_destination": "",
+            "http_port": "9123", "install_service": "true",
+        })
+
+        # Linux systemd --user service
+        self.stub("uname", 'printf "Linux\\n"')
+        self.stub("systemctl", 'exit 0')
+        result = self.install("--non-interactive")
+        unit = self.home / "config" / "systemd" / "user" / "taskscout-mcp-http.service"
+        self.assertTrue(unit.is_file())
+        self.assertIn(str(http_launcher), unit.read_text())
+        self.assertIn("http://127.0.0.1:9123/mcp", result.stdout)
+
+        # Switching back to local removes the HTTP launcher
+        self.install("--non-interactive", "--access", "local")
+        self.assertFalse(http_launcher.exists())
+        self.assertEqual(self.saved_choices()["access"], "local")
+
+    def test_interactive_local_http_prompts_for_port_and_service(self):
+        self.stub("uname", 'printf "Linux\\n"')
+        self.stub("systemctl", 'exit 0')
+        output = self.interactive_install("4\n9001\nn\n")
+        self.assertIn("Local HTTP listener runs a private Streamable HTTP server on 127.0.0.1", output)
+        self.assertIn("persistent user-level system service", output)
+        self.assertEqual(self.saved_choices(), {
+            "access": "local-http", "remote_method": "", "ssh_destination": "",
+            "http_port": "9001", "install_service": "false",
+        })
+        self.assertFalse((self.home / "config" / "systemd" / "user" / "taskscout-mcp-http.service").exists())
+
+    def test_local_http_rejects_invalid_options(self):
+        result = subprocess.run([BASH, str(ROOT / "install.sh"), "--non-interactive",
+                                 "--access", "local-http", "--http-port", "70000"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid --http-port", result.stderr)
+
+        result = subprocess.run([BASH, str(ROOT / "install.sh"), "--non-interactive",
+                                 "--access", "local", "--http-port", "8765"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require --access local-http", result.stderr)
+
+    def test_cloud_access_prints_isolation_and_advantages(self):
+        result = self.install("--non-interactive", "--access", "cloud")
+        self.assertIn("TaskScout Cloud (multi-user, hosted)", result.stdout)
+        self.assertIn("strict per-user isolation", result.stdout)
+        self.assertIn("standard ChatGPT and claude.ai web/mobile chats", result.stdout)
+        self.assertIn("WingTask", result.stdout)
+        self.assertEqual(self.saved_choices(), {
+            "access": "cloud", "remote_method": "", "ssh_destination": "",
+        })
+
+    def test_mcp_server_transport_cli_validation(self):
+        script = str(ROOT / "taskscout" / "scripts" / "taskscout_mcp.py")
+        check_code = (
+            "import importlib.util, sys; "
+            f"sys.path.insert(0, {str(ROOT / 'taskscout' / 'scripts')!r}); "
+            f"spec = importlib.util.spec_from_file_location('taskscout_mcp', {script!r}); "
+            "mod = importlib.util.module_from_spec(spec); "
+            "spec.loader.exec_module(mod); "
+            "assert mod._parse_args([]).transport == 'stdio'; "
+            "a = mod._parse_args(['--transport', 'streamable-http', '--port', '9000']); "
+            "assert a.host == '127.0.0.1' and a.port == 9000; "
+            "assert mod._is_loopback_host('localhost'); "
+            "assert mod._is_loopback_host('::1'); "
+            "assert not mod._is_loopback_host('0.0.0.0'); "
+            "assert not mod._is_loopback_host('192.168.1.5'); "
+        )
+        uv = shutil.which("uv")
+        if not uv:
+            self.skipTest("uv is required to import mcp SDK")
+        subprocess.run([uv, "run", "--no-project", "--with", "mcp==1.30.0", "python", "-c", check_code],
+                       check=True, capture_output=True, text=True)
+        bad_host = subprocess.run(
+            [uv, "run", "--no-project", "--with", "mcp==1.30.0", "python", script,
+             "--transport", "streamable-http", "--host", "0.0.0.0"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(bad_host.returncode, 0)
+        self.assertIn("loopback", bad_host.stderr)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 """Expose TaskScout reports and verified writes to OpenCode."""
 
+import argparse
 from datetime import date, datetime, time, timezone
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -1641,5 +1643,57 @@ def modify_task(
     return _error_response("Provide a modification field (title, timing, project, priority, tags, dependency, recurrence, completed, or reopen_from).")
 
 
+def _is_loopback_host(host: str) -> bool:
+    """Return whether host binds strictly to a loopback interface."""
+    normalized = host.strip().lower().strip("[]")
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the TaskScout MCP server.")
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http"),
+        default="stdio",
+        help="MCP transport to serve (default: stdio).",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Loopback host for streamable-http (default: 127.0.0.1).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="TCP port for streamable-http (default: 8765).",
+    )
+    args = parser.parse_args(argv)
+    if args.transport == "streamable-http":
+        if not _is_loopback_host(args.host):
+            parser.error(
+                "Self-hosted streamable-http must bind to a loopback host (127.0.0.1, ::1, or localhost). "
+                "Place an authenticated HTTPS bridge in front of it for remote access."
+            )
+        if not 1 <= args.port <= 65535:
+            parser.error("--port must be between 1 and 65535.")
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
+    if args.transport == "streamable-http":
+        mcp.settings.host = args.host
+        mcp.settings.port = args.port
+        mcp.run(transport="streamable-http")
+    else:
+        mcp.run(transport="stdio")
+
+
 if __name__ == "__main__":
-    mcp.run()
+    main()
