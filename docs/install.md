@@ -59,7 +59,7 @@ curl -fsSL https://taskscout.org/install.sh | bash -s -- \
 
 Use `--no-service` instead of `--install-service` to run the launcher manually without creating a background service. On macOS, `--install-service` configures a `launchd` agent (`~/Library/LaunchAgents/org.taskscout.mcp-http.plist`); on Linux, it configures a `systemd --user` unit (`~/.config/systemd/user/taskscout-mcp-http.service`).
 
-Standard web/mobile ChatGPT and claude.ai sessions cannot reach `http://127.0.0.1:<port>/mcp` directly. To connect from those services:
+Standard web/mobile ChatGPT and claude.ai sessions cannot reach `http://127.0.0.1:<port>/mcp` directly. This limitation comes from the AI services' own architecture: those sessions run the MCP client in the provider's cloud, so the services cannot reach `127.0.0.1` on a personal computer without a public HTTPS bridge—or a local client (such as Codex, Claude Code, Claude Desktop, or OpenCode) running on that machine. To connect from standard web/mobile chats:
 
 - Place an **HTTPS bridge** reachable by the AI service in front of `http://127.0.0.1:<port>/mcp` (for example, Cloudflare Tunnel, Tailscale Funnel, or a reverse proxy).
 - Never expose an unauthenticated listener publicly. Enforce authentication at the bridge or proxy layer (ChatGPT and claude.ai custom connectors generally expect **OAuth 2.1**).

@@ -124,7 +124,7 @@ ask_local_http_options() {
     prompt_hint="[y/N]"
   fi
   printf '\nLocal HTTP listener runs a private Streamable HTTP server on 127.0.0.1 for a single user.\n' >&3
-  printf 'Standard web/mobile ChatGPT and claude.ai sessions need an HTTPS bridge with authentication in front of it.\n' >&3
+  printf 'Because standard web/mobile ChatGPT and claude.ai sessions connect from the provider'\''s cloud, those services cannot reach 127.0.0.1 directly without an HTTPS bridge with authentication—or a local client running on this machine.\n' >&3
   while true; do
     printf 'Loopback port [%s]: ' "$port_default" >&3
     read -r answer <&3 || return 1
