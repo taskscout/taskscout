@@ -213,7 +213,7 @@ def agenda(
     limit: PositiveInt = 5,
     wip_limit: PositiveInt | Literal["unlimited"] | None = None,
 ) -> dict:
-    """Read-only agenda (or focused view via section: 'deadlines', 'overdue', 'next', 'in_progress'). Call ONCE, do NOT call any write tools, copy reply_to_user verbatim, and if nonempty end with one short question after '---' offering help with one listed task."""
+    """Read-only agenda (section='') or focused view ('deadlines', 'overdue', 'next', 'in_progress'). Call ONCE; no writes. Copy reply_to_user verbatim. ONLY for section='' when nonempty, append '---' and one short question offering help with ONE named task (no 'any of these' or 'or'); for all other sections, append nothing."""
     if section == "deadlines":
         return deadlines(days_ahead=days_ahead, include_details=include_details)
     if section == "overdue":
@@ -737,9 +737,9 @@ def hygiene(
     someday_tag: str | None = None,
     wip_limit: PositiveInt | Literal["unlimited"] | None = None,
 ) -> dict:
-    """Audit open tasks read-only (mode='hygiene'), or run a weekly review (mode='weekly')."""
+    """Audit open tasks read-only (mode='hygiene'), or run a weekly review (mode='weekly'). Call ONCE and copy reply_to_user verbatim with no follow-up question."""
     if mode == "weekly":
-        return weekly_review(waiting_for_tag=waiting_for_tag, someday_tag=someday_tag, wip_limit=wip_limit, include_details=include_details)
+        return weekly_review(waiting_for_tag=waiting_for_tag, someday_tag=someday_tag, include_details=include_details)
     if error := _validate_int_arg(due_days, "due_days", minimum=0, maximum=90, include_reply=True):
         return error
     if error := _validate_int_arg(stale_days, "stale_days", maximum=365, include_reply=True):
@@ -1543,7 +1543,7 @@ def settings(
     if action == "confirm_project_closeout":
         return confirm_project_closeout(name=name, event=event)
     if action == "snooze_project_closeout":
-        return snooze_project_closeout(name=name, event=event, days=days, until=until)
+        return snooze_project_closeout(name=name, event=event, days=days, until_date=until)
     if action == "save_tag_meaning":
         return save_tag_meaning(name=name, meaning=meaning, inferred=inferred)
     return remember_lookup_alias(canonical=name, alias=value)
@@ -1568,7 +1568,7 @@ def add_task(
     prerequisite_uuid: UUID | None = None,
     start_now: bool = False,
 ) -> dict:
-    """Add an ordinary, scheduled/deferred, or recurring task."""
+    """Add a task. Map reminders/deferrals to wait_date/wait_time, deadlines to due_date/due_time, planned work to scheduled_date/scheduled_time, and recurrence to iter. Pass local times in 24-hour HH:MM."""
     if iter.strip():
         return ensure_recurring_reminder(
             title=title, iter=iter, recurrence_type=recurrence_type or "chained",
@@ -1614,7 +1614,7 @@ def modify_task(
     completed_date: str = "",
     reopen_from: Literal["", "completed", "deleted"] = "",
 ) -> dict:
-    """Modify, reschedule, re-link, adjust recurrence, rename, complete, or reopen a verified task."""
+    """Modify, reschedule, re-link, adjust recurrence, rename, complete, or reopen a verified task. Look up the task's UUID with query first if unknown."""
     if completed:
         return complete_task(uuid=uuid, completed_date=completed_date)
     if reopen_from:
@@ -1629,8 +1629,8 @@ def modify_task(
         return change_recurrence_type(uuid=uuid, expected_title=expected_title, recurrence_type=recurrence_type)
     if any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time)):
         return update_timing(
-            uuid=uuid, expected_title=expected_title, due_date=due_date, due_time=due_time,
-            scheduled_date=scheduled_date, scheduled_time=scheduled_time, wait_date=wait_date, wait_time=wait_time,
+            uuid=uuid, expected_title=expected_title, deadline_date=due_date, deadline_time=due_time,
+            scheduled_date=scheduled_date, scheduled_time=scheduled_time, reminder_date=wait_date, reminder_time=wait_time,
         )
     if title.strip():
         return rename_task(uuid=uuid, title=title)

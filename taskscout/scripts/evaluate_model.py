@@ -48,6 +48,8 @@ LEGACY_REPORT_TOOL = {
 def expected_report_tools(case):
     if case == "agenda":
         return {"taskscout_agenda"}
+    if case == "review":
+        return {"taskscout_hygiene", "taskscout_review"}
     legacy = LEGACY_REPORT_TOOL.get(case)
     return {"taskscout_agenda", legacy} if legacy else {"taskscout_" + case}
 CASES = {
