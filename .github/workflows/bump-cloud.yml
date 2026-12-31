@@ -27,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve target revision and guard against older major/minor tags
+      - name: Resolve target revision and guard against older version tags
         id: target
         shell: python3 {0}
         env:
@@ -37,25 +37,25 @@ jobs:
         run: |
           import os, re, subprocess
 
-          def parse_semver(tag):
-              m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", tag)
-              return tuple(map(int, m.groups())) if m else None
+          def parse_version(tag):
+              m = re.fullmatch(r"v(\d+)", tag)
+              return int(m.group(1)) if m else None
 
           ref = os.environ["REF_NAME"] if os.environ["EVENT_NAME"] == "push" else os.environ["INPUT_REF"]
           rev = subprocess.check_output(["git", "rev-parse", f"{ref}^{{commit}}"], text=True).strip()
 
           if os.environ["EVENT_NAME"] == "push" and ref.startswith("v"):
-              current = parse_semver(ref)
+              current = parse_version(ref)
               if current is None:
-                  print(f"Skipping non-semver tag: {ref}")
+                  print(f"Skipping non-integer version tag: {ref}")
                   with open(os.environ["GITHUB_OUTPUT"], "a") as f:
                       f.write("should_bump=false\n")
                   raise SystemExit(0)
               tags = subprocess.check_output(["git", "tag", "-l", "v*"], text=True).splitlines()
-              versions = [v for t in tags if (v := parse_semver(t)) is not None]
+              versions = [v for t in tags if (v := parse_version(t)) is not None]
               latest = max(versions) if versions else current
               if current < latest:
-                  print(f"Skipping {ref}: newer version v{'.'.join(map(str, latest))} exists.")
+                  print(f"Skipping {ref}: newer version v{latest} exists.")
                   with open(os.environ["GITHUB_OUTPUT"], "a") as f:
                       f.write("should_bump=false\n")
                   raise SystemExit(0)
