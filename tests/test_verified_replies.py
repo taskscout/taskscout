@@ -135,11 +135,12 @@ class VerifiedReplyTests(unittest.TestCase):
         from io import BytesIO
         from reply_filter import Handler
 
-        def run_handler(raw_headers, body_bytes):
+        def run_handler(raw_headers, body_bytes, *, request_version="HTTP/1.0"):
             errors = []
             handler = Handler.__new__(Handler)
             handler.command = "POST"
             handler.path = "/v1/chat/completions"
+            handler.request_version = request_version
             headers = Message()
             for key, value in raw_headers:
                 headers.add_header(key, value)
@@ -173,6 +174,25 @@ class VerifiedReplyTests(unittest.TestCase):
         self.assertEqual(
             run_handler([("Host", "127.0.0.1:1236"), ("Origin", "https://evil.example")], b"{}")[0][0],
             403,
+        )
+        self.assertEqual(
+            run_handler([("Content-Length", "2")], b"{}", request_version="HTTP/1.1")[0][0],
+            400,
+        )
+        self.assertEqual(
+            run_handler([
+                ("Host", "127.0.0.1:1236"),
+                ("Authorization", "Bearer a"),
+                ("Authorization", "Bearer b"),
+            ], b"{}")[0][0],
+            400,
+        )
+        self.assertEqual(
+            run_handler([
+                ("Host", "127.0.0.1:1236"),
+                ("Accept", "application/json\x1b[31m"),
+            ], b"{}")[0][0],
+            400,
         )
 
     def test_reply_filter_rejects_get_body_and_handles_malformed_json_choices(self):
@@ -269,6 +289,16 @@ class VerifiedReplyTests(unittest.TestCase):
         handler.wfile = BytesIO()
         handler.send_error = lambda code, msg=None: errors.append((code, msg))
         with patch.object(reply_filter._NO_REDIRECT_OPENER, "open", return_value=bad_ct_resp):
+            handler.forward()
+        self.assertEqual(errors[0][0], 502)
+
+        errors = []
+        dup_ct_resp = FakeResponse([b"{}"])
+        dup_ct_resp.headers.add_header("Content-Type", "text/plain")
+        handler.rfile = BytesIO(b"{}")
+        handler.wfile = BytesIO()
+        handler.send_error = lambda code, msg=None: errors.append((code, msg))
+        with patch.object(reply_filter._NO_REDIRECT_OPENER, "open", return_value=dup_ct_resp):
             handler.forward()
         self.assertEqual(errors[0][0], 502)
 

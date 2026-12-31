@@ -100,6 +100,19 @@ def phone_route(call, directory, session):
     raise RuntimeError("No paired, enabled phone can receive agenda alerts. Check OpenCode Mobile notification settings.")
 
 
+def _validate_api_id(value, kind):
+    """Validate an OpenCode API identifier before interpolating it into a URL path."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or value in {".", ".."}
+        or any(ch in value for ch in "/\\?#")
+        or any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value)
+    ):
+        raise RuntimeError(f"OpenCode returned an invalid {kind}.")
+    return value
+
+
 def schedule_agenda(call, name, directory, trigger, notify_phone):
     matches = [entry for entry in call("GET", AUTOMATIONS) if entry["name"] == name]
     if len(matches) > 1:
@@ -125,14 +138,10 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
         if "agenda" not in action["prompt"].casefold():
             raise RuntimeError("The named automation does not contain an agenda prompt.")
         if target := action.get("to", {}).get("session"):
-            if (
-                not isinstance(target, str)
-                or not target
-                or target in {".", ".."}
-                or any(ch in target for ch in "/\\?#")
-                or any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in target)
-            ):
-                raise RuntimeError("The existing automation targets an invalid session ID.")
+            try:
+                target = _validate_api_id(target, "session ID")
+            except RuntimeError:
+                raise RuntimeError("The existing automation targets an invalid session ID.") from None
             candidate = call("GET", "/api/session/" + target)
             if candidate.get("agent") == "Tasks":
                 session = candidate
@@ -156,13 +165,15 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
     action = {"type": "prompt", "prompt": prompt, "to": {"session": session_id}}
     payload = {"trigger": trigger, "action": action}
     if existing:
-        result = call("PATCH", f"{AUTOMATIONS}/{existing['id']}", payload)
+        existing_id = _validate_api_id(existing.get("id"), "automation ID")
+        result = call("PATCH", f"{AUTOMATIONS}/{existing_id}", payload)
     else:
         result = call("POST", AUTOMATIONS, {
             **payload, "name": name, "directory": directory, "sessionID": session_id,
         })
 
-    saved = call("GET", f"{AUTOMATIONS}/{result['id']}")
+    saved_id = _validate_api_id(result.get("id") if isinstance(result, dict) else None, "automation ID")
+    saved = call("GET", f"{AUTOMATIONS}/{saved_id}")
     if (saved["trigger"]["type"] != "cron" or saved["trigger"]["cron"] != trigger["cron"]
             or saved["tz"] != trigger["tz"] or saved["action"] != action):
         raise RuntimeError("The saved automation differs from the requested agenda.")

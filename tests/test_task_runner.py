@@ -193,6 +193,12 @@ class TaskRunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior argument"):
                     validate_task_args(bad_ctrl)
 
+        from task_titles import validate_write_title
+        for bad_title in ("bad\x00title", "bad\x1btitle", "bad\x9btitle", "bad\ttitle"):
+            with self.subTest(bad_title=bad_title):
+                with self.assertRaisesRegex(ValueError, "single line"):
+                    validate_write_title(bad_title)
+
     def test_does_not_invoke_subprocess_on_rejected_args(self):
         import subprocess
 

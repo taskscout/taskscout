@@ -157,9 +157,20 @@ def is_valid_proxy_path(path):
         return False
 
 
+def _has_control_chars(value):
+    return any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value)
+
+
+def _single_header(headers, name):
+    values = headers.get_all(name) or ()
+    if len(values) > 1:
+        raise ValueError(f"Multiple {name} headers are not allowed")
+    return values[0] if values else None
+
+
 def is_valid_loopback_host_header(value):
     """Return whether a Host header targets a loopback host with an optional valid port."""
-    if not value or any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value):
+    if not value or _has_control_chars(value) or any(ch.isspace() for ch in value):
         return False
     try:
         parsed = urlsplit(f"http://{value}")
@@ -179,7 +190,7 @@ def is_valid_loopback_host_header(value):
 
 def is_valid_loopback_origin(value):
     """Return whether an Origin header names a local HTTP loopback origin."""
-    if not value or any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value):
+    if not value or _has_control_chars(value) or any(ch.isspace() for ch in value):
         return False
     try:
         parsed = urlsplit(value)
@@ -216,20 +227,37 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def forward(self):
-        hosts = self.headers.get_all("Host") or ()
-        if len(hosts) > 1:
-            self.send_error(400, "Multiple Host headers are not allowed")
+        try:
+            host = _single_header(self.headers, "Host")
+        except ValueError as error:
+            self.send_error(400, str(error))
             return
-        if hosts and not is_valid_loopback_host_header(hosts[0]):
+        if host is None and getattr(self, "request_version", "") == "HTTP/1.1":
+            self.send_error(400, "Missing Host header")
+            return
+        if host is not None and not is_valid_loopback_host_header(host):
             self.send_error(403, "Host header must be a loopback address")
             return
-        origins = self.headers.get_all("Origin") or ()
-        if len(origins) > 1:
-            self.send_error(400, "Multiple Origin headers are not allowed")
+        try:
+            origin = _single_header(self.headers, "Origin")
+        except ValueError as error:
+            self.send_error(400, str(error))
             return
-        if origins and not is_valid_loopback_origin(origins[0]):
+        if origin is not None and not is_valid_loopback_origin(origin):
             self.send_error(403, "Cross-origin requests are not allowed")
             return
+        headers = {}
+        for key in ("Content-Type", "Authorization", "Accept"):
+            try:
+                value = _single_header(self.headers, key)
+            except ValueError as error:
+                self.send_error(400, str(error))
+                return
+            if value is not None:
+                if _has_control_chars(value):
+                    self.send_error(400, f"Invalid {key} header")
+                    return
+                headers[key] = value
         if not is_valid_proxy_path(self.path):
             self.send_error(400, "Invalid request path")
             return
@@ -270,11 +298,6 @@ class Handler(BaseHTTPRequestHandler):
                 print("TaskScout verified reply rendered directly", flush=True)
                 return
         marker = reply_prefix(self.path, body, self.rules)
-        headers = {
-            key: self.headers[key]
-            for key in ("Content-Type", "Authorization", "Accept")
-            if key in self.headers
-        }
         request = urllib.request.Request(self.upstream + self.path, body, headers, method=self.command)
         try:
             response = _NO_REDIRECT_OPENER.open(request, timeout=120)
@@ -286,8 +309,12 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             with response:
-                content_type = response.headers.get("Content-Type", "")
-                if any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in content_type):
+                try:
+                    content_type = _single_header(response.headers, "Content-Type") or ""
+                except ValueError:
+                    self.send_error(502, "Invalid upstream response headers")
+                    return
+                if _has_control_chars(content_type):
                     self.send_error(502, "Invalid upstream response headers")
                     return
                 media_type = content_type.split(";", 1)[0].strip().casefold()

@@ -218,6 +218,16 @@ class ScheduledAgendaTests(unittest.TestCase):
             with self.subTest(bad_id=bad_id):
                 with self.assertRaisesRegex(RuntimeError, "invalid session ID"):
                     self.schedule(False)
+        for bad_id in ("../other", "aut/evil", "aut?a=1", "aut\x9b"):
+            self.api.automations = [{
+                "id": bad_id, "name": "Daily TaskScout agenda", "directory": self.directory,
+                "status": "active", "action": {
+                    "type": "prompt", "prompt": "What's on the agenda?",
+                },
+            }]
+            with self.subTest(bad_automation_id=bad_id):
+                with self.assertRaisesRegex(RuntimeError, "invalid automation ID"):
+                    self.schedule(False)
 
 
 if __name__ == "__main__":
