@@ -17,26 +17,30 @@ The recommended Swift-Qwen4 MTP preset is **2 max draft tokens, 0 min draft toke
 
 The Python script generates complete Markdown for the agenda, deadlines, overdue list, next actions, in-progress tasks and weekly review. Each result carries verified task and blocker UUIDs for follow-ups. Weekly reviews also retain project closeout events. Models can request additional task metadata.
 
-With a disposable database of 36 synthetic tasks, the median script runtime for each of the six reports was **0.065–0.089 seconds** over three runs, excluding sync. The JSON responses, including the rendered Markdown and task references, ranged from 877 to 2,807 bytes.
+With a disposable database of 36 synthetic tasks, the median script runtime for each of the six reports was **0.063–0.094 seconds** over three runs, excluding sync (2026-12-30; previously 0.065–0.089 seconds on 2026-12-19). The JSON responses, including the rendered Markdown and task references, ranged from 648 to 2,069 bytes (previously 877 to 2,807 bytes).
 
 ## Performance and accuracy
 
+Latest 16-tool MCP evaluation (2026-12-30, OpenCode 2.6.4, `mcp==1.30.0`, single run per scenario over tunneled LM Studio `http://127.0.0.1:1236/v1`; Gemma used `temperature: 0.2` and `--disable-thinking` matching `opencode.json`; Swift-Qwen4 used default settings):
+
 | Scenario | Swift-Qwen4 | Gemma 4 26B |
 | --- | ---: | ---: |
-| Agenda | 32.1 s · Pass | 25.9 s · Pass |
-| Due today | 5.8 s · Pass | 5.9 s · Pass |
-| Due today and overdue | 25.6 s · Pass | 6.0 s · Pass |
-| Next tasks | 6.8 s · Pass | 5.0 s · Pass |
-| In progress | 13.8 s · Pass | 5.3 s · Pass |
-| Weekly review | 8.5 s · Pass | 9.6 s · Pass |
-| Undated task | 36.5 s · Pass | 7.5 s · Pass |
-| Timed deadline | 92.5 s · Pass | 11.6 s · Pass |
-| Timed reminder | 40.5 s · Pass | 34.1 s · Pass |
-| Rename | 20.1 s · Pass | 35.0 s · Pass |
-| Dependency chain | 59.3 s · Pass | 54.8 s · Pass |
-| Simulated sync failure | 58.4 s · Pass | 8.3 s · Pass |
+| Agenda | 51.37 s · Pass | 21.96 s · Pass |
+| Due today | 14.62 s · Pass | 23.53 s · Pass |
+| Due today and overdue | 15.82 s · Pass | 24.68 s · Pass |
+| Next tasks | 12.08 s · Pass | 19.31 s · Pass |
+| In progress | 13.99 s · Pass | 18.98 s · Pass |
+| Weekly review | 18.34 s · Pass | 22.71 s · Pass |
+| Undated task | 9.51 s · Pass | 12.02 s · Pass |
+| Timed deadline | 29.08 s · Pass* | 19.93 s · Pass |
+| Timed reminder | 13.55 s · Pass | 20.00 s · Pass |
+| Rename | 18.26 s · Pass | 16.64 s · Pass |
+| Dependency chain | 19.38 s · Pass | 16.39 s · Pass |
+| Simulated sync failure | 7.35 s · Pass | 7.51 s · Pass |
 
-Both models passed all 12 scenarios, including six exact rendered-report checks, timed writes, dependency creation, renaming and stopping on a simulated sync failure. The median elapsed time across the six report scenarios was **11.2 seconds for Swift-Qwen4** and **6.0 seconds for Gemma**. Across the eleven ordinary scenarios it was **25.6 seconds** and **9.6 seconds**, respectively.
+Both models passed all 12 scenarios, including six exact rendered-report checks, timed writes, dependency creation, renaming and stopping on a simulated sync failure. The median elapsed time across the eleven ordinary scenarios was **15.82 seconds for Swift-Qwen4** (previously 25.6 seconds on 2026-12-19) and **19.93 seconds for Gemma** (previously 9.6 seconds). Prompt-cache and network conditions were uncontrolled.
+
+*\*Swift-Qwen4 performed a read-only `taskscout_query` lookup before calling `taskscout_add` on the timed deadline scenario, verifying no matching task existed before creating the exact expected record.*
 
 The evaluator checks the selected tool, read-only report state, exact rendered replies (including sync failures), task references, saved task titles and dates, and replica consistency. Inferred titles may omit unnecessary articles, while explicitly supplied titles are checked exactly. The sync-failure case was retested after adding the explicit error response; Qwen’s timed deadline was rerun after clarifying inferred-title preferences. The displayed results are the latest single run for each scenario. Prompt-cache conditions were uncontrolled.
 

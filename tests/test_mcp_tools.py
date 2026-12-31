@@ -3865,7 +3865,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         mock_del_proj.assert_called_once_with(name="home")
         mock_snooze_proj.assert_called_once_with(name="home", days=5)
         mock_confirm.assert_called_once_with(name="home", event="evt1")
-        mock_snooze_close.assert_called_once_with(name="home", event="evt1", days=3, until="")
+        mock_snooze_close.assert_called_once_with(name="home", event="evt1", days=3, until_date="")
         mock_tag.assert_called_once_with(name="errand", meaning="Out of house", inferred=True)
         mock_alias.assert_called_once_with(canonical="pay bill", alias="settle bill")
 

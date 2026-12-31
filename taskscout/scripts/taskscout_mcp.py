@@ -207,13 +207,13 @@ def _validate_choice(
 def agenda(
     full_section: Literal["scheduled", "active"] | bool | None = None,
     include_details: IncludeDetails = False,
-    section: Literal["", "deadlines", "overdue", "next", "in_progress"] = "",
+    section: Literal["", "agenda", "deadlines", "overdue", "next", "in_progress"] = "",
     days_ahead: Annotated[int, Field(ge=0, le=365)] = 0,
     include_due_today: bool = False,
     limit: PositiveInt = 5,
     wip_limit: PositiveInt | Literal["unlimited"] | None = None,
 ) -> dict:
-    """Read-only agenda (section='') or focused view ('deadlines', 'overdue', 'next', 'in_progress'). Call ONCE; no writes. Copy reply_to_user verbatim. ONLY for section='' when nonempty, append '---' and one short question offering help with ONE named task (no 'any of these' or 'or'); for all other sections, append nothing."""
+    """Read-only daily agenda (section='agenda' or '') or focused view ('deadlines', 'overdue', 'next', 'in_progress'). Call ONCE; no writes. Copy reply_to_user verbatim. ONLY for daily agenda (section='agenda' or '') when nonempty, append '\n\n---\n\n' and one short question offering help with ONE named task (no 'any of these' or 'or'); for all other sections, append nothing."""
     if section == "deadlines":
         return deadlines(days_ahead=days_ahead, include_details=include_details)
     if section == "overdue":
@@ -1568,7 +1568,7 @@ def add_task(
     prerequisite_uuid: UUID | None = None,
     start_now: bool = False,
 ) -> dict:
-    """Add a task. Map reminders/deferrals to wait_date/wait_time, deadlines to due_date/due_time, planned work to scheduled_date/scheduled_time, and recurrence to iter. Pass local times in 24-hour HH:MM."""
+    """Add a task. Map deadlines to due_date/due_time, DATED reminders/deferrals to wait_date/wait_time, planned work to scheduled_date/scheduled_time, and recurrence to iter. Leave ALL timing fields empty for undated requests (e.g. 'Remind me to buy stamps'). Pass local times in 24-hour HH:MM."""
     if iter.strip():
         return ensure_recurring_reminder(
             title=title, iter=iter, recurrence_type=recurrence_type or "chained",

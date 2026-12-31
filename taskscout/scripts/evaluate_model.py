@@ -156,7 +156,7 @@ def grade(case, calls, reply, code, before, local, replica, day, zone):
             or any(row.get(k) for k in ("project", "tags", "scheduled", "depends", "priority"))
             or row["status"] not in ("pending", "waiting")):
         return "incorrect or unverified task write"
-    writes = [tool for tool in calls if tool != "taskscout_labels"]
+    writes = [tool for tool in calls if tool not in ("taskscout_labels", "taskscout_query", "taskscout_find_open")]
     return "pass" if (len(writes) == 1 and writes[0] in expected_tools) else "unexpected tool calls"
 
 
@@ -278,12 +278,14 @@ def run_case(folder, case, options, zone):
     config = folder / "config" / "opencode"
     config.mkdir(parents=True)
     model = {"limit": {"context": options.context, "output": options.output_tokens}}
-    if options.reasoning_effort or options.temperature is not None:
+    if options.reasoning_effort or options.temperature is not None or options.disable_thinking:
         model["body"] = {}
         if options.reasoning_effort:
             model["body"]["reasoning_effort"] = options.reasoning_effort
         if options.temperature is not None:
             model["body"]["temperature"] = options.temperature
+        if options.disable_thinking:
+            model["body"]["chat_template_kwargs"] = {"enable_thinking": False}
     settings = {
         "model": "lmstudio/" + options.model,
         "providers": {"lmstudio": {"settings": {"baseURL": options.base_url}, "models": {options.model: model}}},
@@ -417,6 +419,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--reasoning-effort", help="optional provider-specific API setting")
     parser.add_argument("--temperature", type=float, help="optional model temperature, matching its configured setting")
+    parser.add_argument("--disable-thinking", action="store_true",
+                        help="send chat_template_kwargs.enable_thinking=false matching OpenCode config")
     parser.add_argument("--profile", choices=("full", "taskscout", "build"), default="full",
                         help="full skill evaluation or focused TaskScout agent")
     parser.add_argument("--timezone", default="UTC")
