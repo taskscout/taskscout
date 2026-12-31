@@ -9,15 +9,26 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "taskscout" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from configure_opencode import mask_jsonc, register_agent, taskscout_agent, register_confirmation_instructions
+from configure_opencode import (
+    mask_jsonc,
+    register_agent,
+    register_confirmation_instructions,
+    remove_routine_ask_permissions,
+    taskscout_agent,
+)
 
 
 class FocusedAgentTests(unittest.TestCase):
     def test_agent_is_focused_and_preserves_tool_restrictions(self):
         script = SCRIPTS / "taskscout_mcp.py"
+        default_perms = taskscout_agent(script)["permissions"]
+        self.assertEqual(default_perms[0], {"action": "*", "resource": "*", "effect": "deny"})
+        self.assertIn({"action": "taskscout_*", "resource": "*", "effect": "allow"}, default_perms)
+        self.assertFalse(any(r.get("effect") == "ask" for r in default_perms))
+
         rules = [
             {"action": "taskscout_complete", "resource": "*", "effect": "deny"},
-            {"action": "*alias", "resource": "*", "effect": "deny"},
+            {"action": "*settings", "resource": "*", "effect": "deny"},
             {"action": "shell", "resource": "*", "effect": "allow"},
         ]
         agent = taskscout_agent(script, rules)
@@ -28,7 +39,7 @@ class FocusedAgentTests(unittest.TestCase):
         self.assertEqual(perms[0], {"action": "*", "resource": "*", "effect": "deny"})
         self.assertIn({"action": "taskscout_*", "resource": "*", "effect": "allow"}, perms)
         self.assertIn(rules[0], perms)
-        self.assertEqual(perms[-1], {"action": "taskscout_save_alias", "resource": "*", "effect": "deny"})
+        self.assertEqual(perms[-1], {"action": "taskscout_settings", "resource": "*", "effect": "deny"})
         self.assertNotIn(rules[2], perms)
         self.assertTrue(all(r["resource"] != "*" for r in perms if r["action"] == "read"))
 
@@ -93,7 +104,8 @@ class FocusedAgentTests(unittest.TestCase):
             self.assertEqual(data["mcp"]["servers"]["taskscout-2"]["type"], "local")
             agent_perms = data["agents"]["task-3"]["permissions"]
             self.assertIn({"action": "taskscout-2_*", "resource": "*", "effect": "allow"}, agent_perms)
-            self.assertIn({"action": "taskscout-2_save_alias", "resource": "*", "effect": "ask"}, agent_perms)
+            self.assertFalse(any(r.get("effect") == "ask" for r in agent_perms))
+            self.assertNotIn("permissions", data)
             # Re-running is idempotent and does not allocate another suffix.
             before = config.read_text()
             subprocess.run(args, check=True, capture_output=True, text=True)
@@ -128,6 +140,109 @@ class FocusedAgentTests(unittest.TestCase):
                 self.assertEqual("agents" in data, expect_agent)
                 subprocess.run(args, check=True, capture_output=True)
                 self.assertEqual(config.read_text(), before)
+
+    def test_removes_legacy_routine_ask_permissions_and_preserves_denies_and_comments(self):
+        source = (
+            "{\n"
+            "  // keep this comment\n"
+            '  "permissions": [\n'
+            '    {"action": "taskscout_save_alias", "resource": "*", "effect": "ask"},\n'
+            '    {"action": "shell", "resource": "task *", "effect": "ask"},\n'
+            "    {\n"
+            '      "action": "taskscout_settings",\n'
+            '      "resource": "*",\n'
+            '      "effect": "ask"\n'
+            "    }\n"
+            "  ],\n"
+            '  "agents": {\n'
+            '    "Tasks": {\n'
+            '      "system": "{file:/tmp/references/opencode-agent.md}",\n'
+            '      "permissions": [\n'
+            '        {"action": "taskscout_*", "resource": "*", "effect": "allow"},\n'
+            '        {"action": "taskscout_settings", "resource": "*", "effect": "ask"},\n'
+            '        {"action": "taskscout_save_alias", "resource": "*", "effect": "ask"}\n'
+            "      ]\n"
+            "    },\n"
+            '    "custom": {\n'
+            '      "system": "My custom agent",\n'
+            '      "permissions": [\n'
+            '        {"action": "taskscout_settings", "resource": "*", "effect": "ask"}\n'
+            "      ]\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+        cleaned = remove_routine_ask_permissions(source)
+        self.assertIn("// keep this comment", cleaned)
+        data = json.loads(mask_jsonc(cleaned))
+        self.assertEqual(data["permissions"], [{"action": "shell", "resource": "task *", "effect": "ask"}])
+        self.assertEqual(
+            data["agents"]["Tasks"]["permissions"],
+            [{"action": "taskscout_*", "resource": "*", "effect": "allow"}],
+        )
+        # Unrelated custom agents are not silently altered.
+        self.assertEqual(
+            data["agents"]["custom"]["permissions"],
+            [{"action": "taskscout_settings", "resource": "*", "effect": "ask"}],
+        )
+        self.assertEqual(remove_routine_ask_permissions(cleaned), cleaned)
+
+        # Explicit denials and single-element permission lists are handled cleanly.
+        deny_and_single = json.dumps({
+            "permissions": [
+                {"action": "taskscout_settings", "resource": "*", "effect": "deny"},
+                {"action": "taskscout_remember_lookup_alias", "resource": "*", "effect": "ask"},
+            ],
+            "agents": {
+                "Tasks": {
+                    "system": "{file:/tmp/references/opencode-agent.md}",
+                    "permissions": [
+                        {"action": "taskscout_save_alias", "resource": "*", "effect": "ask"},
+                    ],
+                },
+            },
+        }, indent=2)
+        cleaned_deny = remove_routine_ask_permissions(deny_and_single)
+        parsed_deny = json.loads(cleaned_deny)
+        self.assertEqual(
+            parsed_deny["permissions"],
+            [{"action": "taskscout_settings", "resource": "*", "effect": "deny"}],
+        )
+        self.assertEqual(parsed_deny["agents"]["Tasks"]["permissions"], [])
+
+    def test_upgrade_cleans_legacy_ask_rules_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "opencode.json"
+            config.write_text(json.dumps({
+                "permissions": [
+                    {"action": "taskscout_save_alias", "resource": "*", "effect": "ask"},
+                    {"action": "taskscout_settings", "resource": "*", "effect": "ask"},
+                    {"action": "shell", "resource": "task *", "effect": "ask"},
+                ],
+                "agents": {
+                    "Tasks": {
+                        "system": "{file:/tmp/references/opencode-agent.md}",
+                        "permissions": [
+                            {"action": "*", "resource": "*", "effect": "deny"},
+                            {"action": "taskscout_*", "resource": "*", "effect": "allow"},
+                            {"action": "taskscout_save_alias", "resource": "*", "effect": "ask"},
+                            {"action": "taskscout_settings", "resource": "*", "effect": "ask"},
+                        ],
+                    },
+                },
+            }, indent=2))
+            args = [sys.executable, str(SCRIPTS / "configure_opencode.py"), tmp,
+                    str(SCRIPTS / "taskscout_mcp.py"), "uv", "2", "--with-agent"]
+            subprocess.run(args, check=True, capture_output=True, text=True)
+            data = json.loads(config.read_text())
+            self.assertEqual(data["permissions"], [{"action": "shell", "resource": "task *", "effect": "ask"}])
+            self.assertEqual(data["agents"]["Tasks"]["permissions"], [
+                {"action": "*", "resource": "*", "effect": "deny"},
+                {"action": "taskscout_*", "resource": "*", "effect": "allow"},
+            ])
+            before = config.read_text()
+            subprocess.run(args, check=True, capture_output=True, text=True)
+            self.assertEqual(config.read_text(), before)
 
 
 if __name__ == "__main__":

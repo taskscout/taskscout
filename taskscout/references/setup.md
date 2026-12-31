@@ -87,8 +87,4 @@ python3 scripts/lookup_aliases.py file "put away"
 The helper saves the pair under `lookup_aliases` in the same private file. It preserves existing preferences and labels. Lookup tries the literal phrase first and then uses an alias for the opening action while keeping the person and subject. The agent verifies the matching record before making a change and asks if several records could match. A failed lookup never authorizes an add.
 
 
-In OpenCode, require confirmation for the glossary write by adding this rule to the configuration’s `permissions` list:
-
-```json
-{"action":"taskscout_settings","resource":"*","effect":"ask"}
-```
+Confirmation happens in conversation before calling `taskscout_settings`; do not add an OpenCode `"effect": "ask"` permission rule for `taskscout_settings`, which interrupts routine TaskScout operations with an uninformative `*` prompt.

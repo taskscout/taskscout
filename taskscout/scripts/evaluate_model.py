@@ -308,9 +308,7 @@ def run_case(folder, case, options, zone):
         settings["automations"] = False
     if options.profile == "taskscout":
         settings.pop("instructions")
-        settings["permissions"] = [
-            {"action": "taskscout_save_alias", "resource": "*", "effect": "deny"},
-        ]
+        settings["permissions"] = []
         settings["agents"] = {"Tasks": taskscout_agent(
             options.mcp_script, settings["permissions"])}
         settings["automations"] = False

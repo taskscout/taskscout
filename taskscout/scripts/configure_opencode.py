@@ -59,6 +59,19 @@ def members_at(source, start):
     return members
 
 
+def elements_at(source, start):
+    """Read an array's immediate elements and their value spans."""
+    elements = []
+    cursor = SPACE.match(source, start + 1).end()
+    while source[cursor] != "]":
+        value, end = DECODE(source, cursor)
+        elements.append((value, cursor, end))
+        cursor = SPACE.match(source, end).end()
+        if source[cursor] == ",":
+            cursor = SPACE.match(source, cursor + 1).end()
+    return elements
+
+
 def register(source, route, server):
     masked = mask_jsonc(source)
     if not isinstance(json.loads(masked), dict):
@@ -181,20 +194,98 @@ def select_agent_name(config_dir, current, existing_configs):
     return chosen, note
 
 
-def require_alias_confirmation(source, server_name="taskscout"):
-    rule = {"action": f"{server_name}_save_alias", "resource": "*", "effect": "ask"}
-    masked = mask_jsonc(source)
-    member = members_at(masked, masked.index("{")).get("permissions")
-    if member is None:
-        return register(source, ("permissions",), [rule])
-    rules, begin, end = member
-    if not isinstance(rules, list) or any(
-        isinstance(item, dict) and item.get("action") == rule["action"] for item in rules
-    ):
+def _is_legacy_routine_ask(rule, server_name="taskscout"):
+    if not isinstance(rule, dict):
+        return False
+    actions = {
+        f"{server_name}_settings",
+        f"{server_name}_save_alias",
+        f"{server_name}_remember_lookup_alias",
+    }
+    return (
+        rule.get("action") in actions
+        and rule.get("resource") == "*"
+        and rule.get("effect") == "ask"
+    )
+
+
+def _strip_array_items(source, masked, array_start, array_end, predicate):
+    elements = elements_at(masked, array_start)
+    remove_indices = {i for i, (value, _, _) in enumerate(elements) if predicate(value)}
+    if not remove_indices:
         return source
-    insertion = len(masked[:end - 1].rstrip())
-    separator = "," if rules else ""
-    return source[:insertion] + separator + "\n    " + json.dumps(rule) + source[insertion:]
+    kept_indices = [i for i in range(len(elements)) if i not in remove_indices]
+    last_kept = kept_indices[-1] if kept_indices else -1
+    updated = source
+    for index in reversed(range(len(elements))):
+        if index not in remove_indices:
+            continue
+        _, begin, end = elements[index]
+        line_start = updated.rfind("\n", 0, begin) + 1
+        own_line_prefix = not updated[line_start:begin].strip()
+        if index < last_kept:
+            comma = masked.index(",", end)
+            cut_end = comma + 1
+            if own_line_prefix:
+                line_end = updated.find("\n", cut_end)
+                if line_end != -1 and not updated[cut_end:line_end].strip():
+                    updated = updated[:line_start] + updated[line_end + 1:]
+                    continue
+            while cut_end < len(updated) and updated[cut_end] in " \t":
+                cut_end += 1
+            updated = updated[:begin] + updated[cut_end:]
+            continue
+        cut_end = end
+        after_end = SPACE.match(updated, end).end()
+        if index == len(elements) - 1 and after_end < len(updated) and updated[after_end] == ",":
+            cut_end = after_end + 1
+        if index > 0:
+            prev_comma = masked.index(",", elements[index - 1][2])
+            if own_line_prefix:
+                line_end = updated.find("\n", cut_end)
+                if line_end != -1 and not updated[cut_end:line_end].strip():
+                    updated = updated[:line_start] + updated[line_end + 1:]
+                    updated = updated[:prev_comma] + updated[prev_comma + 1:]
+                    continue
+            if "\n" not in updated[prev_comma:begin]:
+                updated = updated[:prev_comma] + updated[cut_end:]
+            else:
+                updated = updated[:begin] + updated[cut_end:]
+                updated = updated[:prev_comma] + updated[prev_comma + 1:]
+        else:
+            if own_line_prefix:
+                line_end = updated.find("\n", cut_end)
+                if line_end != -1 and not updated[cut_end:line_end].strip():
+                    updated = updated[:line_start] + updated[line_end + 1:]
+                    continue
+            updated = updated[:begin] + updated[cut_end:]
+    if not kept_indices:
+        new_end = array_end + (len(updated) - len(source))
+        if not updated[array_start + 1:new_end - 1].strip():
+            updated = updated[:array_start + 1] + updated[new_end - 1:]
+    return updated
+
+
+def remove_routine_ask_permissions(source, server_name="taskscout"):
+    """Remove legacy wildcard ask rules for routine TaskScout settings/alias writes."""
+    predicate = lambda rule: _is_legacy_routine_ask(rule, server_name=server_name)
+    masked = mask_jsonc(source)
+    root = members_at(masked, masked.index("{"))
+    targets = []
+    top_perms = root.get("permissions")
+    if top_perms is not None and isinstance(top_perms[0], list):
+        targets.append((top_perms[1], top_perms[2]))
+    agents_member = root.get("agents")
+    if agents_member is not None and isinstance(agents_member[0], dict):
+        for entry, agent_start, _ in members_at(masked, agents_member[1]).values():
+            if not is_taskscout_agent(entry):
+                continue
+            agent_perms = members_at(masked, agent_start).get("permissions")
+            if agent_perms is not None and isinstance(agent_perms[0], list):
+                targets.append((agent_perms[1], agent_perms[2]))
+    for array_start, array_end in sorted(targets, reverse=True):
+        source = _strip_array_items(source, masked, array_start, array_end, predicate)
+    return source
 
 
 def taskscout_tool_names(script, server_name="taskscout"):
@@ -218,7 +309,6 @@ def taskscout_agent(script, global_rules=(), server_name="taskscout"):
     directory = Path(script).resolve().parent.parent
     reference = directory / "references"
     prefix = f"{server_name}_"
-    alias_tool = f"{prefix}save_alias"
     permissions = [
         {"action": "*", "resource": "*", "effect": "deny"},
         {"action": f"{prefix}*", "resource": "*", "effect": "allow"},
@@ -237,15 +327,7 @@ def taskscout_agent(script, global_rules=(), server_name="taskscout"):
             permissions.append(rule.copy())
         else:
             matched = [name for name in names if fnmatchcase(name, action)]
-            if not matched and fnmatchcase(alias_tool, action):
-                matched = [alias_tool]
             permissions.extend({**rule, "action": name} for name in matched)
-    # Preserve an explicit denial. Otherwise an alias always needs a user decision.
-    alias_effect = next((rule["effect"] for rule in reversed(permissions)
-                         if fnmatchcase(alias_tool, rule["action"])
-                         and rule.get("resource") == "*"), "ask")
-    if alias_effect == "allow":
-        permissions.append({"action": alias_tool, "resource": "*", "effect": "ask"})
     return {
         "description": "Manage personal tasks, reminders, agendas and projects with TaskScout.",
         "mode": "primary",
@@ -311,7 +393,10 @@ def register_agent(source, script, existing_configs, config_dir=None, server_nam
     rules = []
     for config in [*existing_configs, current]:
         if isinstance(config, dict) and isinstance(config.get("permissions"), list):
-            rules.extend(config["permissions"])
+            rules.extend(
+                rule for rule in config["permissions"]
+                if not _is_legacy_routine_ask(rule, server_name=server_name)
+            )
     return register(source, ("agents", chosen), taskscout_agent(script, rules, server_name=server_name)), note
 
 
@@ -366,7 +451,9 @@ def main():
     updated = register(source, route, server)
     notes = [server_note] if server_note else []
     if int(major) >= 2:
-        updated = require_alias_confirmation(migrate_tool_permissions(updated), server_name=server_name)
+        updated = remove_routine_ask_permissions(
+            migrate_tool_permissions(updated), server_name=server_name
+        )
         if with_agent:
             updated, agent_note = register_agent(
                 updated, script, other_configs, config_dir=directory, server_name=server_name
