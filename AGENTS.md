@@ -10,6 +10,16 @@ Maintain these practices for the MCP server. They reflect the MCP-first directio
 - Return concise verified Markdown replies and confirmations for direct presentation. Retain UUIDs and closeout events for follow-ups and expose extra task metadata on request. Avoid unnecessary payload fields, reasoning and follow-up turns.
 - Measure the actual cost of changes. Track elapsed time, tool calls, response size and prompt/reasoning tokens when available. Record demonstrated improvements and their measurement conditions in `docs/benchmarks.md`; update these guidelines when evidence establishes a reusable practice.
 
+## Size and complexity budgets
+
+Target these budgets when evolving TaskScout and justify any deviations:
+
+- **Initial context:** 700 tokens
+- **Script code:** 7,000 lines
+- **Reports:** 7 general-purpose reports, flexible through optional parameters
+- **Task operations:** 7 flexible, bulk-capable operations (`add`, `modify`, `start`, `stop`, `delete`, `annotate`, `denotate`)
+- **Total repo content:** 2,000 KiB
+
 ## Required test performance
 
 - Time every TaskScout test run, including targeted runs. Use `python3 tests/run_tests.py` with either `--record FILE` to establish a known-good reference or `--baseline FILE` to evaluate a change. Select the same tests with `--pattern` in both runs. Use a supported Python version and a disposable database. On the local development machine, `uv run --no-project --python 3.12 python tests/run_tests.py --baseline ~/.cache/taskscout/test-baseline-2026-12-21.json` compares against the initial 76-test reference (25.781 seconds, Python 3.12, 2026-12-21).
