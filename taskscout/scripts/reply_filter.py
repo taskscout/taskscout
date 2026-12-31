@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -156,13 +157,55 @@ def is_valid_proxy_path(path):
         return False
 
 
+def is_valid_loopback_host_header(value):
+    """Return whether a Host header targets a loopback host with an optional valid port."""
+    if not value or any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value):
+        return False
+    try:
+        parsed = urlsplit(f"http://{value}")
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path == ""
+        and parsed.query == ""
+        and parsed.fragment == ""
+        and (port is None or 1 <= port <= 65535)
+    )
+
+
+def is_valid_loopback_origin(value):
+    """Return whether an Origin header names a local HTTP loopback origin."""
+    if not value or any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in ("", "/")
+        and parsed.query == ""
+        and parsed.fragment == ""
+        and (port is None or 1 <= port <= 65535)
+    )
+
+
 def parse_content_length(value):
-    """Parse Content-Length as a non-negative integer, or raise ValueError."""
+    """Parse Content-Length as a non-negative ASCII integer, or raise ValueError."""
     if value is None:
         return 0
-    if not value.strip().isdigit():
+    cleaned = value.strip()
+    if not re.fullmatch(r"[0-9]+", cleaned):
         raise ValueError("invalid Content-Length")
-    size = int(value)
+    size = int(cleaned)
     if size < 0:
         raise ValueError("invalid Content-Length")
     return size
@@ -173,6 +216,20 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def forward(self):
+        hosts = self.headers.get_all("Host") or ()
+        if len(hosts) > 1:
+            self.send_error(400, "Multiple Host headers are not allowed")
+            return
+        if hosts and not is_valid_loopback_host_header(hosts[0]):
+            self.send_error(403, "Host header must be a loopback address")
+            return
+        origins = self.headers.get_all("Origin") or ()
+        if len(origins) > 1:
+            self.send_error(400, "Multiple Origin headers are not allowed")
+            return
+        if origins and not is_valid_loopback_origin(origins[0]):
+            self.send_error(403, "Cross-origin requests are not allowed")
+            return
         if not is_valid_proxy_path(self.path):
             self.send_error(400, "Invalid request path")
             return
@@ -230,6 +287,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with response:
                 content_type = response.headers.get("Content-Type", "")
+                if any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in content_type):
+                    self.send_error(502, "Invalid upstream response headers")
+                    return
                 media_type = content_type.split(";", 1)[0].strip().casefold()
                 if media_type == "text/event-stream":
                     self.send_response(response.status)

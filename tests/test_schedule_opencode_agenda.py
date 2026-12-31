@@ -207,6 +207,18 @@ class ScheduledAgendaTests(unittest.TestCase):
         self.assertEqual(len(self.api.automations), 2)
         self.assertEqual(self.api.session_creates, 0)
 
+    def test_rejects_invalid_existing_session_id(self):
+        for bad_id in ("../other", "ses/evil", "ses?a=1", "ses\x1b"):
+            self.api.automations = [{
+                "id": "aut_existing", "name": "Daily TaskScout agenda", "directory": self.directory,
+                "status": "active", "action": {
+                    "type": "prompt", "prompt": "What's on the agenda?", "to": {"session": bad_id},
+                },
+            }]
+            with self.subTest(bad_id=bad_id):
+                with self.assertRaisesRegex(RuntimeError, "invalid session ID"):
+                    self.schedule(False)
+
 
 if __name__ == "__main__":
     unittest.main()

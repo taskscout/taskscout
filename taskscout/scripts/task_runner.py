@@ -20,7 +20,7 @@ DISALLOWED_MODIFIER_FIELDS = frozenset({
     "entry", "id", "imask", "limit", "mask", "modified",
     "parent", "rc", "recur", "rtype", "urgency", "uuid",
 })
-DISALLOWED_ADD_MODIFIER_FIELDS = frozenset({"end", "status"})
+DISALLOWED_ADD_MODIFIER_FIELDS = frozenset({"description", "end", "status"})
 READ_ONLY_COMMANDS = frozenset({"count", "export", "history.daily"})
 READ_ONLY_RC_OVERRIDES = frozenset({"rc.hooks=off"})
 ALLOWED_EXPORT_REPORTS = frozenset({"active", "next"})
@@ -44,6 +44,7 @@ ALLOWED_RC_OVERRIDES = frozenset({
 _RC_TOKEN = re.compile(r"^rc(?:$|[.:=])", re.IGNORECASE)
 _TAG_TOKEN = re.compile(r"^[+-][\w][\w.-]*$")
 _FIELD_TOKEN = re.compile(r"^[a-zA-Z][\w.-]*:[^\r\n]*$")
+_END_MODIFIER_TOKEN = re.compile(r"^end:(?:[0-9]{8}T[0-9]{6}Z)?$", re.IGNORECASE)
 _LIMIT_TOKEN = re.compile(r"^limit:[0-9]+$")
 _UUID_TOKEN = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
 _FILTER_TOKENS = frozenset({"(", ")", "( +PENDING or +WAITING )"})
@@ -59,7 +60,7 @@ def _is_denied_command(token):
 
 def _has_control_chars(token, *, allow_newline=False):
     return any(
-        (ord(ch) < 0x20 and not (allow_newline and ch == "\n")) or ord(ch) == 0x7f
+        (ord(ch) < 0x20 and not (allow_newline and ch == "\n")) or 0x7f <= ord(ch) <= 0x9f
         for ch in token
     )
 
@@ -161,6 +162,7 @@ def _validate_task_args_with_command(args):
                 base_field in DISALLOWED_MODIFIER_FIELDS
                 or (command == "add" and base_field in DISALLOWED_ADD_MODIFIER_FIELDS)
                 or (command == "modify" and base_field == "status" and token.casefold() != "status:pending")
+                or (command == "modify" and base_field == "end" and not _END_MODIFIER_TOKEN.fullmatch(token))
             )
             is_modifier_field = _FIELD_TOKEN.fullmatch(token) and not disallowed
             if not (_TAG_TOKEN.fullmatch(token) or is_modifier_field):

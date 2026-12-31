@@ -125,6 +125,14 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
         if "agenda" not in action["prompt"].casefold():
             raise RuntimeError("The named automation does not contain an agenda prompt.")
         if target := action.get("to", {}).get("session"):
+            if (
+                not isinstance(target, str)
+                or not target
+                or target in {".", ".."}
+                or any(ch in target for ch in "/\\?#")
+                or any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in target)
+            ):
+                raise RuntimeError("The existing automation targets an invalid session ID.")
             candidate = call("GET", "/api/session/" + target)
             if candidate.get("agent") == "Tasks":
                 session = candidate

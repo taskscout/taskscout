@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 BASE = "https://app.wingtask.com/api/v1"
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-_ENCODED_CONTROL = re.compile(r"%(?:0[0-9a-f]|1[0-9a-f]|7f)", re.IGNORECASE)
+_ENCODED_CONTROL = re.compile(r"%(?:0[0-9a-f]|1[0-9a-f]|7f|[89][0-9a-f])", re.IGNORECASE)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -33,14 +33,14 @@ def validate_relative_http_path(path, *, prefix_label="/api/v1"):
         raise ValueError("API path cannot contain backslashes.")
     if "#" in path:
         raise ValueError("Fragments are not valid API paths.")
-    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path):
+    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in path):
         raise ValueError("API path cannot contain whitespace or control characters.")
     if _ENCODED_CONTROL.search(path):
         raise ValueError("API path cannot contain encoded control characters.")
     path_only = path.split("?", 1)[0]
     candidate = path_only
     for _ in range(3):
-        if "\\" in candidate or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in candidate):
+        if "\\" in candidate or any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in candidate):
             raise ValueError("API path cannot contain encoded backslashes or control characters.")
         if ".." in candidate.split("/"):
             raise ValueError("API path cannot contain '..' traversal segments.")
@@ -92,7 +92,7 @@ def main():
             break
     if not token:
         sys.exit("No WingTask token found in macOS Keychain as a generic password named wingtask-api-token.")
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in token):
+    if any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in token):
         sys.exit("WingTask token in macOS Keychain contains invalid control characters.")
 
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}

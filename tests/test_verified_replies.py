@@ -8,7 +8,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "taskscout" / "scripts"))
 from verified_replies import direct_confirmation, direct_response, standalone_confirmation
-from reply_filter import is_valid_proxy_path, parse_content_length
+from reply_filter import (
+    is_valid_loopback_host_header, is_valid_loopback_origin, is_valid_proxy_path, parse_content_length,
+)
 
 
 TITLE = "Fix sample 3D printer"
@@ -114,9 +116,17 @@ class VerifiedReplyTests(unittest.TestCase):
             self.assertFalse(is_valid_proxy_path(bad_path))
         self.assertEqual(parse_content_length(None), 0)
         self.assertEqual(parse_content_length("42"), 42)
-        for bad_length in ("-1", "abc", "+5", "12 34"):
+        for bad_length in ("-1", "abc", "+5", "12 34", "١٢"):
             with self.assertRaises(ValueError):
                 parse_content_length(bad_length)
+        for good_host in ("127.0.0.1", "127.0.0.1:1236", "localhost:1236", "[::1]:1236"):
+            self.assertTrue(is_valid_loopback_host_header(good_host))
+        for bad_host in ("", "evil.example:1236", "127.0.0.1/evil", "user@127.0.0.1:1236", "127.0.0.1:99999"):
+            self.assertFalse(is_valid_loopback_host_header(bad_host))
+        for good_origin in ("http://127.0.0.1:1236", "http://localhost:3000", "http://[::1]:8080"):
+            self.assertTrue(is_valid_loopback_origin(good_origin))
+        for bad_origin in ("null", "https://evil.example", "http://evil.example:1236", "http://127.0.0.1/path"):
+            self.assertFalse(is_valid_loopback_origin(bad_origin))
         req = urllib.request.Request("http://127.0.0.1:1234/v1/models", headers={"Authorization": "Bearer local"})
         self.assertIsNone(_NoRedirectHandler().redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/"))
 
@@ -151,6 +161,18 @@ class VerifiedReplyTests(unittest.TestCase):
         self.assertEqual(
             run_handler([("Transfer-Encoding", "chunked")], b"0\r\n\r\n")[0][0],
             501,
+        )
+        self.assertEqual(
+            run_handler([("Host", "evil.example:1236")], b"{}")[0][0],
+            403,
+        )
+        self.assertEqual(
+            run_handler([("Host", "127.0.0.1:1236"), ("Host", "localhost:1236")], b"{}")[0][0],
+            400,
+        )
+        self.assertEqual(
+            run_handler([("Host", "127.0.0.1:1236"), ("Origin", "https://evil.example")], b"{}")[0][0],
+            403,
         )
 
     def test_reply_filter_rejects_get_body_and_handles_malformed_json_choices(self):
@@ -239,6 +261,16 @@ class VerifiedReplyTests(unittest.TestCase):
              patch.object(reply_filter._NO_REDIRECT_OPENER, "open", return_value=FakeResponse([b"data: 12\n", b"data: 3456\n"])):
             handler.forward()
         self.assertEqual(handler.wfile.getvalue(), b"data: 12\n")
+
+        errors = []
+        bad_ct_resp = FakeResponse([b"{}"])
+        bad_ct_resp.headers.replace_header("Content-Type", "application/json\r\nX-Injected: 1")
+        handler.rfile = BytesIO(b"{}")
+        handler.wfile = BytesIO()
+        handler.send_error = lambda code, msg=None: errors.append((code, msg))
+        with patch.object(reply_filter._NO_REDIRECT_OPENER, "open", return_value=bad_ct_resp):
+            handler.forward()
+        self.assertEqual(errors[0][0], 502)
 
 
 if __name__ == "__main__":

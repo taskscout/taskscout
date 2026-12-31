@@ -65,6 +65,7 @@ class TaskRunnerTests(unittest.TestCase):
             ("rc.recurrence.confirmation=0", "import", "-"),
             ("11111111-1111-4111-8111-111111111111", "modify", "description:execute"),
             ("11111111-1111-4111-8111-111111111111", "modify", "status:pending", "end:"),
+            ("11111111-1111-4111-8111-111111111111", "modify", "end:20260101T000000Z"),
         ):
             with self.subTest(report_args=report_args):
                 self.assertEqual(validate_task_args(report_args), report_args)
@@ -74,7 +75,8 @@ class TaskRunnerTests(unittest.TestCase):
 
         for expr in (
             "--", "++", "-.", "rc.hooks=off", "rc:/tmp/evil", "rc.hooks:off",
-            "limit:5", "limit.is:5", "limit.not:1", "execute", 'project:"foo\x1bbar"', "project:foo\tbar",
+            "limit:5", "limit.is:5", "limit.not:1", "execute", 'project:"foo\x1bbar"',
+            "project:foo\tbar", "project:foo\x9bbar",
         ):
             with self.subTest(expr=expr):
                 with self.assertRaises(ValueError):
@@ -123,6 +125,9 @@ class TaskRunnerTests(unittest.TestCase):
             (uid, "modify", "status:completed"),
             (uid, "modify", "status:recurring"),
             (uid, "modify", "status.is:pending"),
+            (uid, "modify", "end:now"),
+            (uid, "modify", "end:2026-01-01"),
+            ("add", "description:Title", "--", "Title"),
             ("add", "entry:20260101T000000Z", "--", "Title"),
             ("add", "status:completed", "--", "Title"),
             ("add", "end:20260101T000000Z", "--", "Title"),
@@ -178,8 +183,10 @@ class TaskRunnerTests(unittest.TestCase):
             ("add", "--", "bad\ntitle"),
             ("add", "--", "bad\x1btitle"),
             ("11111111-1111-4111-8111-111111111111", "annotate", "--", "bad\x1bnote"),
+            ("11111111-1111-4111-8111-111111111111", "annotate", "--", "bad\x9bnote"),
             ("11111111-1111-4111-8111-111111111111", "denotate", "--", "bad\rnote"),
             ("rc.json.array=on", "project:foo\x1bbar", "export"),
+            ("rc.json.array=on", "project:foo\x9bbar", "export"),
             ("rc.json.array=on", "project:foo\tbar", "export"),
         ):
             with self.subTest(bad_ctrl=bad_ctrl):
@@ -248,12 +255,12 @@ class TaskRunnerTests(unittest.TestCase):
             "tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin",
             "/tasks\\admin", "/tasks\nHost: evil", "/tasks/%2e%2e/admin",
             "/tasks/%252e%252e/admin", "/tasks/..%2fadmin", "/tasks%5cadmin",
-            "/tasks?q=a%0d%0ab",
+            "/tasks?q=a%0d%0ab", "/tasks?q=a%9bb", "/tasks/a\x9bb",
         ):
             with self.subTest(bad_path=bad_path):
                 with self.assertRaises(ValueError):
                     validate_request_target("GET", bad_path)
-        self.assertEqual(validate_request_target("get", "/tasks?q=a%20b"), ("GET", "/tasks?q=a%20b"))
+        self.assertEqual(validate_request_target("get", "/tasks?q=a%20b&p=1"), ("GET", "/tasks?q=a%20b&p=1"))
         from io import BytesIO
         from request import read_bounded_body
         self.assertEqual(read_bounded_body(BytesIO(b"abc"), limit=3), b"abc")

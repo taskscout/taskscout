@@ -55,9 +55,10 @@ def refresh(path, context):
                     entry["observed"] = True
         content = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         if content != previous:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:
-                staged.write(content)
+            staged = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
             try:
+                with staged:
+                    staged.write(content)
                 os.replace(staged.name, path)
             finally:
                 Path(staged.name).unlink(missing_ok=True)
