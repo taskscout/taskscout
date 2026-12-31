@@ -2588,7 +2588,10 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(blank_iter_change["message"], "Provide a nonempty iteration rule.")
         self.assertIn("ISO 8601 duration", bad_iter_recur["message"])
         self.assertIn("supported range", bad_iter_rolling["message"])
-        self.assertIn("day is out of range for month", bad_iter_until["message"])
+        self.assertRegex(
+            bad_iter_until["message"],
+            r"day (?:is out of range for month|\d+ must be in range 1\.\.28 for month 2)",
+        )
         self.assertIn("Provide a project name", ws_deps["message"])
         self.assertIn("Provide a project name", ws_hygiene["message"])
         self.assertEqual(future_complete["message"], "Completion date cannot be in the future.")
