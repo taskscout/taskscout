@@ -316,6 +316,10 @@ install_http_service() {
     Darwin)
       local plist="$HOME/Library/LaunchAgents/org.taskscout.mcp-http.plist"
       local log_dir="$HOME/Library/Logs/TaskScout"
+      if [[ -L "$plist" || ( -e "$plist" && ! -f "$plist" ) ]]; then
+        printf 'Cannot write launchd service plist at %s. Move that entry before reinstalling.\n' "$plist" >&2
+        return 1
+      fi
       mkdir -p "$(dirname "$plist")" "$log_dir"
       cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -352,6 +356,10 @@ EOF
       ;;
     Linux)
       local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/taskscout-mcp-http.service"
+      if [[ -L "$unit" || ( -e "$unit" && ! -f "$unit" ) ]]; then
+        printf 'Cannot write systemd user unit at %s. Move that entry before reinstalling.\n' "$unit" >&2
+        return 1
+      fi
       mkdir -p "$(dirname "$unit")"
       cat > "$unit" <<EOF
 [Unit]

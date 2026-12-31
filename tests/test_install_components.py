@@ -341,6 +341,33 @@ fi""")
         self.assertFalse(http_launcher.exists())
         self.assertEqual(self.saved_choices()["access"], "local")
 
+        # Refuse symlinked service files on both macOS and Linux
+        plist_target = self.home / "plist-target"
+        plist_target.write_text("keep")
+        plist.unlink()
+        plist.symlink_to(plist_target)
+        self.stub("uname", 'printf "Darwin\\n"')
+        bad_mac = subprocess.run(
+            [BASH, str(ROOT / "install.sh"), "--non-interactive", "--access", "local-http", "--install-service"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(bad_mac.returncode, 0)
+        self.assertIn("Cannot write launchd service plist", bad_mac.stderr)
+        self.assertEqual(plist_target.read_text(), "keep")
+
+        unit_target = self.home / "unit-target"
+        unit_target.write_text("keep")
+        unit.unlink()
+        unit.symlink_to(unit_target)
+        self.stub("uname", 'printf "Linux\\n"')
+        bad_linux = subprocess.run(
+            [BASH, str(ROOT / "install.sh"), "--non-interactive", "--access", "local-http", "--install-service"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(bad_linux.returncode, 0)
+        self.assertIn("Cannot write systemd user unit", bad_linux.stderr)
+        self.assertEqual(unit_target.read_text(), "keep")
+
     def test_interactive_local_http_prompts_for_port_and_service(self):
         self.stub("uname", 'printf "Linux\\n"')
         self.stub("systemctl", 'exit 0')

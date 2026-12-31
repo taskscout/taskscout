@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
+import errno
 import fcntl
 import json
 import os
@@ -224,6 +225,28 @@ def label_filter(expression):
     return normalized
 
 
+def open_nofollow(path, flags, mode=0o600, *, label="file"):
+    """Open path without following symlinks, raising ValueError on symlink targets."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to follow a symlinked {label}.")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(path, flags | nofollow, mode)
+    except OSError as error:
+        if error.errno in {errno.ELOOP, getattr(errno, "EMLINK", -1)}:
+            raise ValueError(f"Refusing to follow a symlinked {label}.") from None
+        raise
+
+
+def open_lock_nofollow(lock_path, *, label="private glossary lock"):
+    """Create/open an append-only lock file without following symlinks."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = open_nofollow(
+        lock_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600, label=label,
+    )
+    return os.fdopen(fd, "a", encoding="utf-8")
+
+
 def glossary_path():
     override = os.environ.get("TASKSCOUT_LABELS") or os.environ.get("TASKWARRIOR_SKILL_LABELS")
     if override:
@@ -231,14 +254,18 @@ def glossary_path():
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     path = config / "taskscout" / "labels.json"
     legacy = config / "taskwarrior-skill" / "labels.json"
-    return legacy if not path.exists() and legacy.is_file() else path
+    if path.exists() or path.is_symlink():
+        return path
+    return legacy if legacy.is_symlink() or legacy.is_file() else path
 
 
 def read_glossary(path):
     try:
-        glossary = json.loads(path.read_text(encoding="utf-8"))
+        fd = open_nofollow(path, os.O_RDONLY, label="private glossary")
     except FileNotFoundError:
         return {}
+    with os.fdopen(fd, "r", encoding="utf-8") as handle:
+        glossary = json.load(handle)
     if not isinstance(glossary, dict):
         raise ValueError("The private TaskScout glossary must contain a JSON object.")
     return glossary
@@ -279,11 +306,8 @@ def edit_glossary():
     if path.is_symlink():
         raise ValueError("Refusing to follow a symlinked private glossary.")
     lock_path = path.with_suffix(".lock")
-    if lock_path.is_symlink():
-        raise ValueError("Refusing to follow a symlinked private glossary lock.")
-    path.parent.mkdir(parents=True, exist_ok=True)
     # Share the inventory hook's lock so refreshes and updates preserve both.
-    with lock_path.open("a") as lock:
+    with open_lock_nofollow(lock_path, label="private glossary lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         glossary = read_glossary(path)
         before = json.dumps(glossary, ensure_ascii=False, indent=2, sort_keys=True)

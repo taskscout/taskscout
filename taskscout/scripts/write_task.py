@@ -18,7 +18,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lookup_aliases import (
     LABEL_PATTERN, alias_key, alias_map, defined_projects, glossary_path, is_clear_value,
-    read_glossary, task_error_detail, validate_project_name, validate_tag_updates, words,
+    open_lock_nofollow, read_glossary, task_error_detail, validate_project_name,
+    validate_tag_updates, words,
 )
 from task_dates import (
     DAY_HELP, configured_timezone, confirmation, display_iteration_rule, escape_markdown,
@@ -526,8 +527,7 @@ def main(stack):
         validate_iteration_rule(args.iter, configured_timezone("TASKSCOUT_TIMEZONE", "TZ"))
     if cadence or args.operation in {"change-recurrence-type", "change-recurrence-interval"}:
         lock_path = glossary_path().with_suffix(".recurrence.lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        lock = stack.enter_context(lock_path.open("a"))
+        lock = stack.enter_context(open_lock_nofollow(lock_path, label="recurrence lock"))
         fcntl.flock(lock, fcntl.LOCK_EX)
 
     run_checked("sync", fallback="Taskwarrior sync failed.")

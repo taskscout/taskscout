@@ -321,10 +321,12 @@ class TaskRunnerTests(unittest.TestCase):
         self.assertIsNone(_NoRedirectHandler().redirect_request(req, None, 302, "Found", {}, "https://evil.example/"))
 
     def test_glossary_and_skill_labels_reject_symlinks(self):
+        from contextlib import ExitStack
         import importlib.machinery
         import importlib.util
         from io import StringIO
-        from lookup_aliases import edit_glossary
+        from lookup_aliases import edit_glossary, glossary_path, read_glossary
+        import write_task
 
         hook_path = ROOT / "taskscout" / "hooks" / "on-exit-skill-labels"
         loader = importlib.machinery.SourceFileLoader("on_exit_skill_labels", str(hook_path))
@@ -340,21 +342,47 @@ class TaskRunnerTests(unittest.TestCase):
             link.symlink_to(target)
             with patch.dict(os.environ, {"TASKSCOUT_LABELS": str(link)}):
                 with self.assertRaisesRegex(ValueError, "symlinked"):
+                    read_glossary(link)
+                with self.assertRaisesRegex(ValueError, "symlinked"):
                     with edit_glossary():
                         pass
+                with self.assertRaisesRegex(ValueError, "symlinked"):
+                    hook_mod.refresh(link, {})
                 with patch.object(sys, "argv", ["on-exit-skill-labels", "--refresh"]), \
                      patch("sys.stderr", new_callable=StringIO):
                     self.assertEqual(hook_mod.main(), 1)
+
+            xdg = root / "xdg"
+            (xdg / "taskscout").mkdir(parents=True)
+            (xdg / "taskwarrior-skill").mkdir(parents=True)
+            legacy_file = xdg / "taskwarrior-skill" / "labels.json"
+            legacy_file.write_text('{"projects":{},"tags":{}}\n', encoding="utf-8")
+            broken_primary = xdg / "taskscout" / "labels.json"
+            broken_primary.symlink_to(root / "missing.json")
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)}, clear=False):
+                os.environ.pop("TASKSCOUT_LABELS", None)
+                os.environ.pop("TASKWARRIOR_SKILL_LABELS", None)
+                self.assertEqual(glossary_path(), broken_primary)
+                with self.assertRaisesRegex(ValueError, "symlinked"):
+                    read_glossary(glossary_path())
+
             real = root / "real.json"
             real.write_text('{"projects":{},"tags":{}}\n', encoding="utf-8")
             lock_link = root / "real.lock"
             lock_link.symlink_to(target)
+            rec_lock_link = root / "real.recurrence.lock"
+            rec_lock_link.symlink_to(target)
             with patch.dict(os.environ, {"TASKSCOUT_LABELS": str(real)}):
                 with self.assertRaisesRegex(ValueError, "symlinked"):
                     with edit_glossary():
                         pass
                 with self.assertRaisesRegex(ValueError, "symlinked"):
                     hook_mod.refresh(real, {})
+                with patch.object(sys, "argv", [
+                    "write_task.py", "add", "Test", "--iter", "P1W", "--due", "2026-01-01", "--timezone", "UTC",
+                ]):
+                    with self.assertRaisesRegex(ValueError, "symlinked"), ExitStack() as stack:
+                        write_task.main(stack)
 
     def test_end_to_end_temp_taskwarrior(self):
         with TemporaryDirectory(prefix="taskscout-runner-test-") as directory:

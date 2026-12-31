@@ -2,6 +2,7 @@
 """Refresh an opt-in private Taskwarrior label inventory."""
 
 from datetime import datetime, timezone
+import errno
 import fcntl
 import json
 import os
@@ -24,15 +25,30 @@ def is_predefined_project(entry):
     )
 
 
+def _open_nofollow(path, flags, mode=0o600, *, label):
+    if path.is_symlink():
+        raise ValueError(f"Refusing to follow a symlinked {label}.")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(path, flags | nofollow, mode)
+    except OSError as error:
+        if error.errno in {errno.ELOOP, getattr(errno, "EMLINK", -1)}:
+            raise ValueError(f"Refusing to follow a symlinked {label}.") from None
+        raise
+
+
 def refresh(path, context):
+    if path.is_symlink():
+        raise ValueError("Refusing to follow a symlinked label inventory.")
     env = os.environ.copy()
     for argument, variable in (("rc", "TASKRC"), ("data", "TASKDATA")):
         if context.get(argument):
             env[variable] = context[argument]
     lock_path = path.with_suffix(".lock")
-    if lock_path.is_symlink():
-        raise ValueError("Refusing to follow a symlinked label inventory lock.")
-    with lock_path.open("a") as lock:
+    lock_fd = _open_nofollow(
+        lock_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600, label="label inventory lock",
+    )
+    with os.fdopen(lock_fd, "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         raw = subprocess.check_output(
             ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "export"],
@@ -43,7 +59,8 @@ def refresh(path, context):
             "projects": {r["project"] for r in rows if r.get("project") and r.get("status") != "deleted"},
             "tags": {tag for r in rows if r.get("status") != "deleted" for tag in r.get("tags", [])},
         }
-        previous = path.read_text()
+        with os.fdopen(_open_nofollow(path, os.O_RDONLY, label="label inventory"), "r", encoding="utf-8") as handle:
+            previous = handle.read()
         data = json.loads(previous)
         if not isinstance(data, dict):
             raise ValueError("The private TaskScout label inventory must contain a JSON object.")
@@ -84,7 +101,7 @@ def main():
     configured_path = os.environ.get("TASKSCOUT_LABELS") or os.environ.get("TASKWARRIOR_SKILL_LABELS")
     default_path = config / "taskscout" / "labels.json"
     legacy_path = config / "taskwarrior-skill" / "labels.json"
-    if not default_path.exists() and legacy_path.is_file():
+    if not default_path.exists() and not default_path.is_symlink() and (legacy_path.is_symlink() or legacy_path.is_file()):
         default_path = legacy_path
     path = Path(configured_path or default_path).expanduser()
     if path.is_symlink() or not path.is_file():
