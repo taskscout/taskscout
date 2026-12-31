@@ -60,3 +60,14 @@ Ask what’s due today or coming due soon to see deadlines with the same overdue
 Ask “What should I finish?” for started tasks, their age, blockers, and a suggested action. In next actions and weekly review, TaskScout suggests an advisory limit of three only when four or more tasks are in progress and no choice is configured. Choose a different positive limit or unlimited if preferred. `set_wip_limit` saves that choice across chats. `TASKSCOUT_WIP_LIMIT` can supply a default for users who have yet to save a preference.
 
 When the user clearly implies that one task is necessary to do another, link the verified tasks and say which one now waits. For example, if the user asks to buy stamps for the card they plan to mail, add or find “Buy stamps,” then use `link_dependency` with the card and stamp task UUIDs. A shared topic alone is insufficient.
+
+## Security and isolation notes
+
+TaskScout routes all script-level `task` CLI invocations through `scripts/task_runner.py`, which enforces an allowlist of hardcoded `rc.*` overrides and rejects caller-supplied `rc:`/`rc.*` overrides and dangerous commands (`execute`, `exec`, `shell`, `edit`, `config`, `context`) before `--`. TaskScout does not expose any MCP tool for editing `.taskrc`.
+
+The OpenCode **Tasks** primary agent uses a default-deny permission policy (no outbound web search, fetch, or general shell tools) to reduce data-exfiltration risk. Prompt instructions alone cannot reliably prevent task data from leaking if an agent combines private task reads with untrusted web/email content and outbound network access in the same session. For web lookups or mixed tasks, switch to a general-purpose agent without TaskScout read access rather than granting outbound network tools to **Tasks**.
+
+Future **Cloak & Dagger Mode** design options under consideration include:
+- **Dual-agent / tainted-session isolation:** treat any session that reads task data as tainted and block outbound tools for the remainder of that session.
+- **Write-only profile:** expose only capture tools (`add`, `annotate`) without read tools (`query`, `agenda`, `inspect`, `export`) when working alongside untrusted external content.
+- **OS/network egress enforcement:** enforce outbound restrictions at the process or host level rather than relying on model compliance.

@@ -13,13 +13,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from task_dates import DAY_HELP, confirmation, local_datetime, task_timestamp
 
+from task_runner import run_task_command
 from task_titles import validate_write_title
 
 
 def task(env, *args):
-    result = subprocess.run(
-        ["task", "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
-        env=env, stdout=subprocess.PIPE, text=True, timeout=30,
+    result = run_task_command(
+        "task",
+        ("rc.json.array=on", "rc.context=none", "rc.color=off", *args),
+        env=env, stdout=subprocess.PIPE, timeout=30,
     )
     if result.returncode:
         print(result.stdout, end="", file=sys.stderr)

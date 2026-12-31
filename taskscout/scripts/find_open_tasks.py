@@ -10,6 +10,7 @@ import sys
 import unicodedata
 
 from lookup_aliases import alias_key, alias_map, glossary_path, read_glossary, task_error_detail, words
+from task_runner import run_task_command
 
 TASK = "task"
 
@@ -295,7 +296,7 @@ def match_tasks(tasks, query):
 
 def _run_task(*args, fallback):
     """Run Taskwarrior and raise a clean ValueError without override chatter on failure."""
-    result = subprocess.run([TASK, *args], capture_output=True, text=True, timeout=30)
+    result = run_task_command(TASK, args, timeout=30)
     if result.returncode:
         raise ValueError(task_error_detail(result.stderr, result.stdout, fallback))
     return result

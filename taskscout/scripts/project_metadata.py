@@ -14,15 +14,17 @@ from lookup_aliases import (
     validate_project_metadata_fields, validate_project_name, validate_tag_name,
 )
 from task_dates import configured_timezone, resolve_snooze_until
+from task_runner import run_task_command
 
 
 OPEN_STATUSES = {"pending", "waiting", "iterative", "recurring"}
 
 
 def task_rows(*filters):
-    result = subprocess.run(
-        ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", *filters, "export"],
-        capture_output=True, text=True, timeout=30,
+    result = run_task_command(
+        "task",
+        ("rc.hooks=off", "rc.context=none", "rc.json.array=on", *filters, "export"),
+        timeout=30,
     )
     if result.returncode:
         raise ValueError(task_error_detail(result.stderr, result.stdout, "Taskwarrior export failed."))

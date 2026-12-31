@@ -25,6 +25,7 @@ from task_dates import (
     local_datetime, parse_task_timestamp, resolve_completion_date, task_timestamp,
     task_title_in_prose, validate_iteration_rule, verified_timing,
 )
+from task_runner import run_task_command
 from task_titles import validate_write_title
 
 TASK = "task"
@@ -37,9 +38,10 @@ def _task_detail(result, fallback="Taskwarrior command failed."):
 
 
 def task(*args, capture=False, input_data=None):
-    return subprocess.run(
-        [TASK, "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, input=input_data, timeout=30,
+    return run_task_command(
+        TASK,
+        ("rc.json.array=on", "rc.context=none", "rc.color=off", *args),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, input_data=input_data, timeout=30,
     )
 
 
@@ -123,8 +125,11 @@ def initial_iteration_wait(due, interval, zone):
             env["TZ"] = zone.key
 
         def probe(*args):
-            return subprocess.run([TASK, "rc.json.array=on", "rc.context=none", "rc.color=off", *args],
-                                  env=env, capture_output=True, text=True, check=True, timeout=30).stdout
+            return run_task_command(
+                TASK,
+                ("rc.json.array=on", "rc.context=none", "rc.color=off", *args),
+                env=env, capture_output=True, check=True, timeout=30,
+            ).stdout
 
         probe("add", f"due:{due}", f"iter:{rule}", "iter_type:fixed", "--", "Interval probe")
         first, = json.loads(probe("export"))

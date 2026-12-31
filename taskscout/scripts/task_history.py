@@ -19,6 +19,7 @@ import tempfile
 from lookup_aliases import task_error_detail
 from task_dates import configured_timezone, parse_task_timestamp, resolve_history_window, week_start
 from task_reports import label, run_task, sync_before_report, task_filters
+from task_runner import run_task_command
 
 
 DAY = timedelta(days=1)
@@ -57,10 +58,10 @@ def native_history(executable, filters):
     env = {**os.environ, "LC_ALL": "C"}
     if zone := env.get("TASKSCOUT_TIMEZONE"):
         env["TZ"] = zone
-    result = subprocess.run(
-        [executable, "rc.verbose=footnote", "rc.color=off", "rc._forcecolor=off",
-         *filters, "history.daily"],
-        env=env, capture_output=True, text=True, timeout=45,
+    result = run_task_command(
+        executable,
+        ("rc.verbose=footnote", "rc.color=off", "rc._forcecolor=off", *filters, "history.daily"),
+        env=env, timeout=45,
     )
     if result.returncode == 1 and not result.stdout.strip() and "No tasks." in result.stderr.splitlines():
         return {}

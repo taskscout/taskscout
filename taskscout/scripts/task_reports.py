@@ -22,6 +22,7 @@ from lookup_aliases import (
 )
 from project_metadata import closeout_cycle
 from task_dates import configured_timezone, display_iteration_rule, escape_markdown, parse_task_timestamp, validate_date_range
+from task_runner import run_task_command
 
 
 REPORTS = {
@@ -97,9 +98,7 @@ def run_task(executable, *args):
     env = os.environ.copy()
     if zone := env.get("TASKSCOUT_TIMEZONE"):
         env["TZ"] = zone
-    result = subprocess.run(
-        [executable, *args], capture_output=True, text=True, timeout=45, env=env,
-    )
+    result = run_task_command(executable, args, env=env, timeout=45)
     if result.returncode:
         detail = task_error_detail(result.stderr, result.stdout, "")
         raise RuntimeError(f"Taskwarrior {args[-1]} failed ({result.returncode})." + (f" {detail}" if detail else ""))
