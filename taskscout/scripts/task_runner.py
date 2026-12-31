@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Centralized, hardened runner for Taskwarrior CLI invocations."""
 
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -16,11 +17,12 @@ ZERO_POST_ARG_COMMANDS = frozenset({
     "count", "delete", "done", "history.daily", "start", "stop", "sync",
 })
 MODIFIER_COMMANDS = frozenset({"add", "modify"})
-DISALLOWED_MODIFIER_FIELDS = frozenset({
-    "entry", "id", "imask", "limit", "mask", "modified",
-    "parent", "rc", "recur", "rtype", "urgency", "uuid",
+ALLOWED_ADD_MODIFIER_FIELDS = frozenset({
+    "depends", "due", "iter", "iter_type", "priority", "project", "scheduled", "wait",
 })
-DISALLOWED_ADD_MODIFIER_FIELDS = frozenset({"description", "end", "status"})
+ALLOWED_MODIFY_MODIFIER_FIELDS = ALLOWED_ADD_MODIFIER_FIELDS | frozenset({
+    "description", "end", "status",
+})
 READ_ONLY_COMMANDS = frozenset({"count", "export", "history.daily"})
 READ_ONLY_RC_OVERRIDES = frozenset({"rc.hooks=off"})
 ALLOWED_EXPORT_REPORTS = frozenset({"active", "next"})
@@ -156,18 +158,44 @@ def _validate_task_args_with_command(args):
             raise ValueError("Disallowed Taskwarrior command: 'add' requires '--' and a title.")
         if command == "modify" and not post_tokens:
             raise ValueError("Disallowed Taskwarrior command: 'modify' requires at least one modification.")
+        allowed_fields = ALLOWED_ADD_MODIFIER_FIELDS if command == "add" else ALLOWED_MODIFY_MODIFIER_FIELDS
         for token in post_tokens:
-            base_field = token.partition(":")[0].split(".", 1)[0].casefold()
-            disallowed = (
-                base_field in DISALLOWED_MODIFIER_FIELDS
-                or (command == "add" and base_field in DISALLOWED_ADD_MODIFIER_FIELDS)
-                or (command == "modify" and base_field == "status" and token.casefold() != "status:pending")
-                or (command == "modify" and base_field == "end" and not _END_MODIFIER_TOKEN.fullmatch(token))
+            field_name = token.partition(":")[0].casefold()
+            allowed_field = (
+                _FIELD_TOKEN.fullmatch(token)
+                and field_name in allowed_fields
+                and (field_name != "description" or bool(token.partition(":")[2].strip()))
+                and (field_name != "status" or token.casefold() == "status:pending")
+                and (field_name != "end" or _END_MODIFIER_TOKEN.fullmatch(token))
             )
-            is_modifier_field = _FIELD_TOKEN.fullmatch(token) and not disallowed
-            if not (_TAG_TOKEN.fullmatch(token) or is_modifier_field):
+            if not (_TAG_TOKEN.fullmatch(token) or allowed_field):
                 raise ValueError(f"Disallowed Taskwarrior command: invalid modifier {token!r} for {command!r}.")
     return command, tuple(args)
+
+
+def _validate_import_value(value, *, allow_newline=False):
+    if isinstance(value, str):
+        if _has_control_chars(value, allow_newline=allow_newline):
+            raise ValueError("Disallowed Taskwarrior import payload: control character.")
+    elif isinstance(value, list):
+        for item in value:
+            _validate_import_value(item, allow_newline=allow_newline)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str) or _has_control_chars(key):
+                raise ValueError("Disallowed Taskwarrior import payload: invalid key.")
+            _validate_import_value(item, allow_newline=allow_newline or key == "annotations")
+
+
+def _validate_import_payload(input_data):
+    """Validate that Taskwarrior import stdin is a JSON array of task dicts without control chars."""
+    try:
+        rows = json.loads(input_data)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Disallowed Taskwarrior import payload: invalid JSON.") from error
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Disallowed Taskwarrior import payload: expected a JSON array of task objects.")
+    _validate_import_value(rows)
 
 
 def validate_task_args(args):
@@ -184,6 +212,7 @@ def run_task_command(executable, args, *, env=None, input_data=None, timeout=30,
     if command == "import":
         if input_data is None:
             raise ValueError("Disallowed Taskwarrior import argument: missing stdin payload.")
+        _validate_import_payload(input_data)
     elif input_data is not None:
         raise ValueError(f"Disallowed Taskwarrior stdin for {command!r}.")
     kwargs = {

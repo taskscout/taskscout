@@ -229,6 +229,18 @@ class ScheduledAgendaTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid automation ID"):
                     self.schedule(False)
 
+    def test_rejects_disallowed_opencode_executable_name(self):
+        from unittest.mock import patch
+        import schedule_opencode_agenda
+
+        with patch.object(schedule_opencode_agenda.shutil, "which", return_value="/bin/sh"), \
+             patch.object(sys, "argv", [
+                 "schedule_opencode_agenda.py", "--time", "08:30", "--timezone", "UTC", "--opencode", "sh",
+             ]):
+            with self.assertRaises(SystemExit) as ctx:
+                schedule_opencode_agenda.main()
+            self.assertEqual(ctx.exception.code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

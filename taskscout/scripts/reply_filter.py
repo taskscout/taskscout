@@ -48,6 +48,26 @@ def diagnose(content):
     return {"status": "clean"}
 
 
+def _iter_bounded_lines(stream, limit=MAX_RESPONSE_BYTES):
+    """Yield lines from stream without exceeding limit bytes total or per line."""
+    total = 0
+    if hasattr(stream, "readline"):
+        while True:
+            line = stream.readline(limit - total + 1)
+            if not line:
+                return
+            total += len(line)
+            if total > limit:
+                raise ValueError("Upstream response too large.")
+            yield line
+        return
+    for line in stream:
+        total += len(line)
+        if total > limit:
+            raise ValueError("Upstream response too large.")
+        yield line
+
+
 def probe(upstream, model):
     # The tool reply is fabricated. No tool is registered or executed locally.
     tool = {
@@ -75,12 +95,8 @@ def probe(upstream, model):
         upstream + "/v1/chat/completions", data, {"Content-Type": "application/json"},
     )
     content = []
-    total = 0
     with _NO_REDIRECT_OPENER.open(request, timeout=30) as response:
-        for line in response:
-            total += len(line)
-            if total > MAX_RESPONSE_BYTES:
-                raise ValueError("Upstream response too large.")
+        for line in _iter_bounded_lines(response, MAX_RESPONSE_BYTES):
             if line.startswith(b"data: {"):
                 event = json.loads(line[6:])
                 choices = event.get("choices", ()) if isinstance(event, dict) else ()
@@ -320,23 +336,23 @@ class Handler(BaseHTTPRequestHandler):
                 media_type = content_type.split(";", 1)[0].strip().casefold()
                 if media_type == "text/event-stream":
                     self.send_response(response.status)
-                    self.send_header("Content-Type", content_type)
+                    if content_type:
+                        self.send_header("Content-Type", content_type)
                     self.end_headers()
                     prefixes = {}
-                    total = 0
-                    for line in response:
-                        total += len(line)
-                        if total > MAX_RESPONSE_BYTES:
-                            return
-                        if marker and line.startswith(b"data: {"):
-                            try:
-                                event = json.loads(line[6:])
-                                filter_stream_event(event, prefixes, marker)
-                                line = b"data: " + json.dumps(event).encode() + b"\n"
-                            except (ValueError, TypeError, KeyError, AttributeError):
-                                pass
-                        self.wfile.write(line)
-                        self.wfile.flush()
+                    try:
+                        for line in _iter_bounded_lines(response, MAX_RESPONSE_BYTES):
+                            if marker and line.startswith(b"data: {"):
+                                try:
+                                    event = json.loads(line[6:])
+                                    filter_stream_event(event, prefixes, marker)
+                                    line = b"data: " + json.dumps(event).encode() + b"\n"
+                                except (ValueError, TypeError, KeyError, AttributeError):
+                                    pass
+                            self.wfile.write(line)
+                            self.wfile.flush()
+                    except ValueError:
+                        return
                 else:
                     payload = response.read(MAX_RESPONSE_BYTES + 1)
                     if len(payload) > MAX_RESPONSE_BYTES:
@@ -355,7 +371,8 @@ class Handler(BaseHTTPRequestHandler):
                         except (ValueError, TypeError, KeyError, AttributeError):
                             pass
                     self.send_response(response.status)
-                    self.send_header("Content-Type", content_type)
+                    if content_type:
+                        self.send_header("Content-Type", content_type)
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     self.wfile.write(payload)

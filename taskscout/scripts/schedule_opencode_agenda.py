@@ -159,7 +159,7 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
     if (session.get("agent") != "Tasks" or session.get("parentID")
             or Path(session["location"]["directory"]).resolve() != Path(directory)):
         raise RuntimeError("The agenda session could not be verified as a local Tasks session.")
-    session_id = session["id"]
+    session_id = _validate_api_id(session.get("id"), "session ID")
     prompt = existing["action"]["prompt"] if existing else PROMPT
     route = phone_route(call, directory, session) if notify_phone or ios_notification_enabled(session) else None
     action = {"type": "prompt", "prompt": prompt, "to": {"session": session_id}}
@@ -207,6 +207,8 @@ def main():
         executable = shutil.which(args.opencode)
         if not executable:
             raise RuntimeError("OpenCode CLI was not found. Pass its executable with --opencode.")
+        if Path(executable).name not in {"opencode", "opencode.exe"}:
+            raise RuntimeError("Disallowed OpenCode executable; expected 'opencode'.")
         directory = args.directory.resolve(strict=True)
         if not directory.is_dir():
             raise ValueError("The agenda directory must be a directory.")

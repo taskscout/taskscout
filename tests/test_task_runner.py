@@ -127,6 +127,14 @@ class TaskRunnerTests(unittest.TestCase):
             (uid, "modify", "status.is:pending"),
             (uid, "modify", "end:now"),
             (uid, "modify", "end:2026-01-01"),
+            (uid, "modify", "description:"),
+            (uid, "modify", "des:Bypass"),
+            (uid, "modify", "stat:deleted"),
+            (uid, "modify", "u:" + uid2),
+            (uid, "modify", "project.is:home"),
+            ("add", "des:Title", "--", "Title"),
+            ("add", "stat:completed", "--", "Title"),
+            ("add", "project.is:home", "--", "Title"),
             ("add", "description:Title", "--", "Title"),
             ("add", "entry:20260101T000000Z", "--", "Title"),
             ("add", "status:completed", "--", "Title"),
@@ -213,11 +221,23 @@ class TaskRunnerTests(unittest.TestCase):
                 run_task_command("task", ("export",), input_data="{}")
             with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior import argument"):
                 run_task_command("task", ("import", "-"))
+            for bad_import in (
+                "{}",
+                "not-json",
+                '[{"description":"Bad\\u001btitle"}]',
+                '[{"annotations":[{"description":"ok\\nline2","entry":"bad\\r"}]}]',
+            ):
+                with self.subTest(bad_import=bad_import):
+                    with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior import payload"):
+                        run_task_command("task", ("import", "-"), input_data=bad_import)
             mock_run.assert_not_called()
             run_task_command("task", ("export",))
             self.assertEqual(mock_run.call_args.kwargs["stdin"], subprocess.DEVNULL)
             run_task_command("task", ("import", "-"), input_data="[]")
             self.assertEqual(mock_run.call_args.kwargs["input"], "[]")
+            multiline_import = '[{"description":"Task","annotations":[{"description":"line1\\nline2"}]}]'
+            run_task_command("task", ("import", "-"), input_data=multiline_import)
+            self.assertEqual(mock_run.call_args.kwargs["input"], multiline_import)
 
     def test_allows_filter_field_values_containing_command_words(self):
         args = ("rc.json.array=on", "description:execute", "project:config", "export")

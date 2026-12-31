@@ -282,6 +282,10 @@ class VerifiedReplyTests(unittest.TestCase):
             handler.forward()
         self.assertEqual(handler.wfile.getvalue(), b"data: 12\n")
 
+        single_huge_line = BytesIO(b"data: " + b"x" * 25)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            list(reply_filter._iter_bounded_lines(single_huge_line, limit=10))
+
         errors = []
         bad_ct_resp = FakeResponse([b"{}"])
         bad_ct_resp.headers.replace_header("Content-Type", "application/json\r\nX-Injected: 1")
