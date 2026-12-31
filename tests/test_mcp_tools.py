@@ -394,7 +394,7 @@ class McpUpdateTimingToolTests(unittest.TestCase):
         with patch.object(MCP, "label_choices", return_value=glossary):
             prompt = MCP.pending_label_selection(None, False)
             self.assertEqual(prompt["status"], "needs_labels")
-            self.assertIn("save_project_metadata", prompt["message"])
+            self.assertNotIn("save_project_metadata", prompt["message"])
             self.assertIsNone(MCP.pending_label_selection(None, False, project="sec.locksport"))
             self.assertIsNone(MCP.pending_label_selection(["urgent"], False, project="sec.locksport"))
 
@@ -2061,7 +2061,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertTrue(inspected["task"]["waiting"])
         self.assertIn("- Status: waiting · project: `garden`", inspected["reply_to_user"])
 
-    def test_new_project_requires_upfront_metadata_when_auto_labeling_enabled(self):
+    def test_unseen_labels_and_projects_do_not_require_upfront_metadata(self):
         self.run_command("task", "add", "project:sec", "+lock", "--", "Existing sec task")
         existing_uuid = json.loads(self.run_command("task", "export"))[0]["uuid"]
         glossary_path = Path(self.env["TASKSCOUT_LABELS"])
@@ -2072,14 +2072,21 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         }), encoding="utf-8")
         writer = (sys.executable, str(SCRIPTS / "write_task.py"))
 
-        for args in (
-            ("add", "--labels", "sec.locksport", "--", "Build Altoids locksmith kit"),
-            ("add", "--project", "sec.locksport", "--", "Build Altoids locksmith kit"),
-            ("modify", existing_uuid, "--expect-title", "Existing sec task", "--project", "sec.locksport"),
-        ):
-            failed = subprocess.run([*writer, *args], env=self.env, text=True, capture_output=True, check=False)
-            self.assertNotEqual(failed.returncode, 0, args)
-            self.assertIn("save_project_metadata", failed.stderr)
+        created_with_tag = json.loads(self.run_command(
+            *writer, "add", "--labels", "sec", "--labels", "brandnewtag", "--", "Pack lock picks",
+        ))
+        self.assertEqual(created_with_tag["project"], "sec")
+        self.assertEqual(created_with_tag["tags"], ["brandnewtag"])
+
+        created_with_project = json.loads(self.run_command(
+            *writer, "add", "--project", "sec.locksport", "--", "Build Altoids locksmith kit",
+        ))
+        self.assertEqual(created_with_project["project"], "sec.locksport")
+
+        modified_project = json.loads(self.run_command(
+            *writer, "modify", existing_uuid, "--expect-title", "Existing sec task", "--project", "sec.unseen",
+        ))
+        self.assertEqual(modified_project["project"], "sec.unseen")
 
         meta = (sys.executable, str(SCRIPTS / "project_metadata.py"))
         self.run_command(*meta, "save", "sec.locksport", "Locksport and locks", "perpetual")
@@ -2091,20 +2098,86 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIn({"name": "sec.locksport", "meaning": "Locksport and locks"}, choices["projects"])
 
         created = json.loads(self.run_command(
-            *writer, "add", "--labels", "sec.locksport", "--labels", "lock", "--", "Build Altoids locksmith kit",
+            *writer, "add", "--labels", "sec.locksport", "--labels", "lock", "--", "Carry pocket picks",
         ))
         self.assertEqual(created["project"], "sec.locksport")
         self.assertEqual(created["tags"], ["lock"])
-        self.assertEqual(created["confirmation"], "Added *Build Altoids locksmith kit* — project: `sec.locksport`; tags: `+lock`.")
+        self.assertEqual(created["confirmation"], "Added *Carry pocket picks* — project: `sec.locksport`; tags: `+lock`.")
 
         self.run_command(sys.executable, hook, "--refresh")
         refreshed = json.loads(glossary_path.read_text(encoding="utf-8"))
         self.assertTrue(refreshed["projects"]["sec.locksport"]["observed"])
 
-        self.run_command(*writer, "delete", created["uuid"], "--expect-title", "Build Altoids locksmith kit")
+        self.run_command(*writer, "delete", created_with_project["uuid"], "--expect-title", "Build Altoids locksmith kit")
+        self.run_command(*writer, "delete", created["uuid"], "--expect-title", "Carry pocket picks")
         self.run_command(sys.executable, hook, "--refresh")
         pruned = json.loads(glossary_path.read_text(encoding="utf-8"))
         self.assertNotIn("sec.locksport", pruned["projects"])
+
+    def test_post_write_label_correction_suggestion_aside(self):
+        self.run_command("task", "add", "project:home", "+xmas", "--", "Hang holiday wreath")
+        self.run_command("task", "add", "project:home", "+errands", "--", "Pick up hardware")
+        self.run_command("task", "add", "project:home", "+decor", "--", "Untangle garland")
+        self.run_command("task", "add", "project:home", "+gifts", "--", "Label gift bags")
+        self.run_command("task", "add", "project:sec.locksport", "--", "Clean tension wrench")
+        existing_uuid = json.loads(self.run_command("task", "+errands", "export"))[0]["uuid"]
+        glossary_path = Path(self.env["TASKSCOUT_LABELS"])
+        glossary_path.write_text(json.dumps({
+            "auto_labeling": True,
+            "projects": {
+                "home": {"meaning": "Home upkeep", "intention": "perpetual", "observed": True},
+                "sec.locksport": {"meaning": "Locksport", "intention": "perpetual", "observed": True},
+            },
+            "tags": {
+                "xmas": {"observed": True}, "errands": {"observed": True},
+                "decor": {"observed": True}, "gifts": {"observed": True},
+            },
+        }), encoding="utf-8")
+
+        with patch.dict(os.environ, self.env):
+            dotted = MCP.add_undated("Buy holiday lights", project="home.xmas", no_auto_labels=True)
+            legit_new = MCP.add_undated("Paint shed", project="home.shed", no_auto_labels=True)
+            dotted_label = MCP.add_undated("Wrap presents", labels=["home.errands"])
+            tag_typo = MCP.add_undated("Drop off dry cleaning", labels=["home", "errand"])
+            proj_typo = MCP.add_undated("File pin kit", project="sec.locksoprt", no_auto_labels=True)
+            modified = MCP.modify_task(
+                uuid=UUID(existing_uuid), expected_title="Pick up hardware", project="home.decor",
+            )
+            recurring = MCP.ensure_recurring_reminder(
+                "Store holiday boxes", iter="P1Y", recurrence_type="fixed",
+                first_due_date="2027-01-05", project="home.gifts", no_auto_labels=True,
+            )
+
+        self.assertEqual(dotted["status"], "ok")
+        self.assertIsNone(dotted["project_definition_prompt"])
+        self.assertIn("`home` with `+xmas`", dotted["label_suggestion"])
+        self.assertIn("\n\n---\n\n", dotted["reply_to_user"])
+        self.assertTrue(dotted["reply_to_user"].endswith(dotted["label_suggestion"]))
+
+        self.assertEqual(legit_new["status"], "ok")
+        self.assertNotIn("label_suggestion", legit_new)
+        self.assertIsNotNone(legit_new["project_definition_prompt"])
+        self.assertEqual(legit_new["project_definition_prompt"]["name"], "home.shed")
+
+        self.assertEqual(dotted_label["status"], "ok")
+        self.assertEqual(dotted_label["task"]["tags"], ["home.errands"])
+        self.assertIn("project `home` with `+errands`", dotted_label["label_suggestion"])
+
+        self.assertEqual(tag_typo["status"], "ok")
+        self.assertIn("did you mean `+errands`", tag_typo["label_suggestion"])
+
+        self.assertEqual(proj_typo["status"], "ok")
+        self.assertIn("did you mean `sec.locksport`", proj_typo["label_suggestion"])
+
+        self.assertEqual(modified["status"], "ok")
+        self.assertIn("`home` with `+decor`", modified["label_suggestion"])
+        self.assertIsNone(modified["project_definition_prompt"])
+
+        self.assertEqual(recurring["status"], "ok")
+        head, sep, tail = recurring["reply_to_user"].partition("\n\n---\n\n")
+        self.assertEqual(sep, "\n\n---\n\n")
+        self.assertIn("Repeats on the original schedule", head)
+        self.assertIn("`home` with `+gifts`", tail)
 
     def test_predefined_project_visibility_and_delete_metadata(self):
         meta = (sys.executable, str(SCRIPTS / "project_metadata.py"))
@@ -2152,17 +2225,17 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         with patch.dict(os.environ, self.env):
             all_labels = MCP.list_labels(kind="projects", filter="")
-            unseen_err = MCP.add_undated("Build Altoids locksmith kit", labels=["sec.unseen"])
+            multi_proj_err = MCP.add_undated("Build Altoids locksmith kit", labels=["activeproj", "sec.locksport"])
         self.assertEqual(all_labels["status"], "ok")
         self.assertEqual(all_labels["inventory"]["filter"], "-DELETED")
         self.assertEqual(
             [item["name"] for item in all_labels["inventory"]["projects"]],
             ["activeproj", "doneproj", "sec.locksport"],
         )
-        self.assertEqual(unseen_err["status"], "error")
-        self.assertTrue(unseen_err["message"].startswith("Label(s) never seen before: sec.unseen."))
-        self.assertNotIn("Configuration override", unseen_err["message"])
-        self.assertNotIn("Syncing with", unseen_err["message"])
+        self.assertEqual(multi_proj_err["status"], "error")
+        self.assertTrue(multi_proj_err["message"].startswith("Multiple projects selected."))
+        self.assertNotIn("Configuration override", multi_proj_err["message"])
+        self.assertNotIn("Syncing with", multi_proj_err["message"])
 
     def test_complete_reports_recurring_next_occurrence_and_series_end(self):
         from datetime import datetime, timedelta
@@ -2366,10 +2439,12 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 with ExitStack() as stack:
                     WRITE.main(stack)
 
-            with patch.object(sys, "argv", ["write_task.py", "add", "--project", "gone", "--", "Should fail"]):
-                with self.assertRaisesRegex(ValueError, "save_project_metadata"):
-                    with ExitStack() as stack:
-                        WRITE.main(stack)
+            with (
+                patch.object(sys, "argv", ["write_task.py", "add", "--project", "gone", "--", "Allow unseen project"]),
+                patch("sys.stdout", new_callable=StringIO),
+            ):
+                with ExitStack() as stack:
+                    WRITE.main(stack)
 
             with (
                 patch.object(sys, "argv", ["write_task.py", "add", "--labels", "archived2", "--", "Labeled follow up"]),

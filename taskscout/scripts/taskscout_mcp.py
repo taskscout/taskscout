@@ -46,7 +46,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Keep UUIDs and closeout events in context (never print closeout event tokens); request include_details only for custom metadata. Present any returned project_definition_prompt as one short paragraph without 'Optional', grounded in example tasks, asking only about missing scope and/or completion criteria (if endpoint is unclear, ask what would count as completion, if anything). "
     "In custom lists, use plain titles, italicize titles in prose/dependencies, omit empty fields, space-separate inline-code tags, inline-code project names in metadata replies, label blocked_by as 'depends on', omit counts from headings, and copy overflow_bullets. "
     "Separate any appended aside with '---' (blank lines both sides) and stop after the first aside. After a nonempty agenda, append one short question offering substantive help doing one listed task (drafting, researching, or outlining steps—never merely marking it done), without alternatives; omit unsolicited offers/questions on empty agendas and all other reports/writes. "
-    "Call set_wip_limit only after user choice. Call project metadata tools only after user supply/confirmation (never preemptively or in the same turn as asking); for an unseen new project when auto-labeling is enabled, ask for and save metadata for that exact full project name (not its parent) before adding/moving a task. Resolve short corrections via prior turn and list_labels, preserving other confirmed fields. Use finite (observable finish condition) vs perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive from completion criteria. "
+    "Call set_wip_limit only after user choice. Call project metadata tools only after user supply/confirmation (never preemptively or in the same turn as asking). Resolve short corrections via prior turn and list_labels, preserving other confirmed fields. Use finite (observable finish condition) vs perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive from completion criteria. "
     "When auto-labeling is enabled, save a missing tag meaning via save_tag_meaning(inferred=true) after a write only when observed usage supports a useful definition (no guesses or prompts)."
 ))
 SCRIPTS = Path(__file__).resolve().parent
@@ -60,7 +60,7 @@ AddTitle = Annotated[str, Field(description=(
     "Preserve user-named/quoted titles, names, and meaningful wording; omit timing, framing, and purpose phrases naming a linked task."
 ))]
 LabelNames = Annotated[list[str], Field(description="Exact name of at most one fitting project and any fitting tags; [] if none fit.")]
-ExplicitProject = Annotated[str, Field(description="User-requested project (define new projects via save_project_metadata first when auto-labeling is enabled); otherwise empty (use labels).")]
+ExplicitProject = Annotated[str, Field(description="User-requested project; otherwise empty (use labels).")]
 PriorityChoice = Annotated[Literal["H", "M", "L", ""], Field(description="Optional priority: H, M, or L.")]
 NoteText = Annotated[str, Field(description="Optional note (URL, ref ID, phone, or detail not suited to title).")]
 WaitDate = Annotated[str, Field(description="Taskwarrior wait date (defers/hides until date or reminder); pass weekdays verbatim.")]
@@ -115,13 +115,18 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
     if helper == WRITE and args[0] not in {"change-recurrence-type", "change-recurrence-interval"}:
         response["project_definition_prompt"] = None
         written_task = response.get("task") or {}
+        suggestion = written_task.pop("label_suggestion", None)
+        if suggestion:
+            response["label_suggestion"] = suggestion
+            response["reply_to_user"] += f"\n\n---\n\n{suggestion}"
         written_project = written_task.get("project")
         assigned_project = args[0] == "add" or (
             args[0] == "modify"
             and any(arg.startswith("--project=") and arg != "--project=clear" for arg in args[1:])
         )
         if (
-            assigned_project
+            not suggestion
+            and assigned_project
             and written_project
             and written_task.get("created") is not False
             and _needs_project_definition_check(written_project)
@@ -165,7 +170,8 @@ def _run_with_reply(helper: Path, *args: str, key: str, report_error: bool = Fal
 
 def _append_reply_suffix(response: dict, suffix: str) -> None:
     if suffix:
-        response["reply_to_user"] += suffix
+        head, sep, tail = response["reply_to_user"].partition("\n\n---\n\n")
+        response["reply_to_user"] = f"{head}{suffix}{sep}{tail}"
         response["reply_to_user_bullet"] += suffix
 
 
@@ -504,7 +510,7 @@ def save_project_metadata(
 ) -> dict:
     """Save metadata for an exact project after user supply/confirmation—never preemptively or in the same turn as asking.
 
-    May define a brand-new full project name (no parent metadata needed) before adding its first task. Supply finish_condition only when intention is finite (omit for perpetual); clarify whether 'ongoing' has an endpoint. For short corrections, pass changed fields (and resolve project name via prior turn). Render reply_to_user as Markdown.
+    Supply finish_condition only when intention is finite (omit for perpetual); clarify whether 'ongoing' has an endpoint. For short corrections, pass changed fields (and resolve project name via prior turn). Render reply_to_user as Markdown.
     """
     cleaned_name, name_error = validate_project_name(name)
     if name_error:
@@ -862,8 +868,7 @@ def pending_label_selection(labels, no_auto_labels, project=""):
         "status": "needs_labels",
         "message": (
             "No task was written. Call the same add tool again with the same task "
-            "details. In labels, copy the exact name of at most one fitting project "
-            "and any fitting tags (or [] if none fit); define a brand-new project via save_project_metadata first."
+            "details. In labels, pass at most one fitting project and any fitting tags (or [] if none fit)."
         ),
     }
 
@@ -1248,7 +1253,7 @@ def _modify_task(uuid: UUID, expected_title: str, *args: str) -> dict:
 def update_project(
     uuid: UUID,
     expected_title: str,
-    project: Annotated[str, Field(description="Exact existing or new project name (define new ones via save_project_metadata first when auto-labeling is enabled), or 'clear'.")],
+    project: Annotated[str, Field(description="Exact project name, or 'clear'.")],
 ) -> dict:
     """Set, change, or 'clear' the project on one verified open task (ordinary or iterative). To drop a project from open tasks, query(filter='project:<name>') and clear each."""
     target = project.strip()
@@ -1435,12 +1440,16 @@ def _run_bulk_targets(action, targets: list[dict]) -> dict:
             errors += 1
         bullet = res.get("reply_to_user_bullet") or f"- {res.get('reply_to_user') or res.get('message', 'Error.')}"
         bullets.append(bullet)
+    reply = "\n".join(bullets)
+    if errors < len(results):
+        if suggestion := next((res.get("label_suggestion") for res in results if res.get("label_suggestion")), None):
+            reply += f"\n\n---\n\n{suggestion}"
     return {
         "status": "error" if errors == len(results) else ("partial" if errors else "ok"),
         "count": len(results),
         "error_count": errors,
         "results": results,
-        "reply_to_user": "\n".join(bullets),
+        "reply_to_user": reply,
     }
 
 

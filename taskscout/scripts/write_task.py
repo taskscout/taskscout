@@ -262,7 +262,7 @@ def classic_to_iterative(before, recurrence_type, *, interval=None):
 
 
 def selected_labels(rows, requested, glossary=None):
-    """Split judge-selected labels into existing/defined projects, observed tags, and unseen names."""
+    """Split judge-selected labels into existing/defined projects and tags."""
     invalid = [tag for tag in requested if not LABEL_PATTERN.fullmatch(tag)]
     if invalid:
         raise ValueError("Invalid label name(s): " + ", ".join(invalid) + ".")
@@ -271,29 +271,139 @@ def selected_labels(rows, requested, glossary=None):
     } - {None, ""}
     if glossary:
         projects_known |= defined_projects(glossary)
-    tags_known = {tag for row in rows if row.get("status") != "deleted" for tag in row.get("tags", ())}
-    projects, tags, unseen = [], [], []
+    projects, tags = [], []
     for name in sorted(set(requested)):
         if name in projects_known:
             projects.append(name)
-        elif name in tags_known:
-            tags.append(name)
         else:
-            unseen.append(name)
-    return projects, tags, unseen
+            tags.append(name)
+    return projects, tags
 
 
-def _require_known_project(name, glossary, rows=None):
-    if not name or not glossary or glossary.get("auto_labeling") is not True or name in defined_projects(glossary):
-        return
-    source = export("project.is:" + name, "-DELETED") if rows is None else rows
-    if any(row.get("project") == name and row.get("status") != "deleted" for row in source):
-        return
-    raise ValueError(
-        f"Project {name!r} is not used by any non-deleted task or defined in metadata yet. "
-        "Ask the user for its meaning and intention (finite with finish condition, or perpetual), "
-        "call save_project_metadata for that exact full project name, and retry."
-    )
+def _is_edit_distance_one(a, b):
+    """Return True when two strings differ by a single insert, delete, substitute, or swap."""
+    if a == b:
+        return False
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diffs = [i for i in range(la) if a[i] != b[i]]
+        if len(diffs) == 1:
+            return True
+        if len(diffs) == 2:
+            i, j = diffs
+            return j == i + 1 and a[i] == b[j] and a[j] == b[i]
+        return False
+    shorter, longer = (a, b) if la < lb else (b, a)
+    i = j = 0
+    skipped = False
+    while i < len(shorter) and j < len(longer):
+        if shorter[i] != longer[j]:
+            if skipped:
+                return False
+            skipped = True
+            j += 1
+        else:
+            i += 1
+            j += 1
+    return True
+
+
+def _close_label_match(candidate, existing, *, allow_plural=False):
+    """Return a unique existing label matching candidate by case, plural, or 1-edit typo."""
+    folded = candidate.casefold()
+    for item in sorted(existing):
+        if item != candidate and item.casefold() == folded:
+            return item
+    if allow_plural and len(folded) >= 4:
+        plural_hits = [
+            item for item in sorted(existing)
+            if item.casefold() in {folded + "s", folded[:-1] if folded.endswith("s") else ""}
+        ]
+        if len(plural_hits) == 1:
+            return plural_hits[0]
+    if len(folded) >= 5:
+        typo_hits = [item for item in sorted(existing) if _is_edit_distance_one(folded, item.casefold())]
+        if len(typo_hits) == 1:
+            return typo_hits[0]
+    return None
+
+
+def _label_correction_suggestion(task_uuid, written_project, added_tags, prior_rows=(), glossary=None):
+    """Return a concise post-write aside if an unseen label looks like an existing convention."""
+    if not written_project and not added_tags:
+        return None
+    open_non_deleted = [r for r in prior_rows if r.get("status") != "deleted" and r.get("uuid") != task_uuid]
+    open_projects = {r.get("project") for r in open_non_deleted} - {None, ""}
+    open_tags = {t for r in open_non_deleted for t in r.get("tags", ())}
+
+    def other_non_deleted(*filters):
+        return [r for r in export(*filters, "-DELETED") if r.get("uuid") != task_uuid]
+
+    def ensure_glossary():
+        nonlocal glossary
+        if glossary is None:
+            glossary = read_glossary(glossary_path())
+        return glossary
+
+    if written_project:
+        known = written_project in open_projects
+        if not known:
+            known_defs = defined_projects(ensure_glossary())
+            known = written_project in known_defs or bool(other_non_deleted(f"project.is:{written_project}"))
+        else:
+            known_defs = defined_projects(glossary) if glossary is not None else set()
+        if not known:
+            if "." in written_project:
+                parent, _, tag_part = written_project.rpartition(".")
+                if LABEL_PATTERN.fullmatch(parent) and LABEL_PATTERN.fullmatch(tag_part):
+                    parent_known = (
+                        parent in open_projects
+                        or parent in known_defs
+                        or bool(other_non_deleted(f"project.is:{parent}"))
+                    )
+                    if parent_known:
+                        if any(r.get("project") == parent and tag_part in r.get("tags", ()) for r in open_non_deleted):
+                            return (
+                                f"Project `{written_project}` wasn’t used before, while `{parent}` tasks already use `+{tag_part}`. "
+                                f"Want me to switch this task to `{parent}` with `+{tag_part}`?"
+                            )
+                        tag_rows = other_non_deleted(f"+{tag_part}")
+                        if any(r.get("project") == parent for r in tag_rows):
+                            return (
+                                f"Project `{written_project}` wasn’t used before, while `{parent}` tasks already use `+{tag_part}`. "
+                                f"Want me to switch this task to `{parent}` with `+{tag_part}`?"
+                            )
+                        if tag_part in open_tags or tag_rows:
+                            return (
+                                f"Project `{written_project}` wasn’t used before, while `{parent}` and `+{tag_part}` already exist. "
+                                f"Want me to switch this task to `{parent}` with `+{tag_part}`?"
+                            )
+            if match := _close_label_match(written_project, open_projects | known_defs):
+                return f"Project `{written_project}` wasn’t used before — did you mean `{match}`?"
+
+    for tag in added_tags:
+        if tag in open_tags or other_non_deleted(f"+{tag}"):
+            continue
+        if "." in tag:
+            parent, _, tag_part = tag.rpartition(".")
+            if LABEL_PATTERN.fullmatch(parent) and LABEL_PATTERN.fullmatch(tag_part):
+                known_defs = defined_projects(ensure_glossary())
+                parent_known = (
+                    parent in open_projects
+                    or parent in known_defs
+                    or bool(other_non_deleted(f"project.is:{parent}"))
+                )
+                tag_known = tag_part in open_tags or bool(other_non_deleted(f"+{tag_part}"))
+                if parent_known and tag_known:
+                    return (
+                        f"Tag `+{tag}` wasn’t used before, while `{parent}` and `+{tag_part}` already exist. "
+                        f"Want me to switch this task to project `{parent}` with `+{tag_part}`?"
+                    )
+        if match := _close_label_match(tag, open_tags, allow_plural=True):
+            return f"Tag `+{tag}` wasn’t used before — did you mean `+{match}`?"
+    return None
 
 
 def task_notes(row):
@@ -327,6 +437,7 @@ def _find_iterative_successor(prior_iterative, description):
 def print_verified(
     row, action, zone=None, *, date_only=(), explicit_due_time=False,
     show_project=False, show_priority=False, show_tags=False, extra_labels=(),
+    label_suggestion=None,
 ):
     timing = verified_timing(row, zone)
     effective_date_only = set(date_only)
@@ -352,11 +463,14 @@ def print_verified(
     if row.get("unblocked"):
         unblocked = ", ".join(task_title_in_prose(title) for title in row["unblocked"])
         message += f" Newly unblocked {unblocked}."
-    print(json.dumps({
+    payload = {
         **row,
         **timing,
         "confirmation": message,
-    }, ensure_ascii=False))
+    }
+    if label_suggestion:
+        payload["label_suggestion"] = label_suggestion
+    print(json.dumps(payload, ensure_ascii=False))
 
 
 def _print_existing_match(row, action, zone, *, annotate_note=None, date_only=(), explicit_due_time=False):
@@ -538,7 +652,7 @@ def main(stack):
     if args.operation == "add":
         if args.labels and args.no_auto_labels:
             raise ValueError("Choose labels or disable automatic labeling.")
-        glossary = read_glossary(glossary_path()) if (args.labels or ("project" in expected and not args.no_auto_labels)) else None
+        glossary = read_glossary(glossary_path()) if args.labels else None
         if args.labels and glossary.get("auto_labeling") is not True:
             raise ValueError("Judgment-based labeling is disabled in the private glossary.")
         rows = export("(", "+PENDING", "or", "+WAITING", *(["or", "status:recurring"] if cadence else ()), ")")
@@ -588,15 +702,7 @@ def main(stack):
                         or_terms.append("or")
                     or_terms.extend([f"project.is:{name}", "or", f"+{name}"])
                 label_rows = [*rows, *export("-DELETED", "(", *or_terms, ")")]
-            projects, tags, unseen = selected_labels(label_rows, args.labels, glossary=glossary)
-            if unseen:
-                raise ValueError(
-                    "Label(s) never seen before: " + ", ".join(unseen) + ". "
-                    "Pass only observed projects/tags or defined projects in `labels` (or `[]`). "
-                    "For a new project, ask the user for its meaning and intention "
-                    "(finite with finish condition, or perpetual), call save_project_metadata "
-                    "for that exact full name, and retry."
-                )
+            projects, tags = selected_labels(label_rows, args.labels, glossary=glossary)
             if "project" in expected:
                 if projects and projects != [expected["project"]]:
                     raise ValueError("Multiple projects selected. Choose one project label.")
@@ -606,15 +712,6 @@ def main(stack):
                 expected["project"] = projects[0]
             if tags:
                 expected["tags"] = tags
-        if not args.no_auto_labels:
-            project_name = expected.get("project")
-            project_rows = (
-                label_rows
-                if (args.labels and project_name in args.labels)
-                or any(row.get("project") == project_name for row in rows)
-                else None
-            )
-            _require_known_project(project_name, glossary, rows=project_rows)
         open_tasks = [row for row in rows if row["status"] in OPEN]
         existing = [row for row in open_tasks if row["description"].casefold() == args.title.casefold()]
         aliases = alias_map({})
@@ -853,9 +950,6 @@ def main(stack):
             return
         if before["status"] not in OPEN:
             raise ValueError("The selected task is not open.")
-        if expected.get("project"):
-            project_rows = [before] if before.get("project") == expected["project"] else None
-            _require_known_project(expected["project"], read_glossary(glossary_path()), rows=project_rows)
         if has_tag_change:
             current_tags = set(before.get("tags", ()))
             base_tags = set() if args.clear_tags else current_tags
@@ -917,6 +1011,15 @@ def main(stack):
         raise ValueError(f"Could not verify the requested state of {task_uuid}.")
     if args.operation == "add":
         row["created"] = True
+        label_suggestion = _label_correction_suggestion(
+            task_uuid, row.get("project"), row.get("tags", ()), prior_rows=label_rows, glossary=glossary,
+        )
+    else:
+        changed_project = row.get("project") if expected.get("project") and expected["project"] != before.get("project") else None
+        added_tags = tuple(sorted(set(row.get("tags", ())) - set(before.get("tags", ())))) if has_tag_change else ()
+        label_suggestion = _label_correction_suggestion(
+            task_uuid, changed_project, added_tags, prior_rows=[before],
+        )
     action = "Added" if args.operation == "add" else "Updated"
     extra_labels = []
     if annotate_note is not None:
@@ -941,7 +1044,8 @@ def main(stack):
                    show_project=(args.operation == "modify" and args.project is not None),
                    show_priority=(args.operation == "modify" and args.priority is not None),
                    show_tags=(args.operation == "modify" and has_tag_change),
-                   extra_labels=extra_labels)
+                   extra_labels=extra_labels,
+                   label_suggestion=label_suggestion)
 
 
 if __name__ == "__main__":
