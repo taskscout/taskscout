@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out TaskScout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -77,7 +77,7 @@ jobs:
 
       - name: Check out TaskScout Cloud
         if: steps.target.outputs.should_bump == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: taskscout/taskscout-cloud
           token: ${{ secrets.CLOUD_BUMP_TOKEN }}
