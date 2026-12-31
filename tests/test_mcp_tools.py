@@ -4103,6 +4103,150 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             for item in cleared["results"]:
                 self.assertNotIn("project", item["task"])
 
+    def test_bulk_modify_replace_text_and_add_duplicate_validation(self):
+        u1 = "11111111-2222-3333-4444-555555555551"
+        u2 = "11111111-2222-3333-4444-555555555552"
+        with patch.dict(os.environ, self.env), patch.object(MCP, "run") as mocked:
+            for bad_mod in (
+                {"uuid": UUID(u1), "expected_title": "A", "title": "B", "replace_text": "A"},
+                {"uuid": UUID(u1), "expected_title": "A", "with_text": "B"},
+                {"uuid": UUID(u1), "expected_title": "A", "replace_text": "A\x1b"},
+                {"uuid": UUID(u1), "replace_text": "A", "with_text": "B"},
+            ):
+                with self.subTest(bad_mod=bad_mod):
+                    self.assertEqual(MCP.modify_task(**bad_mod)["status"], "error")
+            for bad_add in (
+                {"title": "T", "replace_text": "A"},
+                {"title": "T", "with_text": "B"},
+                {"title": "T", "add_tags": ["x"]},
+                {"title": "T", "clear_dependencies": True},
+                {"targets": []},
+                {"targets": [{"uuid": u1, "expected_title": ""}]},
+                {"targets": [{"uuid": "bad", "expected_title": "A"}]},
+                {"targets": [{"uuid": u1, "expected_title": "A"}, {"uuid": u1, "expected_title": "A"}]},
+                {"targets": [{"uuid": u1, "expected_title": "A"}], "iter": "P1W"},
+                {"targets": [{"uuid": u1, "expected_title": "A"}], "labels": ["work"]},
+                {"targets": [{"uuid": u1, "expected_title": "A"}], "no_auto_labels": True},
+                {"targets": [{"uuid": u1, "expected_title": "A"}], "clear_dependencies": True, "prerequisite_uuid": UUID(u2)},
+                {"targets": [{"uuid": u1, "expected_title": "A"}, {"uuid": u2, "expected_title": "B"}], "title": "One"},
+                {"targets": [{"uuid": u1, "expected_title": "A"}], "title": "One", "replace_text": "A"},
+                {"targets": [{"uuid": u1, "expected_title": "A"}], "with_text": "B"},
+            ):
+                with self.subTest(bad_add=bad_add):
+                    self.assertEqual(MCP.add_task(**bad_add)["status"], "error")
+            mocked.assert_not_called()
+
+    def test_bulk_modify_replace_text_and_duplicate_end_to_end(self):
+        with patch.dict(os.environ, self.env):
+            first = MCP.add_task(
+                title="Draft Q1 summary",
+                project="work",
+                priority="H",
+                due_date="2027-01-15",
+                note="Check totals",
+                no_auto_labels=True,
+            )
+            self.assertEqual(first["status"], "ok")
+            u1 = first["task"]["uuid"]
+            tagged_first = MCP.modify_task(
+                uuid=UUID(u1),
+                expected_title="Draft Q1 summary",
+                add_tags=["q1", "admin"],
+            )
+            self.assertEqual(tagged_first["status"], "ok")
+
+            second = MCP.add_task(
+                title="Send Q1 summary",
+                project="work",
+                prerequisite_uuid=UUID(u1),
+                no_auto_labels=True,
+            )
+            self.assertEqual(second["status"], "ok")
+            u2 = second["task"]["uuid"]
+            tagged_second = MCP.modify_task(
+                uuid=UUID(u2),
+                expected_title="Send Q1 summary",
+                add_tags=["q1"],
+            )
+            self.assertEqual(tagged_second["status"], "ok")
+
+            # Duplicate in reverse dependency order, remapping intra-group deps and swapping text/tags.
+            cloned = MCP.add_task(
+                targets=[
+                    {"uuid": u2, "expected_title": "Send Q1 summary"},
+                    {"uuid": u1, "expected_title": "Draft Q1 summary"},
+                ],
+                replace_text="Q1",
+                with_text="Q2",
+                remove_tags=["q1"],
+                add_tags=["q2"],
+                due_date="2027-04-15",
+            )
+            self.assertEqual(cloned["status"], "ok")
+            self.assertEqual(cloned["count"], 2)
+            clone_second, clone_first = cloned["tasks"]
+            self.assertEqual(clone_first["description"], "Draft Q2 summary")
+            self.assertEqual(clone_first["project"], "work")
+            self.assertEqual(clone_first["priority"], "H")
+            self.assertEqual(clone_first["tags"], ["admin", "q2"])
+            self.assertEqual(clone_first["annotations"][0]["description"], "Check totals")
+            self.assertEqual(clone_second["description"], "Send Q2 summary")
+            self.assertEqual(clone_second["tags"], ["q2"])
+            self.assertEqual(clone_second["depends"], [clone_first["uuid"]])
+            self.assertTrue(clone_first["due_local"].startswith("2027-04-15"))
+            self.assertTrue(clone_second["due_local"].startswith("2027-04-15"))
+
+            # Duplicate with clear_dependencies, word removal, cleared project/priority, and start_now.
+            cleared_dup = MCP.add_task(
+                targets=[{"uuid": clone_second["uuid"], "expected_title": "Send Q2 summary"}],
+                replace_text="Q2",
+                with_text="",
+                project="clear",
+                priority="clear",
+                due_date="clear",
+                clear_tags=True,
+                clear_dependencies=True,
+                start_now=True,
+            )
+            self.assertEqual(cleared_dup["status"], "ok")
+            self.assertEqual(cleared_dup["count"], 1)
+            solo = cleared_dup["task"]
+            self.assertEqual(solo["description"], "Send summary")
+            self.assertNotIn("project", solo)
+            self.assertNotIn("priority", solo)
+            self.assertNotIn("due", solo)
+            self.assertNotIn("tags", solo)
+            self.assertNotIn("depends", solo)
+            self.assertIn("start", solo)
+
+            # Bulk modify with replace_text/with_text and tag swap across multiple tasks.
+            bulk_mod = MCP.modify_task(
+                replace_text="Q2",
+                with_text="Q3",
+                remove_tags=["q2"],
+                add_tags=["q3"],
+                targets=[
+                    {"uuid": clone_first["uuid"], "expected_title": "Draft Q2 summary"},
+                    {"uuid": clone_second["uuid"], "expected_title": "Send Q2 summary"},
+                ],
+            )
+            self.assertEqual(bulk_mod["status"], "ok")
+            self.assertEqual(bulk_mod["count"], 2)
+            self.assertEqual(bulk_mod["error_count"], 0)
+            self.assertEqual(bulk_mod["results"][0]["task"]["description"], "Draft Q3 summary")
+            self.assertEqual(bulk_mod["results"][0]["task"]["tags"], ["admin", "q3"])
+            self.assertEqual(bulk_mod["results"][1]["task"]["description"], "Send Q3 summary")
+            self.assertEqual(bulk_mod["results"][1]["task"]["tags"], ["q3"])
+
+            # Missing replace_text fails cleanly without modifying the task.
+            missing = MCP.modify_task(
+                uuid=UUID(solo["uuid"]),
+                expected_title="Send summary",
+                replace_text="Nonexistent",
+                with_text="X",
+            )
+            self.assertEqual(missing["status"], "error")
+
 
 
 

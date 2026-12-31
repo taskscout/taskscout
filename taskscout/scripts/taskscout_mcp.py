@@ -1590,12 +1590,47 @@ def add_task(
     no_auto_labels: bool = False,
     labels: LabelNames | None = None,
     project: ExplicitProject = "",
-    priority: PriorityChoice = "",
+    priority: Literal["", "H", "M", "L", "clear"] = "",
     note: NoteText = "",
     prerequisite_uuid: UUID | None = None,
     start_now: bool = False,
+    targets: list[dict] | None = None,
+    replace_text: str = "",
+    with_text: str = "",
+    add_tags: list[str] | None = None,
+    remove_tags: list[str] | None = None,
+    clear_tags: bool = False,
+    clear_dependencies: bool = False,
 ) -> dict:
-    """Add a task. Map deadlines to due_date/due_time, DATED reminders/deferrals to wait_date/wait_time, planned work to scheduled_date/scheduled_time, and recurrence to iter. Leave ALL timing fields empty for undated requests (e.g. 'Remind me to buy stamps'). Pass local times in 24-hour HH:MM."""
+    """Add a task or duplicate verified targets (pass targets=[{uuid, expected_title}] to clone tasks with optional replace_text/with_text, tag/field overrides, and intra-group dependency remapping or clear_dependencies=true). Map deadlines to due_date/due_time, DATED reminders/deferrals to wait_date/wait_time, planned work to scheduled_date/scheduled_time, and recurrence to iter. Leave ALL timing fields empty for undated requests. Pass local times in 24-hour HH:MM."""
+    if targets is not None:
+        return _duplicate_targets(
+            targets,
+            title=title,
+            replace_text=replace_text,
+            with_text=with_text,
+            project=project,
+            priority=priority,
+            add_tags=add_tags,
+            remove_tags=remove_tags,
+            clear_tags=clear_tags,
+            due_date=due_date,
+            due_time=due_time,
+            scheduled_date=scheduled_date,
+            scheduled_time=scheduled_time,
+            wait_date=wait_date,
+            wait_time=wait_time,
+            note=note,
+            prerequisite_uuid=prerequisite_uuid,
+            start_now=start_now,
+            clear_dependencies=clear_dependencies,
+            iter=iter,
+            recurrence_type=recurrence_type,
+            no_auto_labels=no_auto_labels,
+            labels=labels,
+        )
+    if replace_text or with_text or add_tags or remove_tags or clear_tags or clear_dependencies:
+        return _error_response("replace_text, with_text, tag-edit options, and clear_dependencies require targets on add.")
     if iter.strip():
         return ensure_recurring_reminder(
             title=title, iter=iter, recurrence_type=recurrence_type or "chained",
@@ -1617,9 +1652,108 @@ def add_task(
     )
 
 
+def _parse_targets(targets: list[dict], *, require_expected_title: bool = False) -> tuple[list[dict] | None, dict | None]:
+    """Validate a non-empty list of {uuid, expected_title} targets upfront."""
+    if not targets:
+        return None, _error_response("Provide at least one target with uuid and expected_title.")
+    parsed, seen = [], set()
+    for item in targets:
+        if not isinstance(item, dict):
+            return None, _error_response("Each target must be an object with uuid and expected_title.")
+        raw_uuid, expected = item.get("uuid"), item.get("expected_title", "")
+        try:
+            task_uuid = str(raw_uuid if isinstance(raw_uuid, UUID) else UUID(str(raw_uuid)))
+        except (TypeError, ValueError):
+            return None, _error_response(f"Invalid target UUID: {raw_uuid!r}.")
+        if task_uuid in seen:
+            return None, _error_response(f"Duplicate target UUID: {task_uuid}.")
+        cleaned_expected = str(expected).strip()
+        if require_expected_title and not cleaned_expected:
+            return None, _error_response("Provide uuid and expected_title for every target.")
+        seen.add(task_uuid)
+        parsed.append({"uuid": task_uuid, "expected_title": cleaned_expected})
+    return parsed, None
+
+
+def _duplicate_targets(
+    targets: list[dict],
+    *,
+    title: str = "",
+    replace_text: str = "",
+    with_text: str = "",
+    project: str = "",
+    priority: str = "",
+    add_tags: list[str] | None = None,
+    remove_tags: list[str] | None = None,
+    clear_tags: bool = False,
+    due_date: str = "",
+    due_time: str = "",
+    scheduled_date: str = "",
+    scheduled_time: str = "",
+    wait_date: str = "",
+    wait_time: str = "",
+    note: str = "",
+    prerequisite_uuid: UUID | None = None,
+    start_now: bool = False,
+    clear_dependencies: bool = False,
+    iter: str = "",
+    recurrence_type: str = "",
+    no_auto_labels: bool = False,
+    labels: list[str] | None = None,
+) -> dict:
+    """Duplicate one or more verified tasks in a single synced batch."""
+    parsed_targets, error = _parse_targets(targets, require_expected_title=True)
+    if error is not None:
+        return error
+    if iter.strip() or recurrence_type:
+        return _error_response("Cannot duplicate into a recurring series; pass iter on a new add instead.")
+    if labels or no_auto_labels:
+        return _error_response("Use project, add_tags, remove_tags, or clear_tags instead of labels when duplicating targets.")
+    if clear_dependencies and prerequisite_uuid is not None:
+        return _error_response("clear_dependencies cannot be combined with prerequisite_uuid.")
+    if title.strip() and len(parsed_targets) > 1:
+        return _error_response("Provide title only when duplicating one target; use replace_text for multiple targets.")
+    if note and not note.strip():
+        return _error_response("Provide non-empty note text.")
+    field_args, _, error = _prepare_standard_modify_args(
+        title=title, replace_text=replace_text, with_text=with_text,
+        project=project, priority=priority,
+        add_tags=add_tags, remove_tags=remove_tags, clear_tags=clear_tags,
+        due_date=due_date, due_time=due_time,
+        scheduled_date=scheduled_date, scheduled_time=scheduled_time,
+        wait_date=wait_date, wait_time=wait_time,
+    )
+    if error is not None:
+        return error
+    args = ["--targets-json", json.dumps(parsed_targets), *field_args]
+    if clear_dependencies:
+        args.append("--clear-dependencies")
+    if prerequisite_uuid is not None:
+        args.extend(["--depends", str(prerequisite_uuid)])
+    if start_now:
+        args.append("--start")
+    if cleaned_note := note.strip():
+        args.extend(_option_args("--annotate", cleaned_note))
+    response = run(WRITE, "duplicate", *args, key="duplicate", expected=dict)
+    if response["status"] != "ok":
+        return response
+    dup = response.pop("duplicate")
+    result = {
+        "status": "ok",
+        "count": dup["count"],
+        "tasks": dup["tasks"],
+        "reply_to_user": dup["reply_to_user"],
+    }
+    if dup["count"] == 1:
+        result["task"] = dup["tasks"][0]
+    return result
+
+
 def _prepare_standard_modify_args(
     *,
     title: str = "",
+    replace_text: str = "",
+    with_text: str = "",
     project: str = "",
     priority: str = "",
     add_tags: list[str] | None = None,
@@ -1634,6 +1768,16 @@ def _prepare_standard_modify_args(
 ) -> tuple[list[str], bool, dict | None]:
     """Validate combinable modify fields once and return (cli_args, requires_expected_title, error)."""
     args = []
+    if replace_text and title.strip():
+        return [], False, _error_response("Provide either title or replace_text, not both.")
+    if with_text and not replace_text:
+        return [], False, _error_response("Provide replace_text when passing with_text.")
+    if replace_text:
+        if any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in replace_text + with_text):
+            return [], False, _error_response("Title must be a nonempty single line.")
+        args.extend(_option_args("--replace-text", replace_text))
+        if with_text:
+            args.extend(_option_args("--with-text", with_text))
     if title.strip():
         cleaned_title, error = _validate_title(title)
         if error is not None:
@@ -1683,7 +1827,7 @@ def _prepare_standard_modify_args(
             args.append("--clear-tags")
         args.extend(arg for tag in cleaned_add for arg in ("--add-tag", tag))
         args.extend(arg for tag in cleaned_remove for arg in ("--remove-tag", tag))
-    requires_expected = has_timing or has_project or has_priority or has_tags
+    requires_expected = has_timing or has_project or has_priority or has_tags or bool(replace_text)
     return args, requires_expected, None
 
 
@@ -1692,6 +1836,8 @@ def modify_task(
     uuid: UUID | None = None,
     expected_title: str = "",
     title: str = "",
+    replace_text: str = "",
+    with_text: str = "",
     project: str = "",
     priority: Literal["", "H", "M", "L", "clear"] = "",
     add_tags: list[str] | None = None,
@@ -1712,7 +1858,7 @@ def modify_task(
     reopen_from: Literal["", "completed", "deleted"] = "",
     targets: list[dict] | None = None,
 ) -> dict:
-    """Modify fields (combinable in one call), reschedule, re-link, adjust recurrence, rename, complete, or reopen one or more verified tasks (pass uuid or targets). Look up UUIDs with query first."""
+    """Modify fields (combinable in one call, including title replace_text/with_text), reschedule, re-link, adjust recurrence, rename, complete, or reopen one or more verified tasks (pass uuid or targets). Look up UUIDs with query first."""
     if targets is not None and uuid is not None:
         return _error_response("Provide either uuid or targets, not both.")
     if targets is None and uuid is None:
@@ -1720,7 +1866,7 @@ def modify_task(
     if completed_date.strip() and not completed:
         return _error_response("Set completed=true when providing completed_date.")
     has_standard = bool(
-        title.strip() or project.strip() or priority
+        title.strip() or replace_text or with_text or project.strip() or priority
         or add_tags or remove_tags or clear_tags
         or any(v.strip() for v in (due_date, due_time, scheduled_date, scheduled_time, wait_date, wait_time))
     )
@@ -1760,7 +1906,8 @@ def modify_task(
         action = lambda u, t: change_recurrence_type(uuid=u, expected_title=t, recurrence_type=recurrence_type)
     else:
         field_args, requires_expected, error = _prepare_standard_modify_args(
-            title=title, project=project, priority=priority,
+            title=title, replace_text=replace_text, with_text=with_text,
+            project=project, priority=priority,
             add_tags=add_tags, remove_tags=remove_tags, clear_tags=clear_tags,
             due_date=due_date, due_time=due_time,
             scheduled_date=scheduled_date, scheduled_time=scheduled_time,

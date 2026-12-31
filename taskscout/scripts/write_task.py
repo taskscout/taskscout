@@ -434,7 +434,7 @@ def _find_iterative_successor(prior_iterative, description):
     )
 
 
-def print_verified(
+def _verified_payload(
     row, action, zone=None, *, date_only=(), explicit_due_time=False,
     show_project=False, show_priority=False, show_tags=False, extra_labels=(),
     label_suggestion=None,
@@ -470,6 +470,19 @@ def print_verified(
     }
     if label_suggestion:
         payload["label_suggestion"] = label_suggestion
+    return payload
+
+
+def print_verified(
+    row, action, zone=None, *, date_only=(), explicit_due_time=False,
+    show_project=False, show_priority=False, show_tags=False, extra_labels=(),
+    label_suggestion=None,
+):
+    payload = _verified_payload(
+        row, action, zone, date_only=date_only, explicit_due_time=explicit_due_time,
+        show_project=show_project, show_priority=show_priority, show_tags=show_tags,
+        extra_labels=extra_labels, label_suggestion=label_suggestion,
+    )
     print(json.dumps(payload, ensure_ascii=False))
 
 
@@ -486,6 +499,173 @@ def _print_row_confirmation(row, message):
     print(json.dumps({**row, "confirmation": message}, ensure_ascii=False))
 
 
+def _replace_title_text(description, replace_text, with_text):
+    """Replace literal substring in description and validate the resulting title."""
+    if replace_text not in description:
+        raise ValueError(f"Text {replace_text!r} was not found in {description!r}.")
+    updated = description.replace(replace_text, with_text)
+    if not with_text:
+        updated = re.sub(r" {2,}", " ", updated).strip()
+    return validate_write_title(updated)
+
+
+def _validate_replace_args(replace_text, with_text, title, *, parser):
+    """Validate --replace-text and --with-text CLI options."""
+    if replace_text is None:
+        if with_text is not None:
+            parser.error("--with-text requires --replace-text")
+        return ""
+    if title is not None:
+        parser.error("--replace-text cannot be combined with --title")
+    if not replace_text:
+        parser.error("--replace-text requires non-empty text")
+    replacement = "" if with_text is None else with_text
+    if any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in replace_text + replacement):
+        parser.error("replacement text must be a single line")
+    return replacement
+
+
+def _parse_duplicate_targets(raw_json):
+    """Parse and validate JSON list of {uuid, expected_title} duplicate targets."""
+    try:
+        items = json.loads(raw_json)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Invalid --targets-json payload.") from error
+    if not isinstance(items, list) or not items:
+        raise ValueError("Provide at least one target with uuid and expected_title.")
+    targets, seen = [], set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Each target must be an object with uuid and expected_title.")
+        uid = str(UUID(str(item.get("uuid"))))
+        if uid in seen:
+            raise ValueError(f"Duplicate target UUID: {uid}.")
+        expected_title = str(item.get("expected_title", "")).strip()
+        if not expected_title:
+            raise ValueError("Provide expected_title for every duplicate target.")
+        seen.add(uid)
+        targets.append((uid, expected_title))
+    return targets
+
+
+def _duplicate_tasks(
+    targets, *, title, replace_text, with_text, expected_overrides,
+    add_tags, remove_tags, clear_tags, clear_dependencies, extra_depends,
+    start, annotate_note, zone, date_only, explicit_due_time,
+):
+    """Clone verified source tasks in one sync batch, remapping or clearing dependencies."""
+    target_uuids = [uid for uid, _ in targets]
+    source_rows = {row["uuid"]: row for row in export(*_uuid_or_filter(target_uuids))}
+    missing = [uid for uid in target_uuids if uid not in source_rows]
+    if missing:
+        raise ValueError(f"Expected one task for UUID {missing[0]}.")
+    for uid, expected_title in targets:
+        row = source_rows[uid]
+        if row["description"] != expected_title:
+            raise ValueError("Title does not match the supplied UUID.")
+        if row["status"] == "recurring":
+            raise ValueError("Cannot duplicate a recurring template; select an occurrence instead.")
+        if row["status"] == "deleted":
+            raise ValueError("Cannot duplicate a deleted task.")
+
+    external_deps = set()
+    if not clear_dependencies:
+        for uid in target_uuids:
+            for dep in source_rows[uid].get("depends", ()):
+                if dep not in source_rows:
+                    external_deps.add(str(UUID(dep)))
+    open_external = set()
+    if external_deps:
+        open_external = {
+            row["uuid"] for row in export(*_uuid_or_filter(external_deps))
+            if row["status"] in OPEN
+        }
+
+    plans = []
+    for uid, _ in targets:
+        before = source_rows[uid]
+        if title is not None:
+            new_title = title
+        elif replace_text is not None:
+            new_title = _replace_title_text(before["description"], replace_text, with_text)
+        else:
+            new_title = validate_write_title(before["description"])
+        clone_expected = {"description": new_title}
+        for key in ("project", "priority", "due", "wait", "scheduled"):
+            if key in expected_overrides:
+                clone_expected[key] = expected_overrides[key]
+            elif value := before.get(key):
+                clone_expected[key] = value
+        base_tags = set() if clear_tags else set(before.get("tags", ()))
+        tags = sorted((base_tags - set(remove_tags)) | set(add_tags))
+        if tags:
+            clone_expected["tags"] = tags
+        notes = [text for text in task_notes(before) if text.strip()]
+        if annotate_note is not None and annotate_note not in notes:
+            notes.append(annotate_note)
+        source_deps = () if clear_dependencies else [
+            dep for dep in before.get("depends", ())
+            if (dep in source_rows and dep != uid) or dep in open_external
+        ]
+        plans.append((uid, new_title, clone_expected, notes, source_deps))
+
+    clone_map = {}
+    with _batched_sync(True):
+        for uid, new_title, clone_expected, notes, _ in plans:
+            modifiers = [
+                f"{key}:{clone_expected[key]}"
+                for key in ("project", "due", "wait", "scheduled", "priority")
+                if clone_expected.get(key)
+            ]
+            modifiers.extend(f"+{tag}" for tag in clone_expected.get("tags", ()))
+            result = write("add", *modifiers, "--", new_title, sync=False)
+            result.check_returncode()
+            match = re.search(r"^Created task ([0-9a-f-]{36})\.$", result.stdout, re.MULTILINE)
+            if not match:
+                raise ValueError("Creation could not be verified. Check synced tasks before retrying.")
+            clone_uuid = str(UUID(match[1]))
+            clone_map[uid] = clone_uuid
+            if start:
+                write(clone_uuid, "start", sync=False).check_returncode()
+            for text in notes:
+                write(clone_uuid, "annotate", "--", text, sync=False).check_returncode()
+        for uid, _, clone_expected, _, source_deps in plans:
+            final_deps = list(dict.fromkeys([
+                *(clone_map[dep] if dep in clone_map else dep for dep in source_deps),
+                *extra_depends,
+            ]))
+            if final_deps:
+                clone_expected["depends"] = final_deps
+                write(clone_map[uid], "modify", "depends:" + ",".join(final_deps), sync=False).check_returncode()
+            elif clear_dependencies:
+                clone_expected["depends"] = []
+
+    clone_uuids = [clone_map[uid] for uid, _, _, _, _ in plans]
+    created_by_uuid = {row["uuid"]: row for row in export(*_uuid_or_filter(clone_uuids))}
+    payloads = []
+    for uid, _, clone_expected, notes, _ in plans:
+        clone_uuid = clone_map[uid]
+        row = created_by_uuid.get(clone_uuid)
+        if (
+            not row
+            or row["status"] not in OPEN
+            or not fields(row, clone_expected)
+            or Counter(task_notes(row)) != Counter(notes)
+            or (start and not row.get("start"))
+        ):
+            raise ValueError(f"Stored fields for {clone_uuid} differ from the request. Inspect the record before retrying.")
+        extra_labels = [f"note: {escape_markdown(text)}" for text in notes]
+        payloads.append(_verified_payload(
+            {**row, "created": True}, "Added", zone,
+            date_only=date_only, explicit_due_time=explicit_due_time, extra_labels=extra_labels,
+        ))
+    print(json.dumps({
+        "tasks": payloads,
+        "count": len(payloads),
+        "reply_to_user": "\n".join(f"- {item['confirmation']}" for item in payloads),
+    }, ensure_ascii=False))
+
+
 def main(stack):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -497,23 +677,30 @@ def main(stack):
     add.add_argument("--repeat-type", choices=("chained", "fixed", "fixed+"), default="chained")
     add.add_argument("--no-auto-labels", action="store_true", help="skip judgment-based labeling for this task")
     add.add_argument("--labels", action="append", default=[], metavar="LABEL", help="judgment-selected project name or tag, repeatable")
-    add.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
     update = commands.add_parser("modify")
     update.add_argument("uuid", type=UUID)
-    update.add_argument("--title")
     update.add_argument("--expect-title")
-    update.add_argument("--add-tag", action="append", default=[], metavar="TAG", help="tag name to add (without '+'), repeatable")
-    update.add_argument("--remove-tag", action="append", default=[], metavar="TAG", help="tag name to remove (without '-'), repeatable")
-    update.add_argument("--clear-tags", action="store_true", help="remove all existing tags before applying any --add-tag")
     update.add_argument("--stop", action="store_true", help="clear start time on a started task")
     update.add_argument("--denotate", help="annotation text or unique substring to remove from the task")
-    for command in (add, update):
+    dup = commands.add_parser("duplicate")
+    dup.add_argument("--targets-json", required=True)
+    dup.add_argument("--clear-dependencies", action="store_true", help="do not copy or remap task dependencies")
+    for depend_cmd in (add, dup):
+        depend_cmd.add_argument("--depends", type=UUID, action="append", default=[], help="verified prerequisite UUID")
+    for bulk_cmd in (update, dup):
+        bulk_cmd.add_argument("--title")
+        bulk_cmd.add_argument("--replace-text")
+        bulk_cmd.add_argument("--with-text")
+        bulk_cmd.add_argument("--add-tag", action="append", default=[], metavar="TAG", help="tag name to add (without '+'), repeatable")
+        bulk_cmd.add_argument("--remove-tag", action="append", default=[], metavar="TAG", help="tag name to remove (without '-'), repeatable")
+        bulk_cmd.add_argument("--clear-tags", action="store_true", help="remove all existing tags before applying any --add-tag")
+    for command in (add, update, dup):
         for field in ("due", "wait", "scheduled"):
             command.add_argument(f"--{field}", help=DAY_HELP)
             command.add_argument(f"--{field}-time", type=time.fromisoformat)
         command.add_argument("--timezone", help="IANA time zone, required with date fields")
         command.add_argument("--project")
-        command.add_argument("--priority", help="Taskwarrior priority (H, M, L, or clear on modify)")
+        command.add_argument("--priority", help="Taskwarrior priority (H, M, L, or clear)")
         command.add_argument("--start", action="store_true")
         command.add_argument("--annotate", help="annotation text to add to the task")
     correction = commands.add_parser("change-recurrence-type")
@@ -539,13 +726,23 @@ def main(stack):
 
     expected = {}
     date_only = set()
-    if args.operation in ("add", "modify"):
+    dup_targets = None
+    with_text = ""
+    if args.operation == "duplicate":
+        dup_targets = _parse_duplicate_targets(args.targets_json)
+        if args.title is not None and len(dup_targets) > 1:
+            parser.error("--title is only supported when duplicating one task")
+        if args.clear_dependencies and args.depends:
+            parser.error("--clear-dependencies cannot be combined with --depends")
+    if args.operation in ("add", "modify", "duplicate"):
+        if args.operation in ("modify", "duplicate"):
+            with_text = _validate_replace_args(args.replace_text, args.with_text, args.title, parser=parser)
         if args.title is not None:
             args.title = validate_write_title(args.title)
             expected["description"] = args.title
         if args.project is not None:
             cleaned_project = args.project.strip()
-            if args.operation == "modify" and is_clear_value(cleaned_project, allow_empty=True):
+            if args.operation in ("modify", "duplicate") and is_clear_value(cleaned_project, allow_empty=True):
                 expected["project"] = ""
             else:
                 cleaned_project, project_error = validate_project_name(args.project)
@@ -554,7 +751,7 @@ def main(stack):
                 expected["project"] = cleaned_project
         if args.priority is not None:
             cleaned_priority = args.priority.strip()
-            if args.operation == "modify" and is_clear_value(cleaned_priority, allow_empty=True):
+            if args.operation in ("modify", "duplicate") and is_clear_value(cleaned_priority, allow_empty=True):
                 expected["priority"] = ""
             elif cleaned_priority.upper() in {"H", "M", "L"}:
                 expected["priority"] = cleaned_priority.upper()
@@ -565,17 +762,18 @@ def main(stack):
     has_tag_change = False
     annotate_note = None
     denotate_note = None
-    if args.operation in ("add", "modify") and args.annotate is not None:
+    if args.operation in ("add", "modify", "duplicate") and args.annotate is not None:
         annotate_note = args.annotate.strip()
         if not annotate_note:
             parser.error("--annotate requires non-empty text")
-    if args.operation == "modify":
+    if args.operation in ("modify", "duplicate"):
         add_tags, remove_tags, tag_error = validate_tag_updates(
             args.add_tag, args.remove_tag, args.clear_tags,
         )
         if tag_error:
             parser.error(tag_error)
         has_tag_change = bool(add_tags or remove_tags or args.clear_tags)
+    if args.operation == "modify":
         if args.denotate is not None:
             denotate_note = args.denotate.strip()
             if not denotate_note:
@@ -589,7 +787,7 @@ def main(stack):
     backdated_end = None
     if args.operation == "done" and args.date:
         zone, backdated_day, backdated_end = resolve_completion_date(args.date, args.timezone)
-    if args.operation in ("add", "modify"):
+    if args.operation in ("add", "modify", "duplicate"):
         date_fields = (
             ("due", args.due, args.due_time, time(23, 59, 59)),
             ("wait", args.wait, args.wait_time, time.min),
@@ -597,9 +795,11 @@ def main(stack):
         )
         if args.timezone:
             zone = ZoneInfo(args.timezone)
+        elif args.operation == "duplicate":
+            zone = configured_timezone("TASKSCOUT_TIMEZONE", "TZ")
         now = datetime.now(zone) if zone else None
         for field, day, clock, default in date_fields:
-            clear = args.operation == "modify" and day is not None and is_clear_value(day, allow_empty=True)
+            clear = args.operation in ("modify", "duplicate") and day is not None and is_clear_value(day, allow_empty=True)
             if clock is not None and (not day or clear):
                 parser.error(f"--{field}-time requires a non-clear --{field}")
             if clear:
@@ -613,14 +813,36 @@ def main(stack):
         if args.operation == "modify":
             if args.start and args.stop:
                 parser.error("--start cannot be combined with --stop")
-            if not expected and not args.start and not args.stop and not has_tag_change and not has_annotation_change:
+            if (
+                not expected and args.replace_text is None
+                and not args.start and not args.stop and not has_tag_change and not has_annotation_change
+            ):
                 parser.error("specify a field to change or --start/--stop")
-            if any(field in expected for field in ("due", "wait", "scheduled")) and not args.expect_title:
-                parser.error("--expect-title is required for timing corrections")
+            if (any(field in expected for field in ("due", "wait", "scheduled")) or args.replace_text is not None) and not args.expect_title:
+                parser.error("--expect-title is required for timing corrections or text replacement")
         elif args.depends:
             expected["depends"] = list(dict.fromkeys(map(str, args.depends)))
 
     cadence = {}
+    if args.operation == "duplicate":
+        _duplicate_tasks(
+            dup_targets,
+            title=args.title,
+            replace_text=args.replace_text,
+            with_text=with_text,
+            expected_overrides=expected,
+            add_tags=add_tags,
+            remove_tags=remove_tags,
+            clear_tags=args.clear_tags,
+            clear_dependencies=args.clear_dependencies,
+            extra_depends=expected.get("depends", ()),
+            start=args.start,
+            annotate_note=annotate_note,
+            zone=zone,
+            date_only=date_only,
+            explicit_due_time=args.due_time is not None,
+        )
+        return
     if args.operation == "add":
         interval = args.iter
         if args.repeat_days is not None:
@@ -649,6 +871,25 @@ def main(stack):
         if record(uuid)["status"] not in OPEN:
             raise ValueError(f"Prerequisite {uuid} is not open.")
 
+    if args.operation == "duplicate":
+        _duplicate_tasks(
+            dup_targets,
+            title=args.title,
+            replace_text=args.replace_text,
+            with_text=with_text,
+            expected_overrides=expected,
+            add_tags=add_tags,
+            remove_tags=remove_tags,
+            clear_tags=args.clear_tags,
+            clear_dependencies=args.clear_dependencies,
+            extra_depends=expected.get("depends", ()),
+            start=args.start,
+            annotate_note=annotate_note,
+            zone=zone,
+            date_only=date_only,
+            explicit_due_time=args.due_time is not None,
+        )
+        return
     if args.operation == "add":
         if args.labels and args.no_auto_labels:
             raise ValueError("Choose labels or disable automatic labeling.")
@@ -763,6 +1004,8 @@ def main(stack):
         before = record(task_uuid)
         if getattr(args, "expect_title", None) is not None and before["description"] != args.expect_title.strip():
             raise ValueError("Title does not match the supplied UUID.")
+        if args.operation == "modify" and args.replace_text is not None:
+            expected["description"] = _replace_title_text(before["description"], args.replace_text, with_text)
         if args.operation == "modify" and args.expect_title is not None:
             if any(field in expected for field in ("due", "wait", "scheduled")) and (
                     before["status"] == "iterative" or before.get("parent") or before.get("recur")):
@@ -1009,6 +1252,25 @@ def main(stack):
         or (getattr(args, "stop", False) and row.get("start"))
     ):
         raise ValueError(f"Could not verify the requested state of {task_uuid}.")
+    if args.operation == "duplicate":
+        _duplicate_tasks(
+            dup_targets,
+            title=args.title,
+            replace_text=args.replace_text,
+            with_text=with_text,
+            expected_overrides=expected,
+            add_tags=add_tags,
+            remove_tags=remove_tags,
+            clear_tags=args.clear_tags,
+            clear_dependencies=args.clear_dependencies,
+            extra_depends=expected.get("depends", ()),
+            start=args.start,
+            annotate_note=annotate_note,
+            zone=zone,
+            date_only=date_only,
+            explicit_due_time=args.due_time is not None,
+        )
+        return
     if args.operation == "add":
         row["created"] = True
         label_suggestion = _label_correction_suggestion(
