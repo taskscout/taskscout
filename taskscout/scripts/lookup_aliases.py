@@ -276,9 +276,14 @@ def alias_key(tokens, aliases):
 def edit_glossary():
     """Lock, read, and atomically update the private glossary when modified."""
     path = glossary_path()
+    if path.is_symlink():
+        raise ValueError("Refusing to follow a symlinked private glossary.")
+    lock_path = path.with_suffix(".lock")
+    if lock_path.is_symlink():
+        raise ValueError("Refusing to follow a symlinked private glossary lock.")
     path.parent.mkdir(parents=True, exist_ok=True)
     # Share the inventory hook's lock so refreshes and updates preserve both.
-    with path.with_suffix(".lock").open("a") as lock:
+    with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         glossary = read_glossary(path)
         before = json.dumps(glossary, ensure_ascii=False, indent=2, sort_keys=True)

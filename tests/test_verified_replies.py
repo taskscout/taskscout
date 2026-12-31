@@ -110,7 +110,7 @@ class VerifiedReplyTests(unittest.TestCase):
         for bad_path in (
             "", "http://example.com/v1", "//evil.com/v1", "/v1/../secret",
             "/v1\\secret", "/v1/chat\nHost: evil", "/v1/chat#frag",
-            "/v1/%2e%2e/secret", "/v1/%252e%252e/secret", "/v1/chat%5csecret",
+            "/v1/%2e%2e/secret", "/v1/%252e%252e/secret", "/v1/%25252e%25252e/secret", "/v1/chat%5csecret",
             "/v1/chat?q=a%0d%0ab",
         ):
             self.assertFalse(is_valid_proxy_path(bad_path))
@@ -121,7 +121,10 @@ class VerifiedReplyTests(unittest.TestCase):
                 parse_content_length(bad_length)
         for good_host in ("127.0.0.1", "127.0.0.1:1236", "localhost:1236", "[::1]:1236"):
             self.assertTrue(is_valid_loopback_host_header(good_host))
-        for bad_host in ("", "evil.example:1236", "127.0.0.1/evil", "user@127.0.0.1:1236", "127.0.0.1:99999"):
+        for bad_host in (
+            "", "evil.example:1236", "127.0.0.1/evil", "user@127.0.0.1:1236", "127.0.0.1:99999",
+            "127.0.0.1:", "localhost:", "[::1]:",
+        ):
             self.assertFalse(is_valid_loopback_host_header(bad_host))
         for good_origin in ("http://127.0.0.1:1236", "http://localhost:3000", "http://[::1]:8080"):
             self.assertTrue(is_valid_loopback_origin(good_origin))
@@ -138,6 +141,7 @@ class VerifiedReplyTests(unittest.TestCase):
         def run_handler(raw_headers, body_bytes, *, request_version="HTTP/1.0"):
             errors = []
             handler = Handler.__new__(Handler)
+            self.assertEqual(handler.timeout, 30)
             handler.command = "POST"
             handler.path = "/v1/chat/completions"
             handler.request_version = request_version

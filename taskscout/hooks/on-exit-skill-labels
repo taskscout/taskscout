@@ -29,7 +29,10 @@ def refresh(path, context):
     for argument, variable in (("rc", "TASKRC"), ("data", "TASKDATA")):
         if context.get(argument):
             env[variable] = context[argument]
-    with path.with_suffix(".lock").open("a") as lock:
+    lock_path = path.with_suffix(".lock")
+    if lock_path.is_symlink():
+        raise ValueError("Refusing to follow a symlinked label inventory lock.")
+    with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         raw = subprocess.check_output(
             ["task", "rc.hooks=off", "rc.context=none", "rc.json.array=on", "export"],
@@ -42,6 +45,8 @@ def refresh(path, context):
         }
         previous = path.read_text()
         data = json.loads(previous)
+        if not isinstance(data, dict):
+            raise ValueError("The private TaskScout label inventory must contain a JSON object.")
         discovered = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         for group, names in observed.items():
             labels = data.setdefault(group, {})
@@ -82,7 +87,7 @@ def main():
     if not default_path.exists() and legacy_path.is_file():
         default_path = legacy_path
     path = Path(configured_path or default_path).expanduser()
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         if manual:
             print("Create the private label metadata file before refreshing.", file=sys.stderr)
             return 1

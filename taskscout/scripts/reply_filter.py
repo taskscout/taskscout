@@ -186,7 +186,7 @@ def _single_header(headers, name):
 
 def is_valid_loopback_host_header(value):
     """Return whether a Host header targets a loopback host with an optional valid port."""
-    if not value or _has_control_chars(value) or any(ch.isspace() for ch in value):
+    if not value or value.endswith(":") or _has_control_chars(value) or any(ch.isspace() for ch in value):
         return False
     try:
         parsed = urlsplit(f"http://{value}")
@@ -239,6 +239,8 @@ def parse_content_length(value):
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30
+
     def log_message(self, *_):
         pass
 

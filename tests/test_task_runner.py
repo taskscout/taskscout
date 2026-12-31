@@ -66,6 +66,10 @@ class TaskRunnerTests(unittest.TestCase):
             ("11111111-1111-4111-8111-111111111111", "modify", "description:execute"),
             ("11111111-1111-4111-8111-111111111111", "modify", "status:pending", "end:"),
             ("11111111-1111-4111-8111-111111111111", "modify", "end:20260101T000000Z"),
+            ("11111111-1111-4111-8111-111111111111", "modify", "due:", "priority:", "project:"),
+            ("11111111-1111-4111-8111-111111111111", "modify", "depends:-22222222-2222-4222-8222-222222222222"),
+            ("add", "due:20260101T000000Z", "priority:H", "project:home.work", "iter:P1W", "iter_type:chained",
+             "depends:11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222", "--", "Title"),
         ):
             with self.subTest(report_args=report_args):
                 self.assertEqual(validate_task_args(report_args), report_args)
@@ -132,6 +136,15 @@ class TaskRunnerTests(unittest.TestCase):
             (uid, "modify", "stat:deleted"),
             (uid, "modify", "u:" + uid2),
             (uid, "modify", "project.is:home"),
+            (uid, "modify", "depends:1"),
+            (uid, "modify", "depends:"),
+            (uid, "modify", "priority:urgent"),
+            (uid, "modify", "iter_type:other"),
+            (uid, "modify", "iter:every week"),
+            (uid, "modify", "project:bad name"),
+            (uid, "modify", "due:today"),
+            (uid, "annotate", "--", "   "),
+            (uid, "annotate", "--", "one", "two"),
             ("add", "des:Title", "--", "Title"),
             ("add", "stat:completed", "--", "Title"),
             ("add", "project.is:home", "--", "Title"),
@@ -140,6 +153,13 @@ class TaskRunnerTests(unittest.TestCase):
             ("add", "status:completed", "--", "Title"),
             ("add", "end:20260101T000000Z", "--", "Title"),
             ("add", "uuid.is:" + uid, "--", "Title"),
+            ("add", "due:", "--", "Title"),
+            ("add", "priority:", "--", "Title"),
+            ("add", "project:", "--", "Title"),
+            ("add", "depends:1", "--", "Title"),
+            ("add", "depends:-" + uid, "--", "Title"),
+            ("add", "--", "   "),
+            ("add", "--", "Title", "extra"),
             (uid, "annotate"),
             (uid, "annotate", "+PENDING", "--", "note"),
             (uid, "annotate", "--"),
@@ -226,6 +246,10 @@ class TaskRunnerTests(unittest.TestCase):
                 "not-json",
                 '[{"description":"Bad\\u001btitle"}]',
                 '[{"annotations":[{"description":"ok\\nline2","entry":"bad\\r"}]}]',
+                '[{"rc.hooks":"off","description":"Task"}]',
+                '[{"hook":"evil","description":"Task"}]',
+                '[{"uuid":"not-a-uuid","description":"Task"}]',
+                '[{"status":"recurring","description":"Task"}]',
             ):
                 with self.subTest(bad_import=bad_import):
                     with self.assertRaisesRegex(ValueError, "Disallowed Taskwarrior import payload"):
@@ -280,7 +304,8 @@ class TaskRunnerTests(unittest.TestCase):
         for bad_path in (
             "tasks", "//evil.com/tasks", "/tasks#frag", "/tasks/../admin",
             "/tasks\\admin", "/tasks\nHost: evil", "/tasks/%2e%2e/admin",
-            "/tasks/%252e%252e/admin", "/tasks/..%2fadmin", "/tasks%5cadmin",
+            "/tasks/%252e%252e/admin", "/tasks/%25252e%25252e/admin",
+            "/tasks/..%2fadmin", "/tasks%5cadmin", "/tasks/%25255cadmin",
             "/tasks?q=a%0d%0ab", "/tasks?q=a%9bb", "/tasks/a\x9bb",
         ):
             with self.subTest(bad_path=bad_path):
@@ -294,6 +319,42 @@ class TaskRunnerTests(unittest.TestCase):
             read_bounded_body(BytesIO(b"abcd"), limit=3)
         req = urllib.request.Request("https://app.wingtask.com/api/v1/tasks", headers={"Authorization": "Bearer secret"})
         self.assertIsNone(_NoRedirectHandler().redirect_request(req, None, 302, "Found", {}, "https://evil.example/"))
+
+    def test_glossary_and_skill_labels_reject_symlinks(self):
+        import importlib.machinery
+        import importlib.util
+        from io import StringIO
+        from lookup_aliases import edit_glossary
+
+        hook_path = ROOT / "taskscout" / "hooks" / "on-exit-skill-labels"
+        loader = importlib.machinery.SourceFileLoader("on_exit_skill_labels", str(hook_path))
+        spec = importlib.util.spec_from_loader("on_exit_skill_labels", loader)
+        hook_mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(hook_mod)
+
+        with TemporaryDirectory(prefix="taskscout-symlink-test-") as directory:
+            root = Path(directory)
+            target = root / "target.json"
+            target.write_text('{"projects":{},"tags":{}}\n', encoding="utf-8")
+            link = root / "labels.json"
+            link.symlink_to(target)
+            with patch.dict(os.environ, {"TASKSCOUT_LABELS": str(link)}):
+                with self.assertRaisesRegex(ValueError, "symlinked"):
+                    with edit_glossary():
+                        pass
+                with patch.object(sys, "argv", ["on-exit-skill-labels", "--refresh"]), \
+                     patch("sys.stderr", new_callable=StringIO):
+                    self.assertEqual(hook_mod.main(), 1)
+            real = root / "real.json"
+            real.write_text('{"projects":{},"tags":{}}\n', encoding="utf-8")
+            lock_link = root / "real.lock"
+            lock_link.symlink_to(target)
+            with patch.dict(os.environ, {"TASKSCOUT_LABELS": str(real)}):
+                with self.assertRaisesRegex(ValueError, "symlinked"):
+                    with edit_glossary():
+                        pass
+                with self.assertRaisesRegex(ValueError, "symlinked"):
+                    hook_mod.refresh(real, {})
 
     def test_end_to_end_temp_taskwarrior(self):
         with TemporaryDirectory(prefix="taskscout-runner-test-") as directory:

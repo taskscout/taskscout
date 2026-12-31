@@ -39,7 +39,7 @@ def validate_relative_http_path(path, *, prefix_label="/api/v1"):
         raise ValueError("API path cannot contain encoded control characters.")
     path_only = path.split("?", 1)[0]
     candidate = path_only
-    for _ in range(3):
+    for _ in range(4):
         if "\\" in candidate or any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in candidate):
             raise ValueError("API path cannot contain encoded backslashes or control characters.")
         if ".." in candidate.split("/"):
@@ -48,6 +48,11 @@ def validate_relative_http_path(path, *, prefix_label="/api/v1"):
         if decoded == candidate:
             break
         candidate = decoded
+    else:
+        if "\\" in candidate or any(ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in candidate):
+            raise ValueError("API path cannot contain encoded backslashes or control characters.")
+        if ".." in candidate.split("/"):
+            raise ValueError("API path cannot contain '..' traversal segments.")
     return path
 
 

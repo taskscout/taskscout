@@ -46,9 +46,12 @@ ALLOWED_RC_OVERRIDES = frozenset({
 _RC_TOKEN = re.compile(r"^rc(?:$|[.:=])", re.IGNORECASE)
 _TAG_TOKEN = re.compile(r"^[+-][\w][\w.-]*$")
 _FIELD_TOKEN = re.compile(r"^[a-zA-Z][\w.-]*:[^\r\n]*$")
-_END_MODIFIER_TOKEN = re.compile(r"^end:(?:[0-9]{8}T[0-9]{6}Z)?$", re.IGNORECASE)
+_TIMESTAMP_TOKEN = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+_PROJECT_VALUE = re.compile(r"^[\w][\w.-]*$")
 _LIMIT_TOKEN = re.compile(r"^limit:[0-9]+$")
 _UUID_TOKEN = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE)
+_IMPORT_KEY = re.compile(r"^[a-zA-Z_][\w.-]*$")
+_IMPORT_STATUSES = frozenset({"pending", "waiting", "completed", "deleted", "iterative"})
 _FILTER_TOKENS = frozenset({"(", ")", "( +PENDING or +WAITING )"})
 _BOOLEAN_OPERATORS = frozenset({"and", "or", "xor"})
 
@@ -72,6 +75,39 @@ def _is_uuid_token(token):
         _UUID_TOKEN.fullmatch(token)
         or (token[:5].casefold() == "uuid:" and _UUID_TOKEN.fullmatch(token[5:]))
     )
+
+
+def _is_valid_modifier_token(token, command, allowed_fields):
+    """Validate a Taskwarrior add/modify modifier field name and value."""
+    if _TAG_TOKEN.fullmatch(token):
+        return True
+    if not _FIELD_TOKEN.fullmatch(token):
+        return False
+    field_name, _, value = token.partition(":")
+    field = field_name.casefold()
+    if field not in allowed_fields:
+        return False
+    if field == "description":
+        return bool(value.strip())
+    if field == "status":
+        return value.casefold() == "pending"
+    if field in {"end", "due", "scheduled", "wait"}:
+        return (command == "modify" and value == "") or bool(_TIMESTAMP_TOKEN.fullmatch(value))
+    if field == "priority":
+        return value in {"H", "M", "L"} or (command == "modify" and value == "")
+    if field == "project":
+        return (command == "modify" and value == "") or bool(_PROJECT_VALUE.fullmatch(value))
+    if field == "iter_type":
+        return value in {"chained", "fixed", "fixed+"}
+    if field == "iter":
+        return bool(value.strip()) and not any(ch.isspace() for ch in value)
+    if field == "depends":
+        if not value:
+            return False
+        if command == "modify" and value.startswith("-"):
+            return bool(_UUID_TOKEN.fullmatch(value[1:]))
+        return all(_UUID_TOKEN.fullmatch(part) for part in value.split(","))
+    return False
 
 
 def _validate_task_args_with_command(args):
@@ -151,24 +187,16 @@ def _validate_task_args_with_command(args):
         if post_tokens:
             raise ValueError(f"Disallowed Taskwarrior command: unexpected argument after {command!r}.")
     elif command in {"annotate", "denotate"}:
-        if post_tokens or not has_terminator or not tail_tokens:
+        if post_tokens or not has_terminator or len(tail_tokens) != 1 or not tail_tokens[0].strip():
             raise ValueError(f"Disallowed Taskwarrior command: {command!r} requires '--' and text.")
     elif command in MODIFIER_COMMANDS:
-        if command == "add" and (not has_terminator or not tail_tokens):
+        if command == "add" and (not has_terminator or len(tail_tokens) != 1 or not tail_tokens[0].strip()):
             raise ValueError("Disallowed Taskwarrior command: 'add' requires '--' and a title.")
         if command == "modify" and not post_tokens:
             raise ValueError("Disallowed Taskwarrior command: 'modify' requires at least one modification.")
         allowed_fields = ALLOWED_ADD_MODIFIER_FIELDS if command == "add" else ALLOWED_MODIFY_MODIFIER_FIELDS
         for token in post_tokens:
-            field_name = token.partition(":")[0].casefold()
-            allowed_field = (
-                _FIELD_TOKEN.fullmatch(token)
-                and field_name in allowed_fields
-                and (field_name != "description" or bool(token.partition(":")[2].strip()))
-                and (field_name != "status" or token.casefold() == "status:pending")
-                and (field_name != "end" or _END_MODIFIER_TOKEN.fullmatch(token))
-            )
-            if not (_TAG_TOKEN.fullmatch(token) or allowed_field):
+            if not _is_valid_modifier_token(token, command, allowed_fields):
                 raise ValueError(f"Disallowed Taskwarrior command: invalid modifier {token!r} for {command!r}.")
     return command, tuple(args)
 
@@ -188,13 +216,26 @@ def _validate_import_value(value, *, allow_newline=False):
 
 
 def _validate_import_payload(input_data):
-    """Validate that Taskwarrior import stdin is a JSON array of task dicts without control chars."""
+    """Validate that Taskwarrior import stdin is a JSON array of safe task dicts."""
     try:
         rows = json.loads(input_data)
     except (TypeError, ValueError) as error:
         raise ValueError("Disallowed Taskwarrior import payload: invalid JSON.") from error
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Disallowed Taskwarrior import payload: expected a JSON array of task objects.")
+    for row in rows:
+        for key in row:
+            if (
+                not isinstance(key, str)
+                or not _IMPORT_KEY.fullmatch(key)
+                or _RC_TOKEN.match(key)
+                or key.casefold() in {"hook", "hooks"}
+            ):
+                raise ValueError("Disallowed Taskwarrior import payload: invalid field.")
+        if "uuid" in row and (not isinstance(row["uuid"], str) or not _UUID_TOKEN.fullmatch(row["uuid"])):
+            raise ValueError("Disallowed Taskwarrior import payload: invalid UUID.")
+        if "status" in row and row["status"] not in _IMPORT_STATUSES:
+            raise ValueError("Disallowed Taskwarrior import payload: invalid status.")
     _validate_import_value(rows)
 
 
