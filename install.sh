@@ -110,7 +110,7 @@ load_preferences() {
 }
 
 ask_local_transport() {
-  local default="" answer
+  local default=1 answer
   case "$access_choice" in
     local) default=1 ;;
     agent) default=2 ;;
@@ -121,11 +121,7 @@ ask_local_transport() {
   printf '  2. Remote AI client paired with this computer (e.g. OpenCode Mobile on a phone)\n' >&3
   printf '  3. Local HTTP listener (127.0.0.1 only; for web/mobile ChatGPT or claude.ai behind your own HTTPS bridge)\n' >&3
   while true; do
-    if [ -n "$default" ]; then
-      printf 'Choose [1-3, default %s]: ' "$default" >&3
-    else
-      printf 'Choose [1-3]: ' >&3
-    fi
+    printf 'Choose [1-3, default %s]: ' "$default" >&3
     read -r answer <&3 || return 1
     case "${answer:-$default}" in
       1) access_choice=local; return 0 ;;
