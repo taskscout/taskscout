@@ -69,10 +69,7 @@ jobs:
     steps:
       - name: Install dependencies
         shell: sh
-        run: |
-          ${{ matrix.install_deps }}
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: ${{ matrix.install_deps }}
       - uses: actions/checkout@v6
       - name: Check installer syntax
         run: bash -n install.sh
@@ -92,7 +89,5 @@ jobs:
           prepare: |
             pkg install -y bash git python3 curl
           run: |
-            curl -LsSf https://astral.sh/uv/install.sh | sh
-            export PATH="$HOME/.local/bin:$PATH"
             bash -n install.sh
             python3 tests/run_tests.py --pattern test_install_components.py --record /tmp/install-tests.json

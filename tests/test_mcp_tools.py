@@ -4342,4 +4342,38 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             self.assertEqual(invalid["status"], "error")
             self.assertIn("open-task queries", invalid["message"])
 
+    def test_mcp_server_transport_cli_validation(self):
+        import shutil
+        import subprocess
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        script = str(root / "taskscout" / "scripts" / "taskscout_mcp.py")
+        check_code = (
+            "import importlib.util, sys; "
+            f"sys.path.insert(0, {str(root / 'taskscout' / 'scripts')!r}); "
+            f"spec = importlib.util.spec_from_file_location('taskscout_mcp', {script!r}); "
+            "mod = importlib.util.module_from_spec(spec); "
+            "spec.loader.exec_module(mod); "
+            "assert mod._parse_args([]).transport == 'stdio'; "
+            "a = mod._parse_args(['--transport', 'streamable-http', '--port', '9000']); "
+            "assert a.host == '127.0.0.1' and a.port == 9000; "
+            "assert mod._is_loopback_host('localhost'); "
+            "assert mod._is_loopback_host('::1'); "
+            "assert not mod._is_loopback_host('0.0.0.0'); "
+            "assert not mod._is_loopback_host('192.168.1.5'); "
+        )
+        uv = shutil.which("uv")
+        if not uv:
+            self.skipTest("uv is required to import mcp SDK")
+        subprocess.run([uv, "run", "--no-project", "--with", "mcp==1.30.0", "python", "-c", check_code],
+                       check=True, capture_output=True, text=True)
+        bad_host = subprocess.run(
+            [uv, "run", "--no-project", "--with", "mcp==1.30.0", "python", script,
+             "--transport", "streamable-http", "--host", "0.0.0.0"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(bad_host.returncode, 0)
+        self.assertIn("loopback", bad_host.stderr)
+
 
