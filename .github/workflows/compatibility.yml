@@ -38,6 +38,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
       - name: Check installer syntax
         run: bash -n install.sh
       - name: Run installer tests
