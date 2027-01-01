@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,30 +19,88 @@ from configure_opencode import (
 )
 
 
+def _opencode_match(target, pattern):
+    c = target.replace("\\", "/")
+    p = re.sub(r"[.+^${}()|\[\]\\]", lambda m: "\\" + m.group(0), pattern.replace("\\", "/"))
+    p = p.replace("*", ".*").replace("?", ".")
+    if p.endswith(" .*"):
+        p = p[:-3] + "( .*)?"
+    return bool(re.match(f"^{p}$", c, flags=re.S))
+
+
+def _eval_opencode_perms(rules, action, resource):
+    effect = "ask"
+    for rule in rules:
+        if (rule["action"] == "*" or _opencode_match(action, rule["action"])) and _opencode_match(resource, rule["resource"]):
+            effect = rule["effect"]
+    return effect
+
+
 class FocusedAgentTests(unittest.TestCase):
     def test_agent_is_focused_and_preserves_tool_restrictions(self):
         script = SCRIPTS / "taskscout_mcp.py"
-        default_perms = taskscout_agent(script)["permissions"]
+        home = "/Users/example"
+        default_perms = taskscout_agent(script, home=home, darwin=True)["permissions"]
+        linux_perms = taskscout_agent(script, home=home, darwin=False)["permissions"]
+        self.assertEqual(len(linux_perms), 10)
+        self.assertEqual(len(default_perms), 13)
         self.assertEqual(default_perms[0], {"action": "*", "resource": "*", "effect": "deny"})
         self.assertIn({"action": "taskscout_*", "resource": "*", "effect": "allow"}, default_perms)
-        self.assertFalse(any(r.get("effect") == "ask" for r in default_perms))
+        for action in ("webfetch", "websearch", "notify_phone"):
+            self.assertIn({"action": action, "resource": "*", "effect": "allow"}, default_perms)
+        self.assertFalse(any(
+            r["action"] in {"read", "external_directory"} and r.get("effect") == "allow"
+            for r in default_perms
+        ))
+        for blocked in ("shell", "edit", "question", "subagent", "glob", "grep", "todowrite"):
+            self.assertEqual(_eval_opencode_perms(default_perms, blocked, "*"), "deny")
+        self.assertFalse(any(
+            r["action"].startswith("taskscout") and r.get("effect") == "ask"
+            for r in default_perms
+        ))
+        for action, resource, expected in (
+            ("external_directory", f"{home}/.local/share/taskscout/mcp/references/*", "deny"),
+            ("read", f"{home}/.local/share/taskscout/mcp/references/opencode-agent.md", "deny"),
+            ("external_directory", f"{home}/Documents/*", "ask"),
+            ("read", f"{home}/Documents/notes.md", "ask"),
+            ("read", "Documents/notes.md", "ask"),
+            ("read", ".env", "deny"),
+            ("read", "Documents/.env", "deny"),
+            ("read", ".ssh/id_rsa", "deny"),
+            ("external_directory", f"{home}/.ssh/*", "deny"),
+            ("read", f"{home}/.ssh/id_rsa", "deny"),
+            ("external_directory", f"{home}/Documents/.obsidian/*", "deny"),
+            ("read", f"{home}/Documents/.obsidian/workspace.json", "deny"),
+            ("external_directory", f"{home}/Library/Keychains/*", "deny"),
+            ("read", f"{home}/Library/Keychains/login.keychain-db", "deny"),
+            ("read", "Library/Keychains/login.keychain-db", "deny"),
+            ("external_directory", "/etc/*", "deny"),
+        ):
+            self.assertEqual(
+                _eval_opencode_perms(default_perms, action, resource), expected,
+                msg=f"{action} on {resource}",
+            )
+        self.assertEqual(_eval_opencode_perms(linux_perms, "external_directory", f"{home}/Library/*"), "ask")
+        self.assertEqual(_eval_opencode_perms(linux_perms, "external_directory", f"{home}/.config/*"), "deny")
 
         rules = [
             {"action": "taskscout_complete", "resource": "*", "effect": "deny"},
             {"action": "*settings", "resource": "*", "effect": "deny"},
             {"action": "shell", "resource": "*", "effect": "allow"},
+            {"action": "webfetch", "resource": "*internal*", "effect": "deny"},
         ]
-        agent = taskscout_agent(script, rules)
+        agent = taskscout_agent(script, rules, home=home, darwin=True)
         self.assertEqual(agent["mode"], "primary")
-        self.assertIn("{file:", agent["system"])
-        self.assertIn("opencode-agent.md", agent["system"])
+        self.assertEqual(agent["system"], "{file:" + str(script.resolve().parent.parent / "references" / "opencode-agent.md") + "}")
         perms = agent["permissions"]
         self.assertEqual(perms[0], {"action": "*", "resource": "*", "effect": "deny"})
         self.assertIn({"action": "taskscout_*", "resource": "*", "effect": "allow"}, perms)
         self.assertIn(rules[0], perms)
-        self.assertEqual(perms[-1], {"action": "taskscout_settings", "resource": "*", "effect": "deny"})
+        self.assertIn(rules[3], perms)
+        self.assertIn({"action": "taskscout_settings", "resource": "*", "effect": "deny"}, perms)
         self.assertNotIn(rules[2], perms)
-        self.assertTrue(all(r["resource"] != "*" for r in perms if r["action"] == "read"))
+        self.assertEqual(_eval_opencode_perms(perms, "webfetch", "https://internal.corp/doc"), "deny")
+        self.assertEqual(_eval_opencode_perms(perms, "webfetch", "https://example.com/doc"), "allow")
 
     def test_registration_preserves_existing_agent_and_comments(self):
         source = '{\n  // keep this comment\n  "model": "local/model",\n}\n'
@@ -104,7 +163,10 @@ class FocusedAgentTests(unittest.TestCase):
             self.assertEqual(data["mcp"]["servers"]["taskscout-2"]["type"], "local")
             agent_perms = data["agents"]["task-3"]["permissions"]
             self.assertIn({"action": "taskscout-2_*", "resource": "*", "effect": "allow"}, agent_perms)
-            self.assertFalse(any(r.get("effect") == "ask" for r in agent_perms))
+            self.assertFalse(any(
+                r["action"].startswith("taskscout") and r.get("effect") == "ask"
+                for r in agent_perms
+            ))
             self.assertNotIn("permissions", data)
             # Re-running is idempotent and does not allocate another suffix.
             before = config.read_text()

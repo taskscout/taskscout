@@ -304,17 +304,37 @@ def taskscout_tool_names(script, server_name="taskscout"):
     return sorted(result)
 
 
-def taskscout_agent(script, global_rules=(), server_name="taskscout"):
+def taskscout_agent(script, global_rules=(), server_name="taskscout", home=None, darwin=None):
     """Build the focused agent while retaining applicable user tool restrictions."""
-    directory = Path(script).resolve().parent.parent
-    reference = directory / "references"
+    reference = Path(script).resolve().parent.parent / "references"
+    raw_home = Path(home) if home is not None else Path.home()
+    homes = list(dict.fromkeys((str(raw_home), str(raw_home.resolve()))))
+    is_darwin = (sys.platform == "darwin") if darwin is None else darwin
     prefix = f"{server_name}_"
+    aux_actions = {"webfetch", "websearch", "notify_phone"}
     permissions = [
         {"action": "*", "resource": "*", "effect": "deny"},
         {"action": f"{prefix}*", "resource": "*", "effect": "allow"},
-        {"action": "read", "resource": str(reference / "**"), "effect": "allow"},
-        {"action": "external_directory", "resource": str(directory), "effect": "allow"},
-        {"action": "external_directory", "resource": str(directory / "**"), "effect": "allow"},
+        {"action": "webfetch", "resource": "*", "effect": "allow"},
+        {"action": "websearch", "resource": "*", "effect": "allow"},
+        {"action": "notify_phone", "resource": "*", "effect": "allow"},
+        *(
+            {"action": "external_directory", "resource": f"{h}/*", "effect": "ask"}
+            for h in homes
+        ),
+        *(
+            {"action": "external_directory", "resource": f"{h}/Library/*", "effect": "deny"}
+            for h in (homes if is_darwin else ())
+        ),
+        {"action": "external_directory", "resource": "*/.*", "effect": "deny"},
+        {"action": "read", "resource": "*", "effect": "ask"},
+        *(
+            [{"action": "read", "resource": "Library/*", "effect": "deny"}]
+            + [{"action": "read", "resource": f"{h}/Library/*", "effect": "deny"} for h in homes]
+            if is_darwin else []
+        ),
+        {"action": "read", "resource": ".*", "effect": "deny"},
+        {"action": "read", "resource": "*/.*", "effect": "deny"},
     ]
     names = taskscout_tool_names(script, server_name)
     for rule in global_rules:
@@ -325,13 +345,15 @@ def taskscout_agent(script, global_rules=(), server_name="taskscout"):
             permissions.append({**rule, "action": f"{prefix}*"})
         elif action.startswith(prefix):
             permissions.append(rule.copy())
+        elif action in aux_actions and rule.get("effect") in {"deny", "ask"}:
+            permissions.append(rule.copy())
         else:
             matched = [name for name in names if fnmatchcase(name, action)]
             permissions.extend({**rule, "action": name} for name in matched)
     return {
         "description": "Manage personal tasks, reminders, agendas and projects with TaskScout.",
         "mode": "primary",
-        "system": "{file:" + str(reference / "opencode-agent.md") + "}\nInstalled TaskScout directory: " + str(directory),
+        "system": "{file:" + str(reference / "opencode-agent.md") + "}",
         "permissions": permissions,
     }
 

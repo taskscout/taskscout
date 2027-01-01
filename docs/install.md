@@ -117,7 +117,7 @@ uv run --no-project --with mcp==1.30.0 python "$HOME/.local/share/taskscout/mcp/
 
 If you use `XDG_DATA_HOME`, substitute that directory for `$HOME/.local/share`.
 
-In OpenCode 2, TaskScout tools work in existing agents such as Build. If you prefer a focused primary agent, pass `--install-agent` (or answer yes when prompted interactively) to optionally register the **task** agent (in the terminal, `opencode run --agent task "What's on my agenda today?"`). If `task` is already taken by another agent, the installer automatically falls back to `task-2`, `task-3`, and so on. Similarly, if the MCP server key `taskscout` is already taken, it falls back to `taskscout-2`, `taskscout-3`, and so on. The optional focused agent loads compact instructions and reads detailed references on demand. Use `--no-agent` to keep it skipped in unattended runs.
+In OpenCode 2, TaskScout tools work in existing agents such as Build. If you prefer a focused primary agent, pass `--install-agent` (or answer yes when prompted interactively) to optionally register the **task** agent (in the terminal, `opencode run --agent task "What's on my agenda today?"`). If `task` is already taken by another agent, the installer automatically falls back to `task-2`, `task-3`, and so on. Similarly, if the MCP server key `taskscout` is already taken, it falls back to `taskscout-2`, `taskscout-3`, and so on. The optional focused agent loads compact instructions and a focused tool set. Use `--no-agent` to keep it skipped in unattended runs.
 
 Using OpenCode with LM Studio? See [Models and tools](models-and-tools.md#running-taskscout-locally) for setup and reply troubleshooting.
 
