@@ -183,7 +183,8 @@ def confirmation(action, title, timing, *, date_only=(), labels=(), today=None):
 def display_local_datetime(local):
     if local.time() == time.min:
         return local.date().isoformat()
-    return local.replace(tzinfo=None).isoformat(timespec="seconds" if local.second else "minutes")
+    clock = local.time().isoformat(timespec="seconds" if local.second else "minutes")
+    return f"{local.date().isoformat()} at {clock}"
 
 
 def display_timestamp(value, zone):

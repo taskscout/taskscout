@@ -70,11 +70,11 @@ class EvaluationTests(unittest.TestCase):
         zone = ZoneInfo("America/Boise")
         task = {"due": "20261222T065959Z", "wait": "20261221T070000Z", "iter": "FREQ=DAILY;UNTIL=20261225T065959Z"}
         displayed = display_task_dates({"tasks": [task]}, zone)["tasks"][0]
-        self.assertEqual(displayed["due"], "2026-12-21T23:59:59")
+        self.assertEqual(displayed["due"], "2026-12-21 at 23:59:59")
         self.assertEqual(displayed["wait"], "2026-12-21")
         self.assertEqual(displayed["iter"], task["iter"])
-        self.assertEqual(display_iteration_rule(task["iter"], zone), "FREQ=DAILY;UNTIL=2026-12-24T23:59:59")
-        self.assertEqual(display_task_dates({"due": "20261221T160000Z"}, zone)["due"], "2026-12-21T09:00")
+        self.assertEqual(display_iteration_rule(task["iter"], zone), "FREQ=DAILY;UNTIL=2026-12-24 at 23:59:59")
+        self.assertEqual(display_task_dates({"due": "20261221T160000Z"}, zone)["due"], "2026-12-21 at 09:00")
         self.assertEqual(display_task_dates({"due": "2026-12-21T00:00:00-07:00"}, zone)["due"], "2026-12-21")
         self.assertEqual(display_timestamp("00:00:00", zone), "00:00")
         self.assertEqual(display_timestamp("00:00:01", zone), "00:00:01")
@@ -1379,13 +1379,13 @@ class ReportTests(unittest.TestCase):
             ["rc.context=none", "(", "+PENDING", "or", "+WAITING", ")", "(", "iter.any:", "or", "recur.any:", ")"],
         )
         expected_reply = "\n".join([
-            "- Water Christmas tree — project: `home` · repeats: chained `FREQ=DAILY;UNTIL=2027-01-03T23:59:59` · due: 2026-12-27",
+            "- Water Christmas tree — project: `home` · repeats: chained `FREQ=DAILY;UNTIL=2027-01-03 at 23:59:59` · due: 2026-12-27",
             "- Pay rent — repeats: `1mo` · due: 2026-12-31",
         ])
         self.assertEqual(rendered_default["reply_to_user"], expected_reply)
         self.assertEqual(rendered_compact["reply_to_user"], expected_reply)
         self.assertNotIn("iter", rendered_compact["tasks"][0])
-        self.assertEqual(rendered_full["tasks"][0]["iter"], "FREQ=DAILY;UNTIL=2027-01-03T23:59:59")
+        self.assertEqual(rendered_full["tasks"][0]["iter"], "FREQ=DAILY;UNTIL=2027-01-03 at 23:59:59")
         self.assertEqual(rendered_full["tasks"][1]["recur"], "1mo")
 
     def test_compact_reports_preserve_metadata_and_scheduled_dates_in_markdown(self):

@@ -1341,8 +1341,8 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(proj["meaning"], "Household errands and personal upkeep")
         self.assertEqual(proj["intention"], "perpetual")
         displayed = display_task_dates(proj, ZoneInfo("America/Boise"))
-        self.assertEqual(displayed["earliest_entry"], "2026-12-10T09:00")
-        self.assertEqual(displayed["first_observed"], "2026-12-21T08:00")
+        self.assertEqual(displayed["earliest_entry"], "2026-12-10 at 09:00")
+        self.assertEqual(displayed["first_observed"], "2026-12-21 at 08:00")
         self.assertIn("- `personal` — 1 open · next: *Buy AA batteries*", scoped["reply_to_user"])
         self.assertIn(
             "  - Household errands and personal upkeep · perpetual · earliest task: 2026-12-10 09:00 · first observed: 2026-12-21 08:00 · 1 completed",
@@ -2318,14 +2318,14 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             bounded_done = MCP.complete_task(UUID(bounded["task"]["uuid"]))
 
         self.assertEqual(chess_done["status"], "ok")
-        self.assertEqual(chess_done["task"]["next_occurrence"]["due"], f"{tomorrow.isoformat()}T23:59:59")
+        self.assertEqual(chess_done["task"]["next_occurrence"]["due"], f"{tomorrow.isoformat()} at 23:59:59")
         self.assertEqual(
             chess_done["reply_to_user"],
-            f"Completed *Play chess*. Next occurrence due {tomorrow.isoformat()}.",
+            f"Completed *Play chess*. Next occurrence due {tomorrow.isoformat()} at 23:59:59.",
         )
         self.assertEqual(
             chess_done["reply_to_user_bullet"],
-            f"- Completed *Play chess*. Next occurrence due {tomorrow.isoformat()}.",
+            f"- Completed *Play chess*. Next occurrence due {tomorrow.isoformat()} at 23:59:59.",
         )
         self.assertEqual(classic_done["status"], "ok")
         self.assertEqual(
@@ -3324,7 +3324,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         payload = json.loads(out.getvalue())
         self.assertEqual(
             payload["confirmation"],
-            "*Check* now uses iteration rule `FREQ=DAILY;UNTIL=2026-12-27T23:59:59`.",
+            "*Check* now uses iteration rule `FREQ=DAILY;UNTIL=2026-12-27 at 23:59:59`.",
         )
 
     def test_classic_to_iterative_validates_end_date_before_writes(self):
