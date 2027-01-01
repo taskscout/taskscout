@@ -82,17 +82,32 @@ def save_wip_choice(choice):
     return {"wip_limit": choice, "reply_to_user": confirmation}
 
 
+def _format_example_now():
+    from task_dates import configured_timezone
+    zone = configured_timezone("TASKSCOUT_TIMEZONE", "TZ")
+    return datetime.now(zone) if zone else datetime.now()
+
+
+def _date_format_label(date_format, now=None):
+    from task_dates import format_date
+    sample = (now or _format_example_now()).date()
+    names = {"iso": "ISO 8601", "european": "European", "american": "American"}
+    return f"{names[date_format]} ({format_date(sample, date_format)})"
+
+
+def _time_format_label(time_format, now=None):
+    from task_dates import format_time
+    sample = (now or _format_example_now()).replace(second=0, microsecond=0)
+    names = {"24h": "24-hour", "12h": "12-hour"}
+    return f"{names[time_format]} ({format_time(sample, time_format)})"
+
+
 def save_date_format(date_format):
     if date_format not in ("iso", "european", "american"):
         raise ValueError("Choose date_format from 'iso', 'european', or 'american'.")
     with edit_glossary() as glossary:
         glossary["date_format"] = date_format
-    labels = {
-        "iso": "ISO 8601 (2026-12-09)",
-        "european": "European (9 Dec 2026)",
-        "american": "American (Dec 9, 2026)",
-    }
-    return {"date_format": date_format, "reply_to_user": f"Saved output date format: {labels[date_format]}."}
+    return {"date_format": date_format, "reply_to_user": f"Date format: {_date_format_label(date_format)}."}
 
 
 def save_time_format(time_format):
@@ -100,11 +115,7 @@ def save_time_format(time_format):
         raise ValueError("Choose time_format from '24h' or '12h'.")
     with edit_glossary() as glossary:
         glossary["time_format"] = time_format
-    labels = {
-        "24h": "24-hour (09:00)",
-        "12h": "12-hour (9:00am)",
-    }
-    return {"time_format": time_format, "reply_to_user": f"Saved output time format: {labels[time_format]}."}
+    return {"time_format": time_format, "reply_to_user": f"Time format: {_time_format_label(time_format)}."}
 
 
 def get_settings():
@@ -113,19 +124,11 @@ def get_settings():
     time_format = configured_time_format()
     wip_limit = configured_wip_choice(None)
     tz = os.environ.get("TASKSCOUT_TIMEZONE", "")
-    date_labels = {
-        "iso": "ISO 8601 (2026-12-09)",
-        "european": "European (9 Dec 2026)",
-        "american": "American (Dec 9, 2026)",
-    }
-    time_labels = {
-        "24h": "24-hour (09:00)",
-        "12h": "12-hour (9:00am)",
-    }
+    now = _format_example_now()
     wip_label = "not set" if wip_limit is None else str(wip_limit)
     lines = [
-        f"- Date format: {date_labels[date_format]}",
-        f"- Time format: {time_labels[time_format]}",
+        f"- Date format: {_date_format_label(date_format, now)}",
+        f"- Time format: {_time_format_label(time_format, now)}",
         f"- WIP limit: {wip_label}",
     ]
     if tz:
