@@ -1072,7 +1072,8 @@ def main(stack):
         if args.operation == "done":
             if before["status"] == "completed":
                 if backdated_end is None or before.get("end") == backdated_end:
-                    labels = [f"completed: {backdated_day.isoformat()}"] if backdated_day else ()
+                    from task_dates import format_date
+                    labels = [f"completed: {format_date(backdated_day)}"] if backdated_day else ()
                     print_verified(before, "Already completed", zone, extra_labels=labels)
                     return
                 raise ValueError("The selected task is already completed.")
@@ -1147,7 +1148,8 @@ def main(stack):
                         for task in export(*_uuid_or_filter(unblocked_ids)) if task["status"] in OPEN
                     }
                     row["unblocked"] = [open_by_uuid[uid] for uid in unblocked_ids if uid in open_by_uuid]
-            labels = [f"completed: {backdated_day.isoformat()}"] if backdated_day else ()
+            from task_dates import format_date
+            labels = [f"completed: {format_date(backdated_day)}"] if backdated_day else ()
             print_verified(row, "Completed", zone, extra_labels=labels)
             return
         if args.operation == "reopen":

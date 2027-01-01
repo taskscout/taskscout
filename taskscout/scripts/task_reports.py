@@ -1673,12 +1673,13 @@ def compact_task(row, include_details, keys=COMPACT_TASK_KEYS):
 
 
 def display_date(value, field):
+    from task_dates import format_date, format_time
     local = datetime.fromisoformat(value)
-    result = local.date().isoformat()
+    result = format_date(local.date())
     if (field == "due" and (local.hour, local.minute, local.second) == (23, 59, 59)
             or not (local.hour or local.minute or local.second)):
         return result
-    return f"{result} {local:%H:%M}" if not local.second else f"{result} {local:%H:%M:%S}"
+    return f"{result} {format_time(local)}"
 
 
 def _timing_fields(row, fields):

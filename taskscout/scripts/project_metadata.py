@@ -110,7 +110,8 @@ def resolve_finish_condition(condition, today=None):
         return condition
     if today is None:
         today = datetime.now(configured_timezone()).date()
-    return f"End of day on {date(today.year, 12, 31).isoformat()}"
+    from task_dates import format_date
+    return f"End of day on {format_date(date(today.year, 12, 31))}"
 
 
 def _has_non_deleted_project_task(name):
