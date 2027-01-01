@@ -824,10 +824,16 @@ ensure_git() {
     ${sudo_cmd:+$sudo_cmd }apt-get update && ${sudo_cmd:+$sudo_cmd }apt-get install -y git || true
   elif command -v dnf >/dev/null 2>&1; then
     ${sudo_cmd:+$sudo_cmd }dnf install -y git || true
+  elif command -v yum >/dev/null 2>&1; then
+    ${sudo_cmd:+$sudo_cmd }yum install -y git || true
   elif command -v pacman >/dev/null 2>&1; then
     ${sudo_cmd:+$sudo_cmd }pacman -Sy --noconfirm git || true
+  elif command -v zypper >/dev/null 2>&1; then
+    ${sudo_cmd:+$sudo_cmd }zypper --non-interactive install git || true
   elif command -v apk >/dev/null 2>&1; then
     ${sudo_cmd:+$sudo_cmd }apk add git || true
+  elif command -v pkg >/dev/null 2>&1; then
+    ${sudo_cmd:+$sudo_cmd }pkg install -y git || true
   fi
 
   if ! command -v git >/dev/null 2>&1; then
