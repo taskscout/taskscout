@@ -164,8 +164,9 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual(self.saved_choices()["install_agent"], "false")
 
     def test_interactive_choice_is_remembered_until_reconfigured(self):
-        output = self.interactive_install("2\n\n")
+        output = self.interactive_install("1\n2\n\n")
         self.assertIn("How will you access TaskScout?", output)
+        self.assertIn("How will you connect to TaskScout on this computer?", output)
         self.assertIn("optional dedicated task agent", output)
         self.assertEqual(self.saved_choices()["access"], "agent")
         self.assertEqual(self.saved_choices()["install_agent"], "false")
@@ -173,33 +174,27 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertNotIn("How will you access TaskScout?", output)
         self.assertNotIn("optional dedicated task agent", output)
         self.assertIn("remote access through your AI client", output)
-        output = self.interactive_install("1\ny\n", "--reconfigure")
+        output = self.interactive_install("1\n1\ny\n", "--reconfigure")
         self.assertIn("How will you access TaskScout?", output)
+        self.assertIn("Choose [1-2, default 1]", output)
+        self.assertIn("Choose [1-3, default 2]", output)
         self.assertIn("optional dedicated task agent", output)
         self.assertEqual(self.saved_choices()["access"], "local")
         self.assertEqual(self.saved_choices()["install_agent"], "true")
 
-    def test_interactive_direct_install_remembers_connection_details(self):
-        output = self.interactive_install("3\n\nmy-task-host\n\n")
-        self.assertIn("Choose a private direct MCP connection", output)
-        self.assertEqual(self.saved_choices(), {
-            "access": "direct", "remote_method": "ssh", "ssh_destination": "my-task-host",
-            "install_agent": "false",
-        })
-        output = self.interactive_install()
-        self.assertNotIn("How will you access TaskScout?", output)
-        self.assertNotIn("Choose a private direct MCP connection", output)
-        self.assertIn("ssh -T -o BatchMode=yes my-task-host", output)
-        original = self.saved_choices()
-        output = self.interactive_install("\n\n\n\n", "--reconfigure")
-        self.assertIn("Choose [1-5, default 3]", output)
-        self.assertIn("Choose [1-2, default 1]", output)
-        self.assertIn("[my-task-host]", output)
-        self.assertEqual(self.saved_choices(), original)
+    def test_invalid_access_choice_is_rejected(self):
+        result = subprocess.run(
+            [BASH, str(ROOT / "install.sh"), "--non-interactive", "--access", "bogus"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid access choice. Select --access local, agent, local-http, or cloud.", result.stderr)
 
-    def test_enter_selects_local_on_first_install(self):
-        output = self.interactive_install("\n\n")
-        self.assertIn("Choose [1-5, default 1]", output)
+    def test_top_level_requires_choice_and_submenu_defaults_to_local(self):
+        output = self.interactive_install("\n1\n\n\n")
+        self.assertIn("Choose [1-2]:", output)
+        self.assertIn("Enter 1 or 2.", output)
+        self.assertIn("Choose [1-3, default 1]", output)
         self.assertEqual(self.saved_choices()["access"], "local")
         self.assertEqual(self.saved_choices()["install_agent"], "false")
         self.assertTrue(self.server.is_file())
@@ -394,7 +389,7 @@ fi""")
     def test_interactive_local_http_prompts_for_port_and_service(self):
         self.stub("uname", 'printf "Linux\\n"')
         self.stub("systemctl", 'exit 0')
-        output = self.interactive_install("4\n9001\nn\n\n")
+        output = self.interactive_install("1\n3\n9001\nn\n\n")
         self.assertIn("Local HTTP listener runs a private Streamable HTTP server on 127.0.0.1", output)
         self.assertIn("persistent user-level system service", output)
         self.assertEqual(self.saved_choices(), {
