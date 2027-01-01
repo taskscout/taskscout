@@ -110,8 +110,9 @@ load_preferences() {
 }
 
 ask_access() {
-  local default=1 answer
+  local default="" answer
   case "$access_choice" in
+    local) default=1 ;;
     agent) default=2 ;;
     direct) default=3 ;;
     local-http) default=4 ;;
@@ -124,7 +125,11 @@ ask_access() {
   printf '  4. Local HTTP listener (self-hosted, single user, 127.0.0.1 only; requires your own HTTPS bridge and auth)\n' >&3
   printf '  5. TaskScout Cloud (multi-user, hosted; strict per-user isolation for privacy)\n' >&3
   while true; do
-    printf 'Choose [1-5, default %s]: ' "$default" >&3
+    if [ -n "$default" ]; then
+      printf 'Choose [1-5, default %s]: ' "$default" >&3
+    else
+      printf 'Choose [1-5]: ' >&3
+    fi
     read -r answer <&3 || return 1
     case "${answer:-$default}" in
       1) access_choice=local; return 0 ;;
