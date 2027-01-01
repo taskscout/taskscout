@@ -1545,6 +1545,7 @@ def remember_lookup_alias(canonical: str, alias: str) -> dict:
 
 SETTINGS_ACTIONS = (
     "set_wip_limit",
+    "set_date_format",
     "pending_project_metadata",
     "save_project_metadata",
     "delete_project_metadata",
@@ -1560,6 +1561,7 @@ SETTINGS_ACTIONS = (
 def settings(
     action: Literal[
         "set_wip_limit",
+        "set_date_format",
         "pending_project_metadata",
         "save_project_metadata",
         "delete_project_metadata",
@@ -1580,14 +1582,20 @@ def settings(
     review: bool = False,
     inferred: bool = False,
     limit: PositiveInt | Literal["unlimited"] | None = None,
+    date_format: Literal["", "iso", "european", "american"] = "",
 ) -> dict:
-    """Manage private TaskScout metadata, WIP limit, closeouts, tag meanings, and aliases (separate from read-only reports)."""
+    """Manage private TaskScout metadata, WIP limit, date format, closeouts, tag meanings, and aliases (separate from read-only reports)."""
     if error := _validate_choice(action, SETTINGS_ACTIONS, "action"):
         return error
     if action == "set_wip_limit":
         if limit is None:
             return _error_response("Provide limit (positive integer or 'unlimited').")
         return set_wip_limit(limit)
+    if action == "set_date_format":
+        if not date_format:
+            return _error_response("Provide date_format ('iso', 'european', or 'american').")
+        from task_reports import save_date_format
+        return save_date_format(date_format)
     if action == "pending_project_metadata":
         return pending_project_metadata(review=review)
     if action == "save_project_metadata":
