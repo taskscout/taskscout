@@ -74,7 +74,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [access options]
 
-  --access local|agent|direct|local-http|cloud
+  --access local|agent|local-http|cloud
                                        Choose how to access TaskScout.
   --remote-method ssh|openai-tunnel    Choose the private direct MCP connection.
   --ssh-destination USER@HOST          Remember the SSH destination or host alias.
@@ -109,35 +109,53 @@ load_preferences() {
   fi
 }
 
-ask_access() {
+ask_local_transport() {
   local default="" answer
   case "$access_choice" in
     local) default=1 ;;
-    agent) default=2 ;;
-    direct) default=3 ;;
-    local-http) default=4 ;;
-    cloud) default=5 ;;
+    local-http) default=2 ;;
   esac
-  printf '\nHow will you access TaskScout?\n' >&3
-  printf '  1. On this computer (stdio; local MCP clients only: Codex, Claude Code, Claude Desktop, OpenCode)\n' >&3
-  printf '  2. Through an AI client remotely (e.g. a phone)\n' >&3
-  printf '  3. Directly from another MCP client (SSH or OpenAI Secure MCP Tunnel)\n' >&3
-  printf '  4. Local HTTP listener (self-hosted, single user, 127.0.0.1 only; requires your own HTTPS bridge and auth)\n' >&3
-  printf '  5. TaskScout Cloud (multi-user, hosted; strict per-user isolation for privacy)\n' >&3
+  printf '\nHow will you connect on this computer?\n' >&3
+  printf '  1. Local MCP clients (stdio: Codex, Claude Code, Claude Desktop, OpenCode)\n' >&3
+  printf '  2. Local HTTP listener (127.0.0.1 only; requires your own HTTPS bridge and auth)\n' >&3
   while true; do
     if [ -n "$default" ]; then
-      printf 'Choose [1-5, default %s]: ' "$default" >&3
+      printf 'Choose [1-2, default %s]: ' "$default" >&3
     else
-      printf 'Choose [1-5]: ' >&3
+      printf 'Choose [1-2]: ' >&3
     fi
     read -r answer <&3 || return 1
     case "${answer:-$default}" in
       1) access_choice=local; return 0 ;;
+      2) access_choice=local-http; return 0 ;;
+      *) printf 'Enter 1 or 2.\n' >&3 ;;
+    esac
+  done
+}
+
+ask_access() {
+  local default="" answer
+  case "$access_choice" in
+    local|local-http) default=1 ;;
+    agent) default=2 ;;
+    cloud) default=3 ;;
+  esac
+  printf '\nHow will you access TaskScout?\n' >&3
+  printf '  1. On this computer (self-hosted)\n' >&3
+  printf '  2. Through an AI client remotely (e.g. a phone)\n' >&3
+  printf '  3. TaskScout Cloud (multi-user, hosted; strict per-user isolation for privacy)\n' >&3
+  while true; do
+    if [ -n "$default" ]; then
+      printf 'Choose [1-3, default %s]: ' "$default" >&3
+    else
+      printf 'Choose [1-3]: ' >&3
+    fi
+    read -r answer <&3 || return 1
+    case "${answer:-$default}" in
+      1) ask_local_transport; return $? ;;
       2) access_choice=agent; return 0 ;;
-      3) access_choice=direct; return 0 ;;
-      4) access_choice=local-http; return 0 ;;
-      5) access_choice=cloud; return 0 ;;
-      *) printf 'Enter 1, 2, 3, 4, or 5.\n' >&3 ;;
+      3) access_choice=cloud; return 0 ;;
+      *) printf 'Enter 1, 2, or 3.\n' >&3 ;;
     esac
   done
 }
@@ -309,7 +327,7 @@ choose_access() {
       esac
       ;;
     *)
-      printf 'Invalid access choice. Select --access local, agent, direct, local-http, or cloud.\n' >&2
+      printf 'Invalid access choice. Select --access local, agent, local-http, or cloud.\n' >&2
       return 1
       ;;
   esac
