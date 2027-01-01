@@ -807,10 +807,40 @@ install_taskscout() {
 
   ensure_ubuntu_taskwarrior "$interactive"
 
+ensure_git() {
+  if command -v git >/dev/null 2>&1; then
+    return 0
+  fi
+
+  local sudo_cmd=""
+  if [[ "${EUID:-$(id -u)}" -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
+    sudo_cmd="sudo"
+  fi
+
+  printf 'Git is not installed; attempting to install Git...\n'
+  if command -v brew >/dev/null 2>&1; then
+    brew install git || true
+  elif command -v apt-get >/dev/null 2>&1; then
+    ${sudo_cmd:+$sudo_cmd }apt-get update && ${sudo_cmd:+$sudo_cmd }apt-get install -y git || true
+  elif command -v dnf >/dev/null 2>&1; then
+    ${sudo_cmd:+$sudo_cmd }dnf install -y git || true
+  elif command -v pacman >/dev/null 2>&1; then
+    ${sudo_cmd:+$sudo_cmd }pacman -Sy --noconfirm git || true
+  elif command -v apk >/dev/null 2>&1; then
+    ${sudo_cmd:+$sudo_cmd }apk add git || true
+  fi
+
   if ! command -v git >/dev/null 2>&1; then
-    printf 'Install Git before running the TaskScout installer.\n' >&2
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      printf 'Install Git (run `xcode-select --install` or install Homebrew) before running the TaskScout installer.\n' >&2
+    else
+      printf 'Install Git before running the TaskScout installer.\n' >&2
+    fi
     return 1
   fi
+}
+
+  ensure_git || return 1
   if ! revision=$(resolve_revision "$repository" "$requested_ref") ||
       [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
     printf 'Could not resolve the published TaskScout commit.\n' >&2
