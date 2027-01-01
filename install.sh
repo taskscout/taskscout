@@ -113,37 +113,13 @@ ask_local_transport() {
   local default="" answer
   case "$access_choice" in
     local) default=1 ;;
-    local-http) default=2 ;;
-  esac
-  printf '\nHow will you connect on this computer?\n' >&3
-  printf '  1. Local MCP clients (stdio: Codex, Claude Code, Claude Desktop, OpenCode)\n' >&3
-  printf '  2. Local HTTP listener (127.0.0.1 only; requires your own HTTPS bridge and auth)\n' >&3
-  while true; do
-    if [ -n "$default" ]; then
-      printf 'Choose [1-2, default %s]: ' "$default" >&3
-    else
-      printf 'Choose [1-2]: ' >&3
-    fi
-    read -r answer <&3 || return 1
-    case "${answer:-$default}" in
-      1) access_choice=local; return 0 ;;
-      2) access_choice=local-http; return 0 ;;
-      *) printf 'Enter 1 or 2.\n' >&3 ;;
-    esac
-  done
-}
-
-ask_access() {
-  local default="" answer
-  case "$access_choice" in
-    local|local-http) default=1 ;;
     agent) default=2 ;;
-    cloud) default=3 ;;
+    local-http) default=3 ;;
   esac
-  printf '\nHow will you access TaskScout?\n' >&3
-  printf '  1. On this computer (self-hosted)\n' >&3
-  printf '  2. Through an AI client remotely (e.g. a phone)\n' >&3
-  printf '  3. TaskScout Cloud (multi-user, hosted; strict per-user isolation for privacy)\n' >&3
+  printf '\nHow will you connect to TaskScout on this computer?\n' >&3
+  printf '  1. Local AI client on this computer (stdio: Codex, Claude Code, Claude Desktop, OpenCode)\n' >&3
+  printf '  2. Remote AI client paired with this computer (e.g. OpenCode Mobile on a phone)\n' >&3
+  printf '  3. Local HTTP listener (127.0.0.1 only; for web/mobile ChatGPT or claude.ai behind your own HTTPS bridge)\n' >&3
   while true; do
     if [ -n "$default" ]; then
       printf 'Choose [1-3, default %s]: ' "$default" >&3
@@ -152,10 +128,34 @@ ask_access() {
     fi
     read -r answer <&3 || return 1
     case "${answer:-$default}" in
-      1) ask_local_transport; return $? ;;
+      1) access_choice=local; return 0 ;;
       2) access_choice=agent; return 0 ;;
-      3) access_choice=cloud; return 0 ;;
+      3) access_choice=local-http; return 0 ;;
       *) printf 'Enter 1, 2, or 3.\n' >&3 ;;
+    esac
+  done
+}
+
+ask_access() {
+  local default="" answer
+  case "$access_choice" in
+    local|agent|local-http) default=1 ;;
+    cloud) default=2 ;;
+  esac
+  printf '\nHow will you access TaskScout?\n' >&3
+  printf '  1. On this computer (self-hosted)\n' >&3
+  printf '  2. TaskScout Cloud (multi-user, hosted; strict per-user isolation for privacy)\n' >&3
+  while true; do
+    if [ -n "$default" ]; then
+      printf 'Choose [1-2, default %s]: ' "$default" >&3
+    else
+      printf 'Choose [1-2]: ' >&3
+    fi
+    read -r answer <&3 || return 1
+    case "${answer:-$default}" in
+      1) ask_local_transport; return $? ;;
+      2) access_choice=cloud; return 0 ;;
+      *) printf 'Enter 1 or 2.\n' >&3 ;;
     esac
   done
 }
