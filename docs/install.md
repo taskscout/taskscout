@@ -6,7 +6,7 @@ Run this command to install or update TaskScout on supported UNIX-based operatin
 curl -fsSL https://taskscout.org/install.sh | bash
 ```
 
-The interactive installer asks how you intend to access TaskScout on first installation. Press Enter at any prompt to accept its displayed default. An unattended first installation uses local access.
+The interactive installer asks whether to self-host on this computer or use TaskScout Cloud on first installation (no default). If you choose self-hosting, a follow-up prompt selects local `stdio` (default), remote access via a paired AI client, or a local HTTP listener. An unattended first installation uses local access.
 
 The **TaskScout MCP** server installs in `${XDG_DATA_HOME:-$HOME/.local/share}/taskscout/mcp`, with its runtime helpers and client instructions. It can use an existing Taskwarrior 3.6+ installation. On **Ubuntu**, where `apt` still ships Taskwarrior 2.6.x, the installer uses **Homebrew on Linux** automatically to install Taskwarrior 3.6+ if it is missing.
 
@@ -42,10 +42,10 @@ Choose the access option that fits your setup:
 | **Local HTTP** | Streamable HTTP on `127.0.0.1` | Single user, self-hosted behind your own HTTPS bridge & auth | Self-hosters using a custom HTTPS bridge |
 | **TaskScout Cloud** | Hosted Streamable HTTP + OAuth | Multi-user, with secure per-user isolation for privacy | Standard ChatGPT & claude.ai web/mobile chats |
 
-- **On this computer (default, `--access local`).** MCP clients start the local TaskScout server over `stdio`. This works with local MCP clients on the same machine (Codex, Claude Code, OpenCode, and Claude Desktop), not directly with standard web/mobile ChatGPT or claude.ai sessions.
-- **Through an AI client remotely (`--access agent`).** Connect your phone or another computer to the agent already running on the Taskwarrior host. The installer identifies available AI clients and describes their remote connection options.
-- **Directly from another MCP client (`--access direct`).** The installer provides a stable `stdio` launcher and lets you choose authenticated SSH or an OpenAI Secure MCP Tunnel. These use private connections to the computer that holds your Taskwarrior data.
-- **Local HTTP listener (self-hosted, single user, `--access local-http`).** Runs a private Streamable HTTP server bound strictly to `127.0.0.1` (default port `8765`, endpoint `http://127.0.0.1:8765/mcp`). Never exposed publicly by TaskScout.
+- **On this computer (self-hosted):** Choose how to connect on that machine:
+  - **Local AI client (`--access local`, submenu default).** MCP clients start the local TaskScout server over `stdio`. This works with local MCP clients on the same machine (Codex, Claude Code, OpenCode, and Claude Desktop), not directly with standard web/mobile ChatGPT or claude.ai sessions.
+  - **Remote AI client paired with this computer (`--access agent`).** Connect your phone or another computer to the agent already running on the Taskwarrior host. The installer identifies available AI clients and describes their remote connection options.
+  - **Local HTTP listener (`--access local-http`).** Runs a private single-user Streamable HTTP server bound strictly to `127.0.0.1` (default port `8765`, endpoint `http://127.0.0.1:8765/mcp`). Never exposed publicly by TaskScout.
 - **TaskScout Cloud (multi-user, hosted, `--access cloud`).** Hosted Streamable HTTP + OAuth MCP service designed for multiple users, with each account securely isolated so every user's tasks, metadata, and sync credentials remain strictly private.
 
 ### Local HTTP listener (self-hosted, single user)
@@ -82,26 +82,6 @@ curl -fsSL https://taskscout.org/install.sh | bash -s -- --access cloud
 The installer prints the TaskScout Cloud setup steps while keeping local `stdio` MCP client registration available on this computer.
 
 To use Taskwarrior from your terminal alongside TaskScout Cloud and keep an automated daily local backup, [set up local Taskwarrior sync with recurrence disabled](cloud-local-sync.md).
-
-### Direct access (SSH or OpenAI Secure MCP Tunnel)
-
-For direct access with SSH, first establish a trusted SSH connection to the Taskwarrior host from the other computer. When you choose SSH, the installer displays a command suitable for a stdio MCP client, using your chosen destination and the installed launcher.
-
-```sh
-curl -fsSL https://taskscout.org/install.sh | bash -s -- \
-  --access direct --remote-method ssh --ssh-destination user@workstation
-```
-
-Use a reachable SSH host or alias, verify its host key, and arrange noninteractive authentication in your SSH client. The installer uses your existing SSH access.
-
-For supported OpenAI clients, choose a private Secure MCP Tunnel:
-
-```sh
-curl -fsSL https://taskscout.org/install.sh | bash -s -- \
-  --access direct --remote-method openai-tunnel
-```
-
-The installer displays the installed command to use in your tunnel's stdio configuration. Complete the tunnel's account authorization, associate it with your client, and verify that its tools are reachable. See [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels). Keep your SSH or tunnel connection within your own authorized account and restart any separately managed tunnel client after an update.
 
 To connect remotely via an existing AI client, choose `--access agent`; for local access choose `--access local`. These flags work for unattended installations too.
 
