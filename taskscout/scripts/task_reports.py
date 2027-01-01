@@ -95,10 +95,28 @@ def save_date_format(date_format):
         glossary["date_format"] = date_format
     labels = {
         "iso": "ISO 8601 (2026-12-09)",
-        "european": "European (09.DEC.2026)",
-        "american": "American (DEC.09.2026)",
+        "european": "European (9 Dec 2026)",
+        "american": "American (Dec 9, 2026)",
     }
     return {"date_format": date_format, "reply_to_user": f"Saved output date format: {labels[date_format]}."}
+
+
+def configured_time_format():
+    glossary = read_glossary(glossary_path())
+    value = glossary.get("time_format", os.environ.get("TASKSCOUT_TIME_FORMAT", "24h"))
+    return value if value in ("24h", "12h") else "24h"
+
+
+def save_time_format(time_format):
+    if time_format not in ("24h", "12h"):
+        raise ValueError("Choose time_format from '24h' or '12h'.")
+    with edit_glossary() as glossary:
+        glossary["time_format"] = time_format
+    labels = {
+        "24h": "24-hour (09:00)",
+        "12h": "12-hour (9:00am)",
+    }
+    return {"time_format": time_format, "reply_to_user": f"Saved output time format: {labels[time_format]}."}
 
 
 def wip_limit_prompt(count):

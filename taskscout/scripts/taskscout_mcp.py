@@ -1546,6 +1546,7 @@ def remember_lookup_alias(canonical: str, alias: str) -> dict:
 SETTINGS_ACTIONS = (
     "set_wip_limit",
     "set_date_format",
+    "set_time_format",
     "pending_project_metadata",
     "save_project_metadata",
     "delete_project_metadata",
@@ -1562,6 +1563,7 @@ def settings(
     action: Literal[
         "set_wip_limit",
         "set_date_format",
+        "set_time_format",
         "pending_project_metadata",
         "save_project_metadata",
         "delete_project_metadata",
@@ -1583,8 +1585,9 @@ def settings(
     inferred: bool = False,
     limit: PositiveInt | Literal["unlimited"] | None = None,
     date_format: Literal["", "iso", "european", "american"] = "",
+    time_format: Literal["", "24h", "12h"] = "",
 ) -> dict:
-    """Manage private TaskScout metadata, WIP limit, date format, closeouts, tag meanings, and aliases (separate from read-only reports)."""
+    """Manage private TaskScout metadata, WIP limit, date/time format, closeouts, tag meanings, and aliases (separate from read-only reports)."""
     if error := _validate_choice(action, SETTINGS_ACTIONS, "action"):
         return error
     if action == "set_wip_limit":
@@ -1596,6 +1599,11 @@ def settings(
             return _error_response("Provide date_format ('iso', 'european', or 'american').")
         from task_reports import save_date_format
         return save_date_format(date_format)
+    if action == "set_time_format":
+        if not time_format:
+            return _error_response("Provide time_format ('24h' or '12h').")
+        from task_reports import save_time_format
+        return save_time_format(time_format)
     if action == "pending_project_metadata":
         return pending_project_metadata(review=review)
     if action == "save_project_metadata":

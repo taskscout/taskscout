@@ -8,17 +8,31 @@ from zoneinfo import ZoneInfo
 TASK_TIMESTAMP = "%Y%m%dT%H%M%SZ"
 DAY_HELP = "today, tomorrow, a weekday name, eoy, or YYYY-MM-DD"
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 DATE_FORMATS = ("iso", "european", "american")
+TIME_FORMATS = ("24h", "12h")
 
 
 def format_date(value, date_format="iso"):
     """Format a date object in the configured output format."""
     if date_format == "european":
-        return f"{value:%d}.{MONTHS[value.month - 1]}.{value:%Y}"
+        return f"{value.day} {MONTHS[value.month - 1]} {value:%Y}"
     if date_format == "american":
-        return f"{MONTHS[value.month - 1]}.{value:%d}.{value:%Y}"
+        return f"{MONTHS[value.month - 1]} {value.day}, {value:%Y}"
     return value.isoformat()
+
+
+def format_time(value, time_format="24h"):
+    """Format a time or datetime object in the configured output format."""
+    if time_format == "12h":
+        hour = value.hour % 12 or 12
+        suffix = "am" if value.hour < 12 else "pm"
+        if value.second:
+            return f"{hour}:{value.minute:02d}:{value.second:02d}{suffix}"
+        return f"{hour}:{value.minute:02d}{suffix}"
+    if value.second:
+        return f"{value.hour:02d}:{value.minute:02d}:{value.second:02d}"
+    return f"{value.hour:02d}:{value.minute:02d}"
 
 
 def configured_timezone(*env_vars):
@@ -174,7 +188,7 @@ def task_title_in_prose(title):
     return f"*{escape_markdown(title)}*"
 
 
-def confirmation(action, title, timing, *, date_only=(), labels=(), today=None, date_format="iso"):
+def confirmation(action, title, timing, *, date_only=(), labels=(), today=None, date_format="iso", time_format="24h"):
     fields = list(labels)
     for name in ("wait", "scheduled", "due"):
         field = f"{name}_local"
@@ -184,22 +198,22 @@ def confirmation(action, title, timing, *, date_only=(), labels=(), today=None, 
             formatted_day = format_date(local.date(), date_format)
             # Include the weekday only when Taskwarrior resolves that name to the same date (1-7 days ahead).
             day = f"{WEEKDAYS[local.weekday()]}, {formatted_day}" if 1 <= (local.date() - current).days <= 7 else formatted_day
-            clock = f"{local:%H:%M}" if local.second == 0 else f"{local:%H:%M:%S}"
+            clock = format_time(local, time_format)
             clock_phrase = "" if field in date_only or local.time() == time.min else f" at {clock}"
             fields.append(f"{name}: {day}{clock_phrase}")
     metadata = " — " + "; ".join(fields) if fields else ""
     return f"{action} {task_title_in_prose(title)}{metadata}."
 
 
-def display_local_datetime(local, date_format="iso"):
+def display_local_datetime(local, date_format="iso", time_format="24h"):
     formatted_day = format_date(local.date(), date_format)
     if local.time() == time.min:
         return formatted_day
-    clock = local.time().isoformat(timespec="seconds" if local.second else "minutes")
+    clock = format_time(local, time_format)
     return f"{formatted_day} at {clock}"
 
 
-def display_timestamp(value, zone, date_format="iso"):
+def display_timestamp(value, zone, date_format="iso", time_format="24h"):
     """Format a stored date or timestamp for display in the user's local zone."""
     if not isinstance(value, str):
         return value
@@ -211,32 +225,32 @@ def display_timestamp(value, zone, date_format="iso"):
             local = local.astimezone(zone)
     elif re.fullmatch(r"[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", value):
         clock = time.fromisoformat(value)
-        return clock.isoformat(timespec="seconds" if clock.second else "minutes")
+        return format_time(clock, time_format)
     else:
         return value
-    return display_local_datetime(local, date_format=date_format)
+    return display_local_datetime(local, date_format=date_format, time_format=time_format)
 
 
-def display_task_dates(data, zone, date_format="iso"):
+def display_task_dates(data, zone, date_format="iso", time_format="24h"):
     """Convert raw task dates at the model boundary; preserve native recurrence rules."""
     if isinstance(data, list):
-        return [display_task_dates(item, zone, date_format=date_format) for item in data]
+        return [display_task_dates(item, zone, date_format=date_format, time_format=time_format) for item in data]
     if isinstance(data, dict):
-        return {key: display_timestamp(value, zone, date_format=date_format) if key in {
+        return {key: display_timestamp(value, zone, date_format=date_format, time_format=time_format) if key in {
             "due", "wait", "scheduled", "start", "end", "entry", "modified", "until",
             "first_observed", "earliest_entry",
-        } else display_task_dates(value, zone, date_format=date_format) for key, value in data.items()}
+        } else display_task_dates(value, zone, date_format=date_format, time_format=time_format) for key, value in data.items()}
     return data
 
 
-def display_iteration_rule(rule, zone=None, date_format="iso"):
+def display_iteration_rule(rule, zone=None, date_format="iso", time_format="24h"):
     def format_until(match):
         value = match[1].upper()
         if len(value) == 8:
             return "UNTIL=" + format_date(datetime.strptime(value, "%Y%m%d").date(), date_format)
         if value.endswith("Z"):
-            return "UNTIL=" + display_timestamp(value, zone, date_format=date_format)
-        return "UNTIL=" + display_local_datetime(datetime.strptime(value, "%Y%m%dT%H%M%S"), date_format=date_format)
+            return "UNTIL=" + display_timestamp(value, zone, date_format=date_format, time_format=time_format)
+        return "UNTIL=" + display_local_datetime(datetime.strptime(value, "%Y%m%dT%H%M%S"), date_format=date_format, time_format=time_format)
     return re.sub(r"UNTIL=([0-9]{8}(?:T[0-9]{6}Z?)?)(?=;|$)", format_until, rule, flags=re.IGNORECASE)
 
 
