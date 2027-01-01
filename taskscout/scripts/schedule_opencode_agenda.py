@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create or update a daily TaskScout agenda in a dedicated OpenCode Tasks session."""
+"""Create or update a daily TaskScout agenda in a dedicated OpenCode task session."""
 
 import argparse
 from datetime import time
@@ -123,14 +123,14 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
 
     location = {"location[directory]": directory}
     agents = call("GET", query("/api/agent", **location))
-    if not any(agent.get("id") == "Tasks" and agent.get("mode") == "primary" for agent in agents):
-        raise RuntimeError("The TaskScout Tasks primary agent is unavailable in this directory.")
+    if not any(agent.get("id") == "task" and agent.get("mode") in {"primary", "all"} for agent in agents):
+        raise RuntimeError("The TaskScout task primary agent is unavailable in this directory.")
     servers = call("GET", query("/api/mcp", **location))
     if not any(server.get("name") == "taskscout" and
                server.get("status", {}).get("status") == "connected" for server in servers):
         raise RuntimeError("The TaskScout MCP server is not connected in this directory.")
     # The deterministic ID makes a retry after partial creation reuse its
-    # dedicated session. Existing agenda prompts targeting Tasks retain that
+    # dedicated session. Existing agenda prompts targeting task retain that
     # session, preserving the report history and links.
     session = None
     if existing and existing["action"]["type"] == "prompt":
@@ -143,7 +143,7 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
             except RuntimeError:
                 raise RuntimeError("The existing automation targets an invalid session ID.") from None
             candidate = call("GET", "/api/session/" + target)
-            if candidate.get("agent") == "Tasks":
+            if candidate.get("agent") == "task":
                 session = candidate
     elif existing:
         raise RuntimeError("The named automation is not a prompt action. Inspect it before replacing it.")
@@ -153,12 +153,12 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
         session = call("POST", "/api/session", {
             "id": "ses_taskscout_agenda_" + key,
             "title": name,
-            "agent": "Tasks",
+            "agent": "task",
             "location": {"directory": directory},
         })
-    if (session.get("agent") != "Tasks" or session.get("parentID")
+    if (session.get("agent") != "task" or session.get("parentID")
             or Path(session["location"]["directory"]).resolve() != Path(directory)):
-        raise RuntimeError("The agenda session could not be verified as a local Tasks session.")
+        raise RuntimeError("The agenda session could not be verified as a local task session.")
     session_id = _validate_api_id(session.get("id"), "session ID")
     prompt = existing["action"]["prompt"] if existing else PROMPT
     route = phone_route(call, directory, session) if notify_phone or ios_notification_enabled(session) else None
@@ -182,7 +182,7 @@ def schedule_agenda(call, name, directory, trigger, notify_phone):
         "name": saved["name"],
         "status": saved["status"],
         "sessionID": session_id,
-        "agent": "Tasks",
+        "agent": "task",
         "cron": saved["trigger"]["cron"],
         "timezone": saved["tz"],
         "nextDueAt": saved.get("nextDueAt"),

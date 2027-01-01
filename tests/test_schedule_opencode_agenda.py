@@ -26,7 +26,7 @@ class OpenCodeAPI:
 
     def __call__(self, method, route, body=None):
         if route.startswith("/api/agent?"):
-            return [{"id": "Tasks", "mode": "primary"}] if self.tasks_agent else []
+            return [{"id": "task", "mode": "primary"}] if self.tasks_agent else []
         if route.startswith("/api/mcp?"):
             return [{"name": "taskscout", "status": {"status": "connected"}}] if self.mcp_connected else []
         if route.startswith("/api/plugin?"):
@@ -89,8 +89,8 @@ class ScheduledAgendaTests(unittest.TestCase):
     def test_creation_targets_tasks_and_updates_same_schedule(self):
         result = self.schedule(True)
         automation = self.api.automations[0]
-        self.assertEqual(result["agent"], "Tasks")
-        self.assertEqual(self.api.sessions[result["sessionID"]]["agent"], "Tasks")
+        self.assertEqual(result["agent"], "task")
+        self.assertEqual(self.api.sessions[result["sessionID"]]["agent"], "task")
         self.assertEqual(automation["action"]["to"]["session"], result["sessionID"])
         self.assertEqual(automation["action"]["prompt"], PROMPT)
         self.assertEqual(result["phoneNotificationRoute"], "native")
@@ -117,7 +117,7 @@ class ScheduledAgendaTests(unittest.TestCase):
         self.assertEqual(result["automationID"], "aut_existing")
         self.assertEqual(result["status"], "paused")
         self.assertEqual(self.api.sessions["ses_build"]["agent"], "build")
-        self.assertEqual(self.api.sessions[result["sessionID"]]["agent"], "Tasks")
+        self.assertEqual(self.api.sessions[result["sessionID"]]["agent"], "task")
 
     def test_requires_all_activity_or_iphone_notifications_when_requested(self):
         self.api.phone_level = "attention"
@@ -187,7 +187,7 @@ class ScheduledAgendaTests(unittest.TestCase):
 
     def test_tasks_agent_unavailable_fails_before_scheduling(self):
         self.api.tasks_agent = False
-        with self.assertRaisesRegex(RuntimeError, "Tasks primary agent"):
+        with self.assertRaisesRegex(RuntimeError, "task primary agent"):
             self.schedule(False)
         self.assertFalse(self.api.automations)
 

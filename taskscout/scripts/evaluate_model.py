@@ -309,7 +309,7 @@ def run_case(folder, case, options, zone):
     if options.profile == "taskscout":
         settings.pop("instructions")
         settings["permissions"] = []
-        settings["agents"] = {"Tasks": taskscout_agent(
+        settings["agents"] = {"task": taskscout_agent(
             options.mcp_script, settings["permissions"])}
         settings["automations"] = False
     (config / "opencode.json").write_text(json.dumps(settings))
@@ -318,7 +318,7 @@ def run_case(folder, case, options, zone):
     command = ["opencode", "--standalone", "run", "--archived", "--format", "json",
                "--model", settings["model"]]
     if options.profile in {"taskscout", "build"}:
-        command.extend(["--agent", "Tasks" if options.profile == "taskscout" else "build"])
+        command.extend(["--agent", "task" if options.profile == "taskscout" else "build"])
 
     def run_prompt(arguments):
         proc = subprocess.Popen(arguments, cwd=folder, env=agent, stdout=subprocess.PIPE,
