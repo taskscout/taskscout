@@ -107,6 +107,38 @@ def save_time_format(time_format):
     return {"time_format": time_format, "reply_to_user": f"Saved output time format: {labels[time_format]}."}
 
 
+def get_settings():
+    from task_dates import configured_date_format, configured_time_format
+    date_format = configured_date_format()
+    time_format = configured_time_format()
+    wip_limit = configured_wip_choice(None)
+    tz = os.environ.get("TASKSCOUT_TIMEZONE", "")
+    date_labels = {
+        "iso": "ISO 8601 (2026-12-09)",
+        "european": "European (9 Dec 2026)",
+        "american": "American (Dec 9, 2026)",
+    }
+    time_labels = {
+        "24h": "24-hour (09:00)",
+        "12h": "12-hour (9:00am)",
+    }
+    wip_label = "not set" if wip_limit is None else str(wip_limit)
+    lines = [
+        f"- Date format: {date_labels[date_format]}",
+        f"- Time format: {time_labels[time_format]}",
+        f"- WIP limit: {wip_label}",
+    ]
+    if tz:
+        lines.append(f"- Time zone: {tz}")
+    return {
+        "date_format": date_format,
+        "time_format": time_format,
+        "wip_limit": wip_limit,
+        **({"timezone": tz} if tz else {}),
+        "reply_to_user": "\n".join(lines),
+    }
+
+
 def wip_limit_prompt(count):
     return {
         "count": count,

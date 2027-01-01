@@ -34,7 +34,7 @@ from task_dates import (
 from task_titles import validate_write_title
 
 mcp = FastMCP("taskscout", instructions=(
-    "Display local dates/times as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] (omit zero seconds and Z; omit time only for dated midnight; time-only midnight is 00:00). Preserve native Taskwarrior syntax in rules/filters. "
+    "Display local dates/times using the configured date_format ('iso': YYYY-MM-DD, default; 'european': 9 Dec 2026; 'american': Dec 9, 2026) and time_format ('24h', default; '12h': 9:00am); omit zero seconds and Z; omit time only for dated midnight; time-only midnight is 00:00 (or 12:00am). MCP tool inputs always require ISO 8601. Preserve native Taskwarrior syntax in rules/filters. "
     "For recurring reminders, call ensure_recurring_reminder (or ensure_rolling_reminder) first, using ISO 8601 durations or native bounded rules for end dates. "
     "Scheduled daily agendas use the client's automation scheduler at the user's local time; offer a completion notification even if unrequested, enable their chosen method, and follow references/scheduled-agenda.md. "
     "For TaskScout Cloud local Taskwarrior 3.6+ sync/backup, follow references/cloud-local-sync.md (or https://taskscout.org/cloud-local-sync/): keep sync.encryption_secret out of chat and shell history, check existing local tasks (isolate via TASKRC/TASKDATA or, when migrating from an older Taskwarrior or another sync backend, back up and export JSON with rc.hooks=off before upgrading to 3.6+ and importing with rc.hooks=off rc.recurrence=no into a fresh synced database), put recurrence=no and sync.server.* in a chmod 600 included config file before the first task sync, verify task _get rc.recurrence is no, and schedule a daily cron running task rc.recurrence=no rc.confirmation=off sync. "
@@ -46,7 +46,7 @@ mcp = FastMCP("taskscout", instructions=(
     "Keep UUIDs and closeout events in context (never print closeout event tokens); request include_details only for custom metadata. Single-write reply_to_user already includes any project_definition_prompt question after '---'; copy it verbatim instead of rephrasing. "
     "In custom lists, use plain titles, italicize titles in prose/dependencies, omit empty fields, space-separate inline-code tags, inline-code project names in metadata replies, label blocked_by as 'depends on', omit counts from headings, and copy overflow_bullets. "
     "Separate any appended aside with '---' (blank lines both sides) and stop after the first aside. After a nonempty agenda, append one terse question (<=12 words) offering substantive help doing one listed task (e.g. 'Draft a short note for Aunt June?'—never merely marking it done), without alternatives; omit unsolicited offers/questions on empty agendas and all other reports/writes. "
-    "Call set_wip_limit only after user choice. Call project metadata tools only after user supply/confirmation (never preemptively or in the same turn as asking). Resolve short corrections via prior turn and list_labels, preserving other confirmed fields. Use finite (observable finish condition) vs perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive from completion criteria. "
+    "Use settings(action='get_settings') when asked about current settings or formatting. Call set_wip_limit, set_date_format, and set_time_format only after user choice. Call project metadata tools only after user supply/confirmation (never preemptively or in the same turn as asking). Resolve short corrections via prior turn and list_labels, preserving other confirmed fields. Use finite (observable finish condition) vs perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive from completion criteria. "
     "When auto-labeling is enabled, save a missing tag meaning via save_tag_meaning(inferred=true) after a write only when observed usage supports a useful definition (no guesses or prompts)."
 ))
 SCRIPTS = Path(__file__).resolve().parent
@@ -1544,6 +1544,7 @@ def remember_lookup_alias(canonical: str, alias: str) -> dict:
 
 
 SETTINGS_ACTIONS = (
+    "get_settings",
     "set_wip_limit",
     "set_date_format",
     "set_time_format",
@@ -1561,6 +1562,7 @@ SETTINGS_ACTIONS = (
 @mcp.tool()
 def settings(
     action: Literal[
+        "get_settings",
         "set_wip_limit",
         "set_date_format",
         "set_time_format",
@@ -1590,6 +1592,9 @@ def settings(
     """Manage private TaskScout metadata, WIP limit, date/time format, closeouts, tag meanings, and aliases (separate from read-only reports)."""
     if error := _validate_choice(action, SETTINGS_ACTIONS, "action"):
         return error
+    if action == "get_settings":
+        from task_reports import get_settings
+        return get_settings()
     if action == "set_wip_limit":
         if limit is None:
             return _error_response("Provide limit (positive integer or 'unlimited').")
