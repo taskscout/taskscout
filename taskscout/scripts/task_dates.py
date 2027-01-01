@@ -13,8 +13,24 @@ DATE_FORMATS = ("iso", "european", "american")
 TIME_FORMATS = ("24h", "12h")
 
 
-def format_date(value, date_format="iso"):
+def configured_date_format():
+    """Return the saved output date format, defaulting to 'iso'."""
+    from lookup_aliases import glossary_path, read_glossary
+    value = read_glossary(glossary_path()).get("date_format", os.environ.get("TASKSCOUT_DATE_FORMAT", "iso"))
+    return value if value in DATE_FORMATS else "iso"
+
+
+def configured_time_format():
+    """Return the saved output time format, defaulting to '24h'."""
+    from lookup_aliases import glossary_path, read_glossary
+    value = read_glossary(glossary_path()).get("time_format", os.environ.get("TASKSCOUT_TIME_FORMAT", "24h"))
+    return value if value in TIME_FORMATS else "24h"
+
+
+def format_date(value, date_format=None):
     """Format a date object in the configured output format."""
+    if date_format is None:
+        date_format = configured_date_format()
     if date_format == "european":
         return f"{value.day} {MONTHS[value.month - 1]} {value:%Y}"
     if date_format == "american":
@@ -22,8 +38,10 @@ def format_date(value, date_format="iso"):
     return value.isoformat()
 
 
-def format_time(value, time_format="24h"):
+def format_time(value, time_format=None):
     """Format a time or datetime object in the configured output format."""
+    if time_format is None:
+        time_format = configured_time_format()
     if time_format == "12h":
         hour = value.hour % 12 or 12
         suffix = "am" if value.hour < 12 else "pm"
@@ -188,7 +206,11 @@ def task_title_in_prose(title):
     return f"*{escape_markdown(title)}*"
 
 
-def confirmation(action, title, timing, *, date_only=(), labels=(), today=None, date_format="iso", time_format="24h"):
+def confirmation(action, title, timing, *, date_only=(), labels=(), today=None, date_format=None, time_format=None):
+    if date_format is None:
+        date_format = configured_date_format()
+    if time_format is None:
+        time_format = configured_time_format()
     fields = list(labels)
     for name in ("wait", "scheduled", "due"):
         field = f"{name}_local"
@@ -205,7 +227,11 @@ def confirmation(action, title, timing, *, date_only=(), labels=(), today=None, 
     return f"{action} {task_title_in_prose(title)}{metadata}."
 
 
-def display_local_datetime(local, date_format="iso", time_format="24h"):
+def display_local_datetime(local, date_format=None, time_format=None):
+    if date_format is None:
+        date_format = configured_date_format()
+    if time_format is None:
+        time_format = configured_time_format()
     formatted_day = format_date(local.date(), date_format)
     if local.time() == time.min:
         return formatted_day
@@ -213,7 +239,7 @@ def display_local_datetime(local, date_format="iso", time_format="24h"):
     return f"{formatted_day} at {clock}"
 
 
-def display_timestamp(value, zone, date_format="iso", time_format="24h"):
+def display_timestamp(value, zone, date_format=None, time_format=None):
     """Format a stored date or timestamp for display in the user's local zone."""
     if not isinstance(value, str):
         return value
@@ -231,8 +257,12 @@ def display_timestamp(value, zone, date_format="iso", time_format="24h"):
     return display_local_datetime(local, date_format=date_format, time_format=time_format)
 
 
-def display_task_dates(data, zone, date_format="iso", time_format="24h"):
+def display_task_dates(data, zone, date_format=None, time_format=None):
     """Convert raw task dates at the model boundary; preserve native recurrence rules."""
+    if date_format is None:
+        date_format = configured_date_format()
+    if time_format is None:
+        time_format = configured_time_format()
     if isinstance(data, list):
         return [display_task_dates(item, zone, date_format=date_format, time_format=time_format) for item in data]
     if isinstance(data, dict):
@@ -243,7 +273,11 @@ def display_task_dates(data, zone, date_format="iso", time_format="24h"):
     return data
 
 
-def display_iteration_rule(rule, zone=None, date_format="iso", time_format="24h"):
+def display_iteration_rule(rule, zone=None, date_format=None, time_format=None):
+    if date_format is None:
+        date_format = configured_date_format()
+    if time_format is None:
+        time_format = configured_time_format()
     def format_until(match):
         value = match[1].upper()
         if len(value) == 8:

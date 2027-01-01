@@ -82,12 +82,6 @@ def save_wip_choice(choice):
     return {"wip_limit": choice, "reply_to_user": confirmation}
 
 
-def configured_date_format():
-    glossary = read_glossary(glossary_path())
-    value = glossary.get("date_format", os.environ.get("TASKSCOUT_DATE_FORMAT", "iso"))
-    return value if value in ("iso", "european", "american") else "iso"
-
-
 def save_date_format(date_format):
     if date_format not in ("iso", "european", "american"):
         raise ValueError("Choose date_format from 'iso', 'european', or 'american'.")
@@ -99,12 +93,6 @@ def save_date_format(date_format):
         "american": "American (Dec 9, 2026)",
     }
     return {"date_format": date_format, "reply_to_user": f"Saved output date format: {labels[date_format]}."}
-
-
-def configured_time_format():
-    glossary = read_glossary(glossary_path())
-    value = glossary.get("time_format", os.environ.get("TASKSCOUT_TIME_FORMAT", "24h"))
-    return value if value in ("24h", "12h") else "24h"
 
 
 def save_time_format(time_format):
