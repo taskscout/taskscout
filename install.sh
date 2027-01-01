@@ -76,8 +76,6 @@ Usage: install.sh [access options]
 
   --access local|agent|local-http|cloud
                                        Choose how to access TaskScout.
-  --remote-method ssh|openai-tunnel    Choose the private direct MCP connection.
-  --ssh-destination USER@HOST          Remember the SSH destination or host alias.
   --http-port PORT                     Loopback port for --access local-http (default: 8765).
   --install-service                    Install a persistent user service for --access local-http.
   --no-service                         Do not install a persistent service for --access local-http.
@@ -99,8 +97,6 @@ load_preferences() {
     while IFS='=' read -r key value; do
       case "$key" in
         access) access_choice="$value" ;;
-        remote_method) remote_method="$value" ;;
-        ssh_destination) ssh_destination="$value" ;;
         http_port) http_port="$value" ;;
         install_service) install_service="$value" ;;
         install_agent) install_agent="$value" ;;
@@ -203,28 +199,9 @@ ask_opencode_agent() {
   done
 }
 
-ask_remote_method() {
-  local default=1 answer
-  if [[ "$remote_method" == openai-tunnel ]]; then
-    default=2
-  fi
-  printf '\nChoose a private direct MCP connection:\n' >&3
-  printf '  1. Authenticated SSH (stdio clients on another machine)\n  2. OpenAI Secure MCP Tunnel (supported OpenAI clients)\n' >&3
-  while true; do
-    printf 'Choose [1-2, default %s]: ' "$default" >&3
-    read -r answer <&3 || return 1
-    case "${answer:-$default}" in
-      1) remote_method=ssh; return 0 ;;
-      2) remote_method=openai-tunnel; return 0 ;;
-      *) printf 'Enter 1 or 2.\n' >&3 ;;
-    esac
-  done
-}
-
 choose_access() {
-  local requested_access="$1" requested_method="$2" requested_destination="$3"
-  local requested_port="$4" requested_service="$5"
-  local reconfigure="$6" interactive="$7" previous_method="$remote_method" answer
+  local requested_access="$1" requested_port="$2" requested_service="$3"
+  local reconfigure="$4" interactive="$5"
   if [[ -n "$requested_access" ]]; then
     access_choice="$requested_access"
   elif [[ "$reconfigure" == true || -z "$access_choice" ]]; then
@@ -239,26 +216,14 @@ choose_access() {
   fi
   case "$access_choice" in
     local|agent|cloud)
-      if [[ -n "$requested_method$requested_destination" ]]; then
-        printf 'Remote connection options require --access direct.\n' >&2
-        return 1
-      fi
       if [[ -n "$requested_port$requested_service" ]]; then
         printf 'HTTP listener options require --access local-http.\n' >&2
         return 1
       fi
-      remote_method=""
-      ssh_destination=""
       http_port=""
       install_service=""
       ;;
     local-http)
-      if [[ -n "$requested_method$requested_destination" ]]; then
-        printf 'Remote connection options require --access direct.\n' >&2
-        return 1
-      fi
-      remote_method=""
-      ssh_destination=""
       if [[ -n "$requested_port" ]]; then
         http_port="$requested_port"
       fi
@@ -277,51 +242,6 @@ choose_access() {
         return 1
       fi
       ;;
-    direct)
-      if [[ -n "$requested_port$requested_service" ]]; then
-        printf 'HTTP listener options require --access local-http.\n' >&2
-        return 1
-      fi
-      http_port=""
-      install_service=""
-      if [[ -n "$requested_method" ]]; then
-        remote_method="$requested_method"
-      elif [[ "$reconfigure" == true || -z "$remote_method" ]]; then
-        if [[ "$interactive" == true ]]; then
-          ask_remote_method
-        else
-          printf 'Choose --remote-method ssh or openai-tunnel for direct access.\n' >&2
-          return 1
-        fi
-      fi
-      case "$remote_method" in
-        ssh)
-          if [[ -n "$requested_destination" ]]; then
-            ssh_destination="$requested_destination"
-          elif [[ "$interactive" == true && ( "$reconfigure" == true || "$previous_method" != ssh ||
-                 ( "$requested_access" == direct && -z "$ssh_destination" ) ) ]]; then
-            printf 'SSH destination (user@host or alias; optional) [%s]: ' "$ssh_destination" >&3
-            read -r answer <&3 || return 1
-            ssh_destination="${answer:-$ssh_destination}"
-          fi
-          if [[ -n "$ssh_destination" && ! "$ssh_destination" =~ ^[[:alnum:]_][[:alnum:]_.@:+-]*$ ]]; then
-            printf 'Use an SSH host alias or user@host as the destination.\n' >&2
-            return 1
-          fi
-          ;;
-        openai-tunnel)
-          if [[ -n "$requested_destination" ]]; then
-            printf 'An SSH destination requires --remote-method ssh.\n' >&2
-            return 1
-          fi
-          ssh_destination=""
-          ;;
-        *)
-          printf 'Invalid remote method. Select --remote-method ssh or openai-tunnel.\n' >&2
-          return 1
-          ;;
-      esac
-      ;;
     *)
       printf 'Invalid access choice. Select --access local, agent, local-http, or cloud.\n' >&2
       return 1
@@ -334,11 +254,10 @@ save_preferences() {
   mkdir -p "$(dirname "$file")"
   pending=$(mktemp "$(dirname "$file")/.installer-choices.XXXXXXXX")
   if [[ "$access_choice" == local-http ]]; then
-    printf 'access=%s\nremote_method=%s\nssh_destination=%s\nhttp_port=%s\ninstall_service=%s\n' \
-      "$access_choice" "$remote_method" "$ssh_destination" "$http_port" "$install_service" > "$pending"
+    printf 'access=%s\nhttp_port=%s\ninstall_service=%s\n' \
+      "$access_choice" "$http_port" "$install_service" > "$pending"
   else
-    printf 'access=%s\nremote_method=%s\nssh_destination=%s\n' \
-      "$access_choice" "$remote_method" "$ssh_destination" > "$pending"
+    printf 'access=%s\n' "$access_choice" > "$pending"
   fi
   if [[ -n "$install_agent" ]]; then
     printf 'install_agent=%s\n' "$install_agent" >> "$pending"
@@ -474,27 +393,6 @@ show_access_setup() {
         printf 'Claude Code: use Remote Control from a local session.\n'
       fi
       printf 'See https://taskscout.org/install/#access-taskscout-remotely\n'
-      ;;
-    direct)
-      launcher="$destination/bin/taskscout-mcp"
-      printf -v quoted_launcher '%q' "$launcher"
-      printf 'Access choice: private direct MCP (%s).\n' "$remote_method"
-      if ! command -v uv >/dev/null 2>&1; then
-        printf 'Install uv on this computer before connecting the remote client.\n' >&2
-      fi
-      if [[ "$remote_method" == ssh ]]; then
-        printf 'Use your authenticated SSH connection from the other computer. The MCP stdio command is:\n'
-        printf '  ssh -T -o BatchMode=yes %q %q\n' "${ssh_destination:-user@your-host}" "$quoted_launcher"
-      else
-        printf 'Use this installed command in your private Secure MCP Tunnel stdio profile:\n'
-        printf '  %s\n' "$quoted_launcher"
-        printf 'For a new connection, authorize a tunnel in your OpenAI account, then initialize its profile:\n'
-        printf '  tunnel-client init --sample sample_mcp_stdio_local --profile taskscout --tunnel-id YOUR_TUNNEL_ID --mcp-command %q\n' "$quoted_launcher"
-        printf '  tunnel-client doctor --profile taskscout --explain\n'
-        printf '  tunnel-client run --profile taskscout\n'
-        printf 'For an existing connection, restart your configured tunnel client after updating.\n'
-      fi
-      printf 'Connection setup and verification: https://taskscout.org/install/#access-taskscout-remotely\n'
       ;;
     local-http)
       launcher="$destination/bin/taskscout-mcp-http"
@@ -750,19 +648,17 @@ ensure_ubuntu_taskwarrior() {
 }
 
 install_taskscout() {
-  local requested_access="" requested_method="" requested_destination="" requested_ref=""
+  local requested_access="" requested_ref=""
   local requested_port="" requested_service="" requested_agent=""
   local reconfigure=false non_interactive=false interactive=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --access|--remote-method|--ssh-destination|--http-port|--ref)
+      --access|--http-port|--ref)
         if [[ $# -lt 2 || "$2" == --* || -z "$2" ]]; then
           usage >&2; return 1
         fi
         case "$1" in
           --access) requested_access="$2" ;;
-          --remote-method) requested_method="$2" ;;
-          --ssh-destination) requested_destination="$2" ;;
           --http-port) requested_port="$2" ;;
           --ref) requested_ref="$2" ;;
         esac
@@ -784,7 +680,7 @@ install_taskscout() {
   local repository="https://github.com/taskscout/taskscout"
   local ref revision downloaded_revision
   local preferences="${XDG_CONFIG_HOME:-$HOME/.config}/taskscout/installer.conf"
-  local access_choice="" remote_method="" ssh_destination="" http_port="" install_service="" install_agent=""
+  local access_choice="" http_port="" install_service="" install_agent=""
 
   load_preferences "$preferences"
   if [[ "$non_interactive" == false && ( -t 0 || -t 1 || -t 2 ) ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
@@ -792,7 +688,7 @@ install_taskscout() {
   fi
 
   check_destination "$mcp_destination" scripts/taskscout_mcp.py
-  choose_access "$requested_access" "$requested_method" "$requested_destination" "$requested_port" "$requested_service" "$reconfigure" "$interactive"
+  choose_access "$requested_access" "$requested_port" "$requested_service" "$reconfigure" "$interactive"
   if [[ -n "$requested_agent" ]]; then
     install_agent="$requested_agent"
   elif [[ "$interactive" == true && ( "$reconfigure" == true || -z "$install_agent" ) ]]; then
@@ -871,9 +767,7 @@ ensure_git() {
   printf '%s\n' "$revision" > "$staged_source/REVISION"
 
   stage_mcp "$staged_source" "$staging/mcp"
-  if [[ "$access_choice" == direct ]]; then
-    stage_remote_launcher "$staging/mcp" "$mcp_destination"
-  elif [[ "$access_choice" == local-http ]]; then
+  if [[ "$access_choice" == local-http ]]; then
     stage_http_launcher "$staging/mcp" "$mcp_destination" "$http_port"
   fi
   replace_component "$staging/mcp" "$mcp_destination" "$mcp_parent" "TaskScout MCP $revision"

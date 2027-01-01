@@ -141,7 +141,7 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual(config["mcp"]["servers"]["taskscout"]["command"][-1], str(self.server))
         self.assertNotIn("agents", config)
         self.assertEqual(self.saved_choices(), {
-            "access": "local", "remote_method": "", "ssh_destination": "",
+            "access": "local",
         })
         self.assertEqual(self.preferences.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.launcher.exists())
@@ -182,6 +182,14 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual(self.saved_choices()["access"], "local")
         self.assertEqual(self.saved_choices()["install_agent"], "true")
 
+    def test_direct_access_is_rejected(self):
+        result = subprocess.run(
+            [BASH, str(ROOT / "install.sh"), "--non-interactive", "--access", "direct"],
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid access choice. Select --access local, agent, local-http, or cloud.", result.stderr)
+
     def test_invalid_access_choice_is_rejected(self):
         result = subprocess.run(
             [BASH, str(ROOT / "install.sh"), "--non-interactive", "--access", "bogus"],
@@ -198,45 +206,6 @@ printf '%s\\n' "$*" >> "$REGISTRATION_LOG" """)
         self.assertEqual(self.saved_choices()["access"], "local")
         self.assertEqual(self.saved_choices()["install_agent"], "false")
         self.assertTrue(self.server.is_file())
-
-    def test_direct_ssh_preferences_and_launcher_survive_upgrade(self):
-        result = self.install("--non-interactive", "--access", "direct",
-                              "--remote-method", "ssh", "--ssh-destination", "scout@workstation")
-        self.assertIn("ssh -T -o BatchMode=yes scout@workstation", result.stdout)
-        self.assertEqual(self.saved_choices(), {
-            "access": "direct", "remote_method": "ssh", "ssh_destination": "scout@workstation",
-        })
-        self.assertTrue(self.launcher.is_file())
-        self.assertTrue(os.access(self.launcher, os.X_OK))
-        self.stub("uv", """printf '%s\\n' "$@" >> "$REGISTRATION_LOG" """)
-        subprocess.run([str(self.launcher)], env=self.env, check=True)
-        self.assertIn(str(self.server), self.log.read_text())
-        result = self.install("--non-interactive")
-        self.assertIn("scout@workstation", result.stdout)
-        self.assertEqual(self.saved_choices()["remote_method"], "ssh")
-        self.assertTrue(self.launcher.is_file())
-        self.install("--access", "local", "--non-interactive")
-        self.assertEqual(self.saved_choices()["access"], "local")
-        self.assertFalse(self.launcher.exists())
-
-    def test_tunnel_choice_is_retained_without_credentials(self):
-        result = self.install("--non-interactive", "--access", "direct",
-                              "--remote-method", "openai-tunnel")
-        self.assertIn("Secure MCP Tunnel stdio profile", result.stdout)
-        self.assertEqual(self.saved_choices(), {
-            "access": "direct", "remote_method": "openai-tunnel", "ssh_destination": "",
-        })
-        result = self.install("--non-interactive")
-        self.assertIn("Secure MCP Tunnel stdio profile", result.stdout)
-        self.assertEqual(self.saved_choices()["remote_method"], "openai-tunnel")
-
-    def test_direct_access_does_not_guess_a_method_without_a_terminal(self):
-        result = subprocess.run([BASH, str(ROOT / "install.sh"), "--non-interactive",
-                                 "--access", "direct"], env=self.env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Choose --remote-method", result.stderr)
-        self.assertFalse(self.preferences.exists())
-        self.assertFalse(self.mcp.exists())
 
     def test_installer_preferences_are_never_executed(self):
         self.preferences.parent.mkdir(parents=True)
@@ -341,7 +310,7 @@ fi""")
         self.assertTrue(plist.is_file())
         self.assertIn(str(http_launcher), plist.read_text())
         self.assertEqual(self.saved_choices(), {
-            "access": "local-http", "remote_method": "", "ssh_destination": "",
+            "access": "local-http",
             "http_port": "9123", "install_service": "true",
         })
 
@@ -393,7 +362,7 @@ fi""")
         self.assertIn("Local HTTP listener runs a private Streamable HTTP server on 127.0.0.1", output)
         self.assertIn("persistent user-level system service", output)
         self.assertEqual(self.saved_choices(), {
-            "access": "local-http", "remote_method": "", "ssh_destination": "",
+            "access": "local-http",
             "http_port": "9001", "install_service": "false", "install_agent": "false",
         })
         self.assertFalse((self.home / "config" / "systemd" / "user" / "taskscout-mcp-http.service").exists())
@@ -420,7 +389,7 @@ fi""")
         self.assertIn("cloud-local-sync", result.stdout)
         self.assertIn("recurrence disabled", result.stdout)
         self.assertEqual(self.saved_choices(), {
-            "access": "cloud", "remote_method": "", "ssh_destination": "",
+            "access": "cloud",
         })
 
 if __name__ == "__main__":
