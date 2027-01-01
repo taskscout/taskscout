@@ -31,6 +31,21 @@ def task_rows(*filters):
     return json.loads(result.stdout)
 
 
+def project_definition_question(name, meaning="", intention=None, finish_condition=""):
+    """Build a concise user-facing question for whichever metadata fields are missing."""
+    has_meaning = isinstance(meaning, str) and bool(meaning.strip())
+    has_finish = isinstance(finish_condition, str) and bool(finish_condition.strip())
+    if intention == "perpetual" or (intention == "finite" and has_finish):
+        return f"What’s the `{name}` project for?"
+    if intention == "finite":
+        if has_meaning:
+            return f"At what point will you consider the `{name}` project done?"
+        return f"What’s the `{name}` project for — and at what point will you consider it done?"
+    if has_meaning:
+        return f"Is the `{name}` project perpetual, or at what point will you consider it done?"
+    return f"What’s the `{name}` project for — and is it perpetual, or at what point will you consider it done?"
+
+
 def pending(review=False, project=None):
     if project is not None:
         project, project_error = validate_project_name(project)
@@ -60,11 +75,14 @@ def pending(review=False, project=None):
             continue
         intention = entry.get("intention")
         if name not in candidates:
+            meaning = entry.get("meaning", "")
+            finish_condition = entry.get("finish_condition", "")
             candidates[name] = {
                 "name": name,
-                "meaning": entry.get("meaning", ""),
+                "meaning": meaning,
                 "intention": intention,
-                "finish_condition": entry.get("finish_condition", ""),
+                "finish_condition": finish_condition,
+                "question": project_definition_question(name, meaning, intention, finish_condition),
                 "examples": [],
             }
         examples = candidates[name]["examples"]

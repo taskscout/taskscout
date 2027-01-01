@@ -42,10 +42,10 @@ mcp = FastMCP("taskscout", instructions=(
     "Handle every clause, coordinated verb, and listed distinct item before replying (e.g. 'plan X and buy Y' or 'play A, B, and C' adds each, setting prerequisite_uuid when one enables another). When a new action prepares for a known existing task, add it first (omitting a purpose phrase naming that task, e.g. 'Buy stamps' for 'Mail thank-you card'), then link_dependency only when one clearly requires the other (shared topic alone is insufficient); use unlink_dependency to remove a link. "
     "Use find_open then complete (pass completed_date for past completions), start, stop, rename, or explicit delete with verified UUID and exact title; never treat start or delete as completion. Use find_closed for undo only. "
     "Route read-only questions to the narrowest report: agenda (day overview), deadlines, overdue, next, in_progress, review, inspect (one task: timing, status, tags, recurrence, dependencies/unlocks, timeline, annotations—not deadlines/agenda), query (filtered/topic lists), recent (activity or whether/when done recently—not history aggregates), projects (workload, health flags, next actions, single-project metadata/history), dependencies (chains, blockers, cycles, dangling links), hygiene (planning gaps, unassigned, stale, duplicates), list_labels. "
-    "Copy reply_to_user verbatim for a standalone report (including errors) or single write; for multiple writes, copy each reply_to_user_bullet in action order, then any requested draft. Confirmations imply sync and verification (mention either only on error); never recalculate verified local dates/weekdays. "
-    "Keep UUIDs and closeout events in context (never print closeout event tokens); request include_details only for custom metadata. Present any returned project_definition_prompt as one short paragraph without 'Optional', grounded in example tasks, asking only about missing scope and/or completion criteria (if endpoint is unclear, ask what would count as completion, if anything). "
+    "Copy reply_to_user verbatim for a standalone report (including errors) or single write; for multiple writes, copy each reply_to_user_bullet in action order, then any requested draft (or one returned project_definition_prompt question after '---' if no other aside is present). Confirmations imply sync and verification (mention either only on error); never recalculate verified local dates/weekdays. "
+    "Keep UUIDs and closeout events in context (never print closeout event tokens); request include_details only for custom metadata. Single-write reply_to_user already includes any project_definition_prompt question after '---'; copy it verbatim instead of rephrasing. "
     "In custom lists, use plain titles, italicize titles in prose/dependencies, omit empty fields, space-separate inline-code tags, inline-code project names in metadata replies, label blocked_by as 'depends on', omit counts from headings, and copy overflow_bullets. "
-    "Separate any appended aside with '---' (blank lines both sides) and stop after the first aside. After a nonempty agenda, append one short question offering substantive help doing one listed task (drafting, researching, or outlining steps—never merely marking it done), without alternatives; omit unsolicited offers/questions on empty agendas and all other reports/writes. "
+    "Separate any appended aside with '---' (blank lines both sides) and stop after the first aside. After a nonempty agenda, append one terse question (<=12 words) offering substantive help doing one listed task (e.g. 'Draft a short note for Aunt June?'—never merely marking it done), without alternatives; omit unsolicited offers/questions on empty agendas and all other reports/writes. "
     "Call set_wip_limit only after user choice. Call project metadata tools only after user supply/confirmation (never preemptively or in the same turn as asking). Resolve short corrections via prior turn and list_labels, preserving other confirmed fields. Use finite (observable finish condition) vs perpetual (no intended finish condition); 'ongoing' describes activity, not intention—derive from completion criteria. "
     "When auto-labeling is enabled, save a missing tag meaning via save_tag_meaning(inferred=true) after a write only when observed usage supports a useful definition (no guesses or prompts)."
 ))
@@ -136,7 +136,10 @@ def run(helper: Path, *args: str, key: str, expected: type) -> dict:
             if definitions["status"] == "ok":
                 projects = definitions["definitions"]["projects"]
                 if projects:
-                    response["project_definition_prompt"] = projects[0]
+                    prompt = projects[0]
+                    response["project_definition_prompt"] = prompt
+                    if question := prompt.get("question"):
+                        response["reply_to_user"] += f"\n\n---\n\n{question}"
     return response
 
 
@@ -495,7 +498,20 @@ def pending_project_metadata(review: bool = False) -> dict:
     if glossary_error is not None:
         return glossary_error
     args = ["--review"] if review else []
-    return run(PROJECT_METADATA, "pending", *args, key="definitions", expected=dict)
+    response = run(PROJECT_METADATA, "pending", *args, key="definitions", expected=dict)
+    if response["status"] == "ok":
+        definitions = response["definitions"]
+        questions = [item["question"] for item in definitions.get("projects", ()) if item.get("question")]
+        if not questions:
+            response["reply_to_user"] = "No active projects need definitions."
+        elif not review and len(questions) == 1:
+            response["reply_to_user"] = questions[0]
+        else:
+            bullets = [f"- {q}" for q in questions]
+            if remaining := definitions.get("remaining", 0):
+                bullets.append(f"- ... and {remaining} more")
+            response["reply_to_user"] = "\n".join(bullets)
+    return response
 
 
 def save_project_metadata(
@@ -1454,6 +1470,9 @@ def _run_bulk_targets(action, targets: list[dict]) -> dict:
     if errors < len(results):
         if suggestion := next((res.get("label_suggestion") for res in results if res.get("label_suggestion")), None):
             reply += f"\n\n---\n\n{suggestion}"
+        elif prompt := next((res.get("project_definition_prompt") for res in results if res.get("project_definition_prompt")), None):
+            if question := prompt.get("question"):
+                reply += f"\n\n---\n\n{question}"
     return {
         "status": "error" if errors == len(results) else ("partial" if errors else "ok"),
         "count": len(results),

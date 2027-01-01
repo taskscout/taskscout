@@ -1579,7 +1579,27 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
                 self.assertEqual(PM.pending(project="snoozed"), {"projects": [], "remaining": 0})
             scoped_service = PM.pending(project="service")["projects"]
             self.assertEqual([item["name"] for item in scoped_service], ["service"])
+            self.assertEqual(
+                scoped_service[0]["question"],
+                "Is the `service` project perpetual, or at what point will you consider it done?",
+            )
             self.assertEqual([item["name"] for item in PM.pending()["projects"]], ["service"])
+        self.assertEqual(
+            PM.project_definition_question("home.shed"),
+            "What’s the `home.shed` project for — and is it perpetual, or at what point will you consider it done?",
+        )
+        self.assertEqual(
+            PM.project_definition_question("kitchen", meaning="Kitchen remodel", intention="finite"),
+            "At what point will you consider the `kitchen` project done?",
+        )
+        self.assertEqual(
+            PM.project_definition_question("kitchen", intention="finite"),
+            "What’s the `kitchen` project for — and at what point will you consider it done?",
+        )
+        self.assertEqual(
+            PM.project_definition_question("home", intention="perpetual"),
+            "What’s the `home` project for?",
+        )
 
         real_run = subprocess.run
 
@@ -1665,8 +1685,14 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             )
         self.assertEqual(result["status"], "ok")
         self.assertIsNone(result["project_definition_prompt"])
+        self.assertEqual(result["reply_to_user"], "Added.")
         self.assertIsNone(snoozed_result["project_definition_prompt"])
         self.assertEqual(service_result["project_definition_prompt"]["name"], "service")
+        self.assertEqual(
+            service_result["reply_to_user"],
+            "Added.\n\n---\n\nIs the `service` project perpetual, or at what point will you consider it done?",
+        )
+        self.assertEqual(service_result["reply_to_user_bullet"], "- Added.")
         self.assertIsNone(unlabeled_result["project_definition_prompt"])
         self.assertIsNone(existing_result["project_definition_prompt"])
         self.assertEqual(assigned_result["project_definition_prompt"]["name"], "service")
@@ -1679,6 +1705,17 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertIsNone(unlinked_result["project_definition_prompt"])
         meta_calls = [c.args[0][2:] for c in mocked.call_args_list if Path(c.args[0][1]).name == "project_metadata.py"]
         self.assertEqual(meta_calls, [["pending", "--project", "service"], ["pending", "--project", "service"]])
+        with patch.dict(os.environ, self.env):
+            pending_single = MCP.pending_project_metadata()
+            pending_review = MCP.pending_project_metadata(review=True)
+        self.assertEqual(
+            pending_single["reply_to_user"],
+            "Is the `service` project perpetual, or at what point will you consider it done?",
+        )
+        self.assertEqual(
+            pending_review["reply_to_user"],
+            "- Is the `service` project perpetual, or at what point will you consider it done?",
+        )
 
     def test_on_exit_skill_labels_prunes_deleted_only_labels_and_keeps_completed(self):
         import project_metadata as PM
@@ -2150,7 +2187,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         self.assertEqual(dotted["status"], "ok")
         self.assertIsNone(dotted["project_definition_prompt"])
-        self.assertIn("`home` with `+xmas`", dotted["label_suggestion"])
+        self.assertEqual(dotted["label_suggestion"], "New project `home.xmas` — use `home` with `+xmas` instead?")
         self.assertIn("\n\n---\n\n", dotted["reply_to_user"])
         self.assertTrue(dotted["reply_to_user"].endswith(dotted["label_suggestion"]))
 
@@ -2158,26 +2195,38 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertNotIn("label_suggestion", legit_new)
         self.assertIsNotNone(legit_new["project_definition_prompt"])
         self.assertEqual(legit_new["project_definition_prompt"]["name"], "home.shed")
+        self.assertEqual(
+            legit_new["project_definition_prompt"]["question"],
+            "What’s the `home.shed` project for — and is it perpetual, or at what point will you consider it done?",
+        )
+        self.assertTrue(
+            legit_new["reply_to_user"].endswith(
+                "\n\n---\n\n" + legit_new["project_definition_prompt"]["question"],
+            ),
+        )
 
         self.assertEqual(dotted_label["status"], "ok")
         self.assertEqual(dotted_label["task"]["tags"], ["home.errands"])
-        self.assertIn("project `home` with `+errands`", dotted_label["label_suggestion"])
+        self.assertEqual(
+            dotted_label["label_suggestion"],
+            "New tag `+home.errands` — use project `home` with `+errands` instead?",
+        )
 
         self.assertEqual(tag_typo["status"], "ok")
-        self.assertIn("did you mean `+errands`", tag_typo["label_suggestion"])
+        self.assertEqual(tag_typo["label_suggestion"], "New tag `+errand` — use `+errands` instead?")
 
         self.assertEqual(proj_typo["status"], "ok")
-        self.assertIn("did you mean `sec.locksport`", proj_typo["label_suggestion"])
+        self.assertEqual(proj_typo["label_suggestion"], "New project `sec.locksoprt` — use `sec.locksport` instead?")
 
         self.assertEqual(modified["status"], "ok")
-        self.assertIn("`home` with `+decor`", modified["label_suggestion"])
+        self.assertEqual(modified["label_suggestion"], "New project `home.decor` — use `home` with `+decor` instead?")
         self.assertIsNone(modified["project_definition_prompt"])
 
         self.assertEqual(recurring["status"], "ok")
         head, sep, tail = recurring["reply_to_user"].partition("\n\n---\n\n")
         self.assertEqual(sep, "\n\n---\n\n")
         self.assertIn("Repeats on the original schedule", head)
-        self.assertIn("`home` with `+gifts`", tail)
+        self.assertEqual(tail, "New project `home.gifts` — use `home` with `+gifts` instead?")
 
     def test_predefined_project_visibility_and_delete_metadata(self):
         meta = (sys.executable, str(SCRIPTS / "project_metadata.py"))

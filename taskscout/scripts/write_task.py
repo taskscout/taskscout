@@ -363,25 +363,10 @@ def _label_correction_suggestion(task_uuid, written_project, added_tags, prior_r
                         or parent in known_defs
                         or bool(other_non_deleted(f"project.is:{parent}"))
                     )
-                    if parent_known:
-                        if any(r.get("project") == parent and tag_part in r.get("tags", ()) for r in open_non_deleted):
-                            return (
-                                f"Project `{written_project}` wasn’t used before, while `{parent}` tasks already use `+{tag_part}`. "
-                                f"Want me to switch this task to `{parent}` with `+{tag_part}`?"
-                            )
-                        tag_rows = other_non_deleted(f"+{tag_part}")
-                        if any(r.get("project") == parent for r in tag_rows):
-                            return (
-                                f"Project `{written_project}` wasn’t used before, while `{parent}` tasks already use `+{tag_part}`. "
-                                f"Want me to switch this task to `{parent}` with `+{tag_part}`?"
-                            )
-                        if tag_part in open_tags or tag_rows:
-                            return (
-                                f"Project `{written_project}` wasn’t used before, while `{parent}` and `+{tag_part}` already exist. "
-                                f"Want me to switch this task to `{parent}` with `+{tag_part}`?"
-                            )
+                    if parent_known and (tag_part in open_tags or bool(other_non_deleted(f"+{tag_part}"))):
+                        return f"New project `{written_project}` — use `{parent}` with `+{tag_part}` instead?"
             if match := _close_label_match(written_project, open_projects | known_defs):
-                return f"Project `{written_project}` wasn’t used before — did you mean `{match}`?"
+                return f"New project `{written_project}` — use `{match}` instead?"
 
     for tag in added_tags:
         if tag in open_tags or other_non_deleted(f"+{tag}"):
@@ -397,12 +382,9 @@ def _label_correction_suggestion(task_uuid, written_project, added_tags, prior_r
                 )
                 tag_known = tag_part in open_tags or bool(other_non_deleted(f"+{tag_part}"))
                 if parent_known and tag_known:
-                    return (
-                        f"Tag `+{tag}` wasn’t used before, while `{parent}` and `+{tag_part}` already exist. "
-                        f"Want me to switch this task to project `{parent}` with `+{tag_part}`?"
-                    )
+                    return f"New tag `+{tag}` — use project `{parent}` with `+{tag_part}` instead?"
         if match := _close_label_match(tag, open_tags, allow_plural=True):
-            return f"Tag `+{tag}` wasn’t used before — did you mean `+{match}`?"
+            return f"New tag `+{tag}` — use `+{match}` instead?"
     return None
 
 

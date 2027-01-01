@@ -86,11 +86,7 @@ def wip_limit_prompt(count):
     return {
         "count": count,
         "suggested_limit": SUGGESTED_WIP_LIMIT,
-        "question": (
-            f"You have {count} {'task' if count == 1 else 'tasks'} in progress. "
-            f"Would you like an advisory limit of {SUGGESTED_WIP_LIMIT}? "
-            "You can also choose another number or unlimited."
-        ),
+        "question": f"{count} {'task' if count == 1 else 'tasks'} in progress — cap active tasks at {SUGGESTED_WIP_LIMIT}?",
     }
 
 
@@ -1791,7 +1787,7 @@ def render_weekly(report, include_details=False):
         elif heading == "Finite projects to close out":
             records[heading] = rows  # Keep the closeout event available for the user's decision.
             bullets = [f"- {inline_code(row['project'])} — done when: {markdown_text(row['finish_condition'])}" for row in rows]
-            questions.extend(f"Has {inline_code(row['project'])} met its finish condition, or does it need another action?" for row in rows)
+            questions.extend(f"Is {inline_code(row['project'])} finished, or still active?" for row in rows)
         else:
             records[heading] = [compact_task(row, include_details) for row in rows]
             bullets = [task_bullet(row, dates=heading != "Someday/Maybe") for row in rows]

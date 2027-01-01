@@ -692,7 +692,7 @@ class ReportTests(unittest.TestCase):
         prompt = self.report("next", "--summary")["wip_limit_prompt"]
         self.assertEqual(prompt["count"], 4)
         self.assertEqual(prompt["suggested_limit"], 3)
-        self.assertIn("unlimited", prompt["question"])
+        self.assertEqual(prompt["question"], "4 tasks in progress — cap active tasks at 3?")
         self.assertEqual(self.report("weekly")["wip_limit_prompt"], prompt)
         self.assertNotIn("wip_limit_prompt", self.report("next", "--summary", "--project", "work"))
         self.assertNotIn("wip_limit_prompt", self.report("agenda"))
@@ -819,7 +819,7 @@ class ReportTests(unittest.TestCase):
             self.run_command("task", uuid, "start")
         weekly = self.report("weekly", "--render-report", "--someday-tag", "later")
         self.assertIn("`application` — done when: Application submitted", weekly["reply_to_user"])
-        self.assertIn("Has `application` met its finish condition", weekly["reply_to_user"])
+        self.assertIn("Is `application` finished, or still active?", weekly["reply_to_user"])
         self.assertNotIn(weekly["wip_limit_prompt"]["question"], weekly["reply_to_user"])
         self.assertEqual(weekly["reply_to_user"].split("\n\n---\n\n")[1].count("?"), 1)
         self.assertEqual(weekly["reply_to_user"].count("\n\n---\n\n"), 1)
