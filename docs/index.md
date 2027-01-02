@@ -2,7 +2,7 @@
 
 Tackle your to-do list and plan your day, with an AI assistant. TaskScout is an MCP server for AI agents such as ChatGPT Codex and OpenCode. The agent runs Taskwarrior on your computer. Chat with it there or connect remotely from your phone. Turn a brain dump into a task list, or line up a whole project so each task unlocks the next.
 
-[Install TaskScout](install.md) on your own computer with one command, or try [TaskScout Cloud](https://cloud.taskscout.org) for confidential, hardware-isolated hosting in Stockholm — no email or personal details required.
+[Install TaskScout](install.md) on your own computer with one command, or try [TaskScout Cloud](https://cloud.taskscout.org) — designed to be the world’s most private AI-assisted task list service, with enforced privacy against co-tenants, cybercriminals, and state-level adversaries. [How it works →](#open-source-and-taskscout-cloud)
 
 ## Example conversation
 

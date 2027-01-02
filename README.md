@@ -2,6 +2,8 @@
 
 Task management in AI chat, built on Taskwarrior. No Taskwarrior experience needed.
 
+Self-host for free (AGPLv3), or use [TaskScout Cloud](https://cloud.taskscout.org) — designed to be the world’s most private AI-assisted task list service, with enforced privacy against hostile tenants, attackers, and state actors.
+
 [Documentation](https://taskscout.org/) · [Install](docs/install.md) · [Update](docs/install.md#update-taskscout)
 
 ## Component
