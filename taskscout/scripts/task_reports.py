@@ -21,7 +21,10 @@ from lookup_aliases import (
     read_glossary, task_error_detail,
 )
 from project_metadata import closeout_cycle
-from task_dates import configured_timezone, display_iteration_rule, escape_markdown, parse_task_timestamp, validate_date_range
+from task_dates import (
+    RECURRENCE_TYPE_NOTES, configured_timezone, display_iteration_rule, escape_markdown,
+    parse_task_timestamp, validate_date_range,
+)
 from task_runner import run_task_command
 
 
@@ -1020,9 +1023,39 @@ def resolve_task_target(
     return matches[0], None
 
 
+def _attach_active_series_recurrence(executable, row, details, zone):
+    """For a completed iterative occurrence missing recurrence fields, attach its active successor's rule."""
+    if (
+        row.get("status") not in CLOSED_STATUSES
+        or not row.get("iter_count")
+        or any(row.get(k) for k in ("iter", "iter_type", "recur"))
+    ):
+        return
+    matches = [
+        item for item in export_rows(executable, ["rc.context=none", "status:iterative", "export"])
+        if item.get("description") == row.get("description")
+        and (not row.get("project") or item.get("project") == row.get("project"))
+    ]
+    if len(matches) != 1:
+        return
+    active = matches[0]
+    if iter_rule := active.get("iter"):
+        details["iter"] = display_iteration_rule(iter_rule, zone)
+    for field in ("iter_type", "recur"):
+        if value := active.get(field):
+            details[field] = value
+    if any(details.get(k) for k in ("iter", "iter_type", "recur")):
+        details["recurrence_source"] = "active_occurrence"
+        if note := RECURRENCE_TYPE_NOTES.get(details.get("iter_type", "")):
+            details["recurrence_note"] = note
+
+
 def inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records=False, now=None):
     open_titles = {uuid: item["description"] for uuid, item in open_by_uuid.items()}
     details = task_details(row, zone, open_titles, include_uuid=True, include_recurrence=True)
+    if iter_type := details.get("iter_type"):
+        if note := RECURRENCE_TYPE_NOTES.get(iter_type):
+            details["recurrence_note"] = note
     if row.get("status") not in CLOSED_STATUSES:
         if is_waiting(row, now):
             details["waiting"] = True
@@ -1088,10 +1121,9 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
             dependents.sort(key=task_sort_key)
             if dependents:
                 unlocks_by_uuid[target_uuid] = dependents
-        return {
-            "found": True,
-            "task": inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records, now=now),
-        }
+        details = inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records, now=now)
+        _attach_active_series_recurrence(executable, row, details, zone)
+        return {"found": True, "task": details}
     open_rows = _export_open_rows_sorted(executable)
     open_by_uuid = {row["uuid"]: row for row in open_rows}
     open_titles = {uuid: row["description"] for uuid, row in open_by_uuid.items()}
@@ -1107,10 +1139,9 @@ def inspect_report(executable, zone, target_uuid=None, title="", include_closed=
         # open_rows is already urgency-sorted, so filtered dependents keep task_sort_key order.
         if dependents := [item for item in open_rows if row["uuid"] in item.get("depends", ())]:
             unlocks_by_uuid[row["uuid"]] = dependents
-    return {
-        "found": True,
-        "task": inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records, now=now),
-    }
+    details = inspect_details(row, zone, open_by_uuid, unlocks_by_uuid, include_records, now=now)
+    _attach_active_series_recurrence(executable, row, details, zone)
+    return {"found": True, "task": details}
 
 
 def bfs_reach(starts, adj):
@@ -1664,6 +1695,7 @@ DEPENDENCY_BLOCKER_KEYS = (
 )
 INSPECT_COMPACT_KEYS = (
     "uuid", "description", "status", "waiting",
+    "iter", "iter_type", "recur", "recurrence_source", "recurrence_note",
     "blocked_by", "blocked_by_refs", "unlocks", "unlocks_refs",
 )
 
@@ -2019,7 +2051,13 @@ def render_inspect(report, include_details=False):
     if timing_parts:
         lines.append("- Timing: " + " · ".join(timing_parts))
     if rec_text := _format_recurrence(task):
-        lines.append(f"- Recurrence: {rec_text}")
+        rec_extra = []
+        if task.get("recurrence_source") == "active_occurrence":
+            rec_extra.append("active occurrence")
+        if rec_note := task.get("recurrence_note"):
+            rec_extra.append(rec_note)
+        suffix = f" ({' — '.join(rec_extra)})" if rec_extra else ""
+        lines.append(f"- Recurrence: {rec_text}{suffix}")
     if blocked := task.get("blocked_by"):
         lines.append("- Depends on: " + _format_titles(blocked))
     if unlocks := task.get("unlocks"):

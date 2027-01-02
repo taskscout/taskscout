@@ -340,3 +340,10 @@ def validate_iteration_rule(interval, zone=None):
         naive = datetime.strptime(until, "%Y%m%dT%H%M%S" if "T" in until else "%Y%m%d")
         return naive.replace(tzinfo=zone) if zone else naive.astimezone()
     return None
+
+
+RECURRENCE_TYPE_NOTES = {
+    "chained": "from completion time",
+    "fixed": "on the original schedule",
+    "fixed+": "on the original schedule, skipping slots whose due time is already in the past",
+}

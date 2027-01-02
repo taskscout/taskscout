@@ -2319,6 +2319,9 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
 
         self.assertEqual(chess_done["status"], "ok")
         self.assertEqual(chess_done["task"]["next_occurrence"]["due"], f"{tomorrow.isoformat()} at 23:59:59")
+        self.assertEqual(chess_done["task"]["next_occurrence"]["iter_type"], "fixed+")
+        self.assertEqual(chess_done["task"]["next_occurrence"]["iter"], "P1D")
+        self.assertIn("past", chess_done["task"]["next_occurrence"]["recurrence_note"])
         self.assertEqual(
             chess_done["reply_to_user"],
             f"Completed *Play chess*. Next occurrence due {tomorrow.isoformat()} at 23:59:59.",
@@ -2328,6 +2331,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             f"- Completed *Play chess*. Next occurrence due {tomorrow.isoformat()} at 23:59:59.",
         )
         self.assertEqual(classic_done["status"], "ok")
+        self.assertEqual(classic_done["task"]["next_occurrence"]["recur"], "1d")
         self.assertEqual(
             classic_done["reply_to_user"],
             f"Completed *Classic daily*. Next occurrence due {tomorrow.isoformat()}.",

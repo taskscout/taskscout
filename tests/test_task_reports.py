@@ -2238,3 +2238,53 @@ class ReportTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "open tasks"):
             task_reports.query_report("task", "status:completed", zone, 10, group_by="readiness")
+
+    def test_inspect_completed_iterative_occurrence_surfaces_active_recurrence(self):
+        from unittest import mock
+        import task_reports
+
+        zone = ZoneInfo("America/Boise")
+        completed_uuid = "167b7548-7434-5a51-bbd3-fbc9d4f8c0c0"
+        active_uuid = "f28ac7a2-2f07-5daf-9e40-3162ce34af25"
+        completed_row = {
+            "uuid": completed_uuid,
+            "description": "Play chess",
+            "status": "completed",
+            "project": "rec",
+            "iter_count": 27,
+            "due": "20270101T065959Z",
+            "end": "20270102T043423Z",
+            "entry": "20261231T042218Z",
+            "modified": "20270102T043423Z",
+        }
+        active_row = {
+            "uuid": active_uuid,
+            "description": "Play chess",
+            "status": "iterative",
+            "project": "rec",
+            "iter": "1d",
+            "iter_type": "fixed+",
+            "iter_count": 28,
+            "due": "20270102T065959Z",
+        }
+
+        def fake_export(_exe, args, *_rest):
+            if f"uuid:{completed_uuid}" in args:
+                return [completed_row]
+            if "status:iterative" in args:
+                return [active_row]
+            return []
+
+        with mock.patch.object(task_reports, "export_rows", side_effect=fake_export):
+            report = task_reports.inspect_report("task", zone, target_uuid=completed_uuid)
+            rendered = task_reports.render_inspect(report)
+
+        self.assertTrue(rendered["found"])
+        self.assertEqual(rendered["task"]["iter_type"], "fixed+")
+        self.assertEqual(rendered["task"]["iter"], "1d")
+        self.assertEqual(rendered["task"]["recurrence_source"], "active_occurrence")
+        self.assertIn("past", rendered["task"]["recurrence_note"])
+        self.assertIn(
+            "- Recurrence: fixed+ `1d` (active occurrence — on the original schedule, skipping slots whose due time is already in the past)",
+            rendered["reply_to_user"],
+        )

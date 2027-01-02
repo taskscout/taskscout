@@ -22,8 +22,8 @@ from lookup_aliases import (
     validate_tag_updates, words,
 )
 from task_dates import (
-    DAY_HELP, configured_timezone, confirmation, display_iteration_rule, escape_markdown,
-    local_datetime, parse_task_timestamp, resolve_completion_date, task_timestamp,
+    DAY_HELP, RECURRENCE_TYPE_NOTES, configured_timezone, confirmation, display_iteration_rule,
+    escape_markdown, local_datetime, parse_task_timestamp, resolve_completion_date, task_timestamp,
     task_title_in_prose, validate_iteration_rule, verified_timing,
 )
 from task_runner import run_task_command
@@ -1134,10 +1134,13 @@ def main(stack):
                 elif record(classic_parent).get("status") != "recurring":
                     row["series_ended"] = True
             if successor is not None:
-                row["next_occurrence"] = {
+                next_occ = {
                     "uuid": successor["uuid"],
-                    **{k: successor[k] for k in ("due", "wait", "scheduled") if successor.get(k)},
+                    **{k: successor[k] for k in ("due", "wait", "scheduled", "iter", "iter_type", "recur") if successor.get(k)},
                 }
+                if note := RECURRENCE_TYPE_NOTES.get(successor.get("iter_type", "")):
+                    next_occ["recurrence_note"] = note
+                row["next_occurrence"] = next_occ
             row["unblocked"] = []
             if dependents:
                 still_blocked = {task["uuid"] for task in export("+BLOCKED", *_uuid_or_filter(dep["uuid"] for dep in dependents))}
