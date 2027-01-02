@@ -87,9 +87,21 @@ jobs:
         if: steps.target.outputs.should_bump == 'true'
         working-directory: taskscout-cloud
         env:
+          EVENT_NAME: ${{ github.event_name }}
           REV: ${{ steps.target.outputs.rev }}
           REF: ${{ steps.target.outputs.ref }}
         run: |
+          OLD_REV=$(awk -F= '/^ARG TASKSCOUT_REV=/{print $2; exit}' Dockerfile)
+          if [ "$OLD_REV" = "$REV" ]; then
+            echo "TASKSCOUT_REV is already ${REV}."
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "push" ] && git -C .. cat-file -e "${OLD_REV}^{commit}" 2>/dev/null; then
+            if [ -z "$(git -C .. diff --name-only "$OLD_REV" "$REV" -- taskscout/)" ]; then
+              echo "No runtime changes under taskscout/ between ${OLD_REV:0:7} and ${REV:0:7}; skipping cloud bump."
+              exit 0
+            fi
+          fi
           sed -i "s/^ARG TASKSCOUT_REV=.*/ARG TASKSCOUT_REV=${REV}/" Dockerfile
           if git diff --quiet Dockerfile; then
             echo "TASKSCOUT_REV is already ${REV}."
