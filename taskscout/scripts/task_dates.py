@@ -32,9 +32,9 @@ def format_date(value, date_format=None):
     if date_format is None:
         date_format = configured_date_format()
     if date_format == "european":
-        return f"{value.day} {MONTHS[value.month - 1]} {value:%Y}"
+        return f"{value.day}\u00a0{MONTHS[value.month - 1]}\u00a0{value:%Y}"
     if date_format == "american":
-        return f"{MONTHS[value.month - 1]} {value.day}, {value:%Y}"
+        return f"{MONTHS[value.month - 1]}\u00a0{value.day},\u00a0{value:%Y}"
     return value.isoformat()
 
 
