@@ -46,8 +46,8 @@ class DateTimeSettingsTests(unittest.TestCase):
     def test_format_date_and_time_variants(self):
         d = date(2026, 12, 9)
         self.assertEqual(task_dates.format_date(d, "iso"), "2026-12-09")
-        self.assertEqual(task_dates.format_date(d, "european"), "9\u00a0Dec\u00a02026")
-        self.assertEqual(task_dates.format_date(d, "american"), "Dec\u00a09,\u00a02026")
+        self.assertEqual(task_dates.format_date(d, "european"), "9.Dec.2026")
+        self.assertEqual(task_dates.format_date(d, "american"), "Dec.9.2026")
 
         self.assertEqual(task_dates.format_time(time(0, 5), "12h"), "12:05am")
         self.assertEqual(task_dates.format_time(time(9, 0), "12h"), "9:00am")
@@ -65,26 +65,26 @@ class DateTimeSettingsTests(unittest.TestCase):
 
         dt = datetime(2026, 12, 9, 9, 0, 0, tzinfo=timezone.utc)
         dt_sec = datetime(2026, 12, 9, 13, 5, 30, tzinfo=timezone.utc)
-        self.assertEqual(task_dates.display_local_datetime(dt), "9\u00a0Dec\u00a02026 at 9:00am")
-        self.assertEqual(task_dates.display_local_datetime(dt_sec), "9\u00a0Dec\u00a02026 at 1:05:30pm")
+        self.assertEqual(task_dates.display_local_datetime(dt), "9.Dec.2026 at 9:00am")
+        self.assertEqual(task_dates.display_local_datetime(dt_sec), "9.Dec.2026 at 1:05:30pm")
         self.assertEqual(
             task_dates.display_task_dates({"due": "20261209T090000Z"}, ZoneInfo("UTC")),
-            {"due": "9\u00a0Dec\u00a02026 at 9:00am"},
+            {"due": "9.Dec.2026 at 9:00am"},
         )
         msg = task_dates.confirmation(
             "Added", "Pay rent", {"due_local": "2026-12-09T09:00:00+00:00"}, today=date(2026, 12, 1)
         )
-        self.assertIn("due: 9\u00a0Dec\u00a02026 at 9:00am", msg)
+        self.assertIn("due: 9.Dec.2026 at 9:00am", msg)
         self.assertEqual(
             task_dates.display_iteration_rule("FREQ=DAILY;UNTIL=20261209"),
-            "FREQ=DAILY;UNTIL=9\u00a0Dec\u00a02026",
+            "FREQ=DAILY;UNTIL=9.Dec.2026",
         )
-        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "9\u00a0Dec\u00a02026 at 9:00am")
-        self.assertEqual(task_reports.display_date("2026-12-09T23:59:59+00:00", "due"), "9\u00a0Dec\u00a02026")
-        self.assertEqual(task_reports.display_date("2026-12-09T13:05:30+00:00", "scheduled"), "9\u00a0Dec\u00a02026 at 1:05:30pm")
+        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "9.Dec.2026 at 9:00am")
+        self.assertEqual(task_reports.display_date("2026-12-09T23:59:59+00:00", "due"), "9.Dec.2026")
+        self.assertEqual(task_reports.display_date("2026-12-09T13:05:30+00:00", "scheduled"), "9.Dec.2026 at 1:05:30pm")
 
         task_reports.save_date_format("american")
-        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "Dec\u00a09,\u00a02026 at 9:00am")
+        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "Dec.9.2026 at 9:00am")
 
     def test_get_settings_and_invalid_values(self):
         os.environ["TASKSCOUT_TIMEZONE"] = "America/Denver"
