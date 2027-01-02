@@ -1,5 +1,6 @@
 """Resolve date-only Taskwarrior fields and format verified local times."""
 
+import calendar
 from datetime import date, datetime, time, timedelta, timezone
 import os
 import re
@@ -96,30 +97,45 @@ def task_timestamp(local):
     return local.astimezone(timezone.utc).strftime(TASK_TIMESTAMP)
 
 
-def resolve_completion_date(day_text, timezone_name):
-    """Resolve an optional completion date; past dates stamp 23:59:59 local time."""
-    cleaned = (day_text or "").strip()
-    if not cleaned:
+def resolve_completion_date(day_text, timezone_name, time_text=""):
+    """Resolve an optional completion date/time; past dates without time stamp 23:59:59 local."""
+    cleaned_day = (day_text or "").strip()
+    cleaned_time = (time_text or "").strip()
+    if not cleaned_day and not cleaned_time:
         return None, None, None
     if not timezone_name:
-        raise ValueError("--timezone is required with --date")
+        raise ValueError("--timezone is required with --date or --time")
     zone = ZoneInfo(timezone_name)
     now = datetime.now(zone)
     today = now.date()
-    lowered = cleaned.casefold()
-    if lowered == "today":
+    if not cleaned_day:
         target = today
-    elif lowered == "yesterday":
-        target = today - timedelta(days=1)
-    elif lowered == "tomorrow":
-        target = today + timedelta(days=1)
     else:
-        try:
-            target = date.fromisoformat(cleaned)
-        except ValueError as error:
-            raise ValueError("Completion date must be today, yesterday, or YYYY-MM-DD.") from error
+        lowered = cleaned_day.casefold()
+        if lowered == "today":
+            target = today
+        elif lowered == "yesterday":
+            target = today - timedelta(days=1)
+        elif lowered == "tomorrow":
+            target = today + timedelta(days=1)
+        else:
+            try:
+                target = date.fromisoformat(cleaned_day)
+            except ValueError as error:
+                raise ValueError("Completion date must be today, yesterday, or YYYY-MM-DD.") from error
     if target > today:
         raise ValueError("Completion date cannot be in the future.")
+    if cleaned_time:
+        try:
+            clock = time.fromisoformat(cleaned_time)
+        except ValueError as error:
+            raise ValueError("Completion time must be in 24-hour HH:MM format.") from error
+        if clock.tzinfo or clock.microsecond:
+            raise ValueError("Completion time must be local with whole seconds.")
+        local = local_datetime(target.isoformat(), clock, zone, now)
+        if local > now:
+            raise ValueError("Completion time cannot be in the future.")
+        return zone, target, task_timestamp(local)
     if target == today:
         return zone, None, None
     end_ts = task_timestamp(local_datetime(target.isoformat(), time(23, 59, 59), zone, now))
@@ -339,6 +355,112 @@ def validate_iteration_rule(interval, zone=None):
             return parse_task_timestamp(until)
         naive = datetime.strptime(until, "%Y%m%dT%H%M%S" if "T" in until else "%Y%m%d")
         return naive.replace(tzinfo=zone) if zone else naive.astimezone()
+    return None
+
+
+SHORT_DURATION = re.compile(r"^([1-9]\d*)([smhdwy])$", re.IGNORECASE)
+
+
+def _add_months(moment, months):
+    total = (moment.month - 1) + months
+    year = moment.year + total // 12
+    month = total % 12 + 1
+    last_day = calendar.monthrange(year, month)[1]
+    return moment.replace(year=year, month=month, day=min(moment.day, last_day))
+
+
+def _parse_iteration_step(rule):
+    """Return (months, delta) for a single recurrence step, or None if unsupported."""
+    text = (rule or "").strip()
+    if not text:
+        return None
+    if match := ISO_DURATION.fullmatch(text):
+        years, months, weeks, days, hours, minutes, seconds = (
+            int(part[:-1]) if part else 0 for part in match.groups()
+        )
+        total_months = years * 12 + months
+        delta = timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
+        if total_months or delta:
+            return total_months, delta
+        return None
+    if match := SHORT_DURATION.fullmatch(text):
+        amount = int(match.group(1))
+        unit = match.group(2).lower()
+        if unit == "y":
+            return amount * 12, timedelta()
+        if unit == "m":
+            return amount, timedelta()
+        unit_deltas = {
+            "s": timedelta(seconds=amount),
+            "h": timedelta(hours=amount),
+            "d": timedelta(days=amount),
+            "w": timedelta(weeks=amount),
+        }
+        return 0, unit_deltas[unit]
+    parts = text.upper().split(";")
+    if not all(RULE_PART.fullmatch(part) for part in parts):
+        return None
+    fields = dict(part.split("=", 1) for part in parts)
+    freq = fields.get("FREQ")
+    interval = int(fields.get("INTERVAL", "1"))
+    if freq == "YEARLY":
+        return 12 * interval, timedelta()
+    if freq == "MONTHLY":
+        return interval, timedelta()
+    delta_map = {
+        "WEEKLY": timedelta(weeks=interval),
+        "DAILY": timedelta(days=interval),
+        "HOURLY": timedelta(hours=interval),
+        "MINUTELY": timedelta(minutes=interval),
+        "SECONDLY": timedelta(seconds=interval),
+    }
+    if freq in delta_map:
+        return 0, delta_map[freq]
+    return None
+
+
+def step_recurrence_due(due_utc, rule, steps):
+    """Advance due_utc by steps occurrences without cumulative day drift."""
+    parsed = _parse_iteration_step(rule)
+    if parsed is None:
+        return None
+    months, delta = parsed
+    result = due_utc
+    if months:
+        result = _add_months(result, months * steps)
+    if delta:
+        result = result + delta * steps
+    return result
+
+
+def resolve_fixed_plus_slot(due_utc, wait_utc, completed_utc, rule, max_steps=10000):
+    """Return (skipped_count, completed_due, completed_wait, next_due, next_wait) for fixed+.
+
+    Picks the latest slot k >= 0 whose opening time (wait_k if wait is set, else due_k)
+    is <= completed_utc. When wait is absent this matches Taskwarrior's native fixed+ rule.
+    """
+    if _parse_iteration_step(rule) is None:
+        return None
+    wait_offset = (due_utc - wait_utc) if wait_utc is not None else None
+
+    def slot(k):
+        d = step_recurrence_due(due_utc, rule, k)
+        w = (d - wait_offset) if wait_offset is not None else None
+        return d, w
+
+    d0, w0 = due_utc, wait_utc
+    if completed_utc <= d0:
+        d1, w1 = slot(1)
+        return 0, d0, w0, d1, w1
+
+    k = 0
+    while k < max_steps:
+        dk, wk = slot(k)
+        dk1, wk1 = slot(k + 1)
+        next_open = wk1 if wait_offset is not None else dk1
+        if completed_utc < next_open:
+            return k, dk, wk, dk1, wk1
+        k += 1
     return None
 
 

@@ -3,7 +3,7 @@
 
 import argparse
 from collections import Counter
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from contextlib import ExitStack, contextmanager
 import fcntl
 import json
@@ -23,8 +23,9 @@ from lookup_aliases import (
 )
 from task_dates import (
     DAY_HELP, RECURRENCE_TYPE_NOTES, configured_timezone, confirmation, display_iteration_rule,
-    escape_markdown, local_datetime, parse_task_timestamp, resolve_completion_date, task_timestamp,
-    task_title_in_prose, validate_iteration_rule, verified_timing,
+    escape_markdown, local_datetime, parse_task_timestamp, resolve_completion_date,
+    resolve_fixed_plus_slot, task_timestamp, task_title_in_prose, validate_iteration_rule,
+    verified_timing,
 )
 from task_runner import run_task_command
 from task_titles import validate_write_title
@@ -703,7 +704,8 @@ def main(stack):
     complete = commands.add_parser("done")
     complete.add_argument("uuid", type=UUID)
     complete.add_argument("--date", help="Completion date (today, yesterday, or YYYY-MM-DD)")
-    complete.add_argument("--timezone", help="IANA time zone, required with --date")
+    complete.add_argument("--time", help="Completion time (24-hour HH:MM)")
+    complete.add_argument("--timezone", help="IANA time zone, required with --date or --time")
     args = parser.parse_args()
 
     expected = {}
@@ -767,8 +769,8 @@ def main(stack):
     zone = None
     backdated_day = None
     backdated_end = None
-    if args.operation == "done" and args.date:
-        zone, backdated_day, backdated_end = resolve_completion_date(args.date, args.timezone)
+    if args.operation == "done" and (args.date or args.time):
+        zone, backdated_day, backdated_end = resolve_completion_date(args.date, args.timezone, args.time)
     if args.operation in ("add", "modify", "duplicate"):
         date_fields = (
             ("due", args.due, args.due_time, time(23, 59, 59)),
@@ -1090,11 +1092,27 @@ def main(stack):
                 and is_iterative
                 and before.get("iter_type") == "chained"
             )
+            fixed_plus_plan = None
+            if (
+                is_iterative
+                and before.get("iter_type") == "fixed+"
+                and before.get("due")
+                and before.get("iter")
+            ):
+                completed_utc = (
+                    parse_task_timestamp(backdated_end)
+                    if backdated_end is not None
+                    else datetime.now(timezone.utc)
+                )
+                wait_0 = parse_task_timestamp(before["wait"]) if before.get("wait") else None
+                fixed_plus_plan = resolve_fixed_plus_slot(
+                    parse_task_timestamp(before["due"]), wait_0, completed_utc, before["iter"],
+                )
             prior_iterative = {r["uuid"] for r in export("status:iterative")} if is_iterative else set()
             successor = None
             successor_checked = False
             successor_modified = False
-            if backdated_end is None:
+            if backdated_end is None and fixed_plus_plan is None:
                 write(task_uuid, "done")
             else:
                 with _batched_sync(True):
@@ -1113,10 +1131,38 @@ def main(stack):
                             if shifts:
                                 write(str(UUID(successor["uuid"])), "modify", *shifts, sync=False)
                                 successor_modified = True
-                    write(task_uuid, "modify", f"end:{backdated_end}", sync=False)
+                    elif fixed_plus_plan is not None:
+                        skipped_count, completed_due, completed_wait, next_due, next_wait = fixed_plus_plan
+                        successor = _find_iterative_successor(prior_iterative, before["description"])
+                        successor_checked = True
+                        if successor is not None:
+                            target_next_due = task_timestamp(next_due)
+                            target_next_wait = task_timestamp(next_wait) if next_wait is not None else None
+                            shifts = []
+                            if successor.get("due") != target_next_due:
+                                shifts.append(f"due:{target_next_due}")
+                            if target_next_wait is not None and successor.get("wait") != target_next_wait:
+                                shifts.append(f"wait:{target_next_wait}")
+                            if shifts:
+                                write(str(UUID(successor["uuid"])), "modify", *shifts, sync=False)
+                                successor_modified = True
+                    completed_mods = []
+                    if fixed_plus_plan is not None and fixed_plus_plan[0] > 0:
+                        completed_mods.append(f"due:{task_timestamp(fixed_plus_plan[1])}")
+                        if fixed_plus_plan[2] is not None:
+                            completed_mods.append(f"wait:{task_timestamp(fixed_plus_plan[2])}")
+                    if backdated_end is not None:
+                        completed_mods.append(f"end:{backdated_end}")
+                    if completed_mods:
+                        write(task_uuid, "modify", *completed_mods, sync=False)
             row = record(task_uuid)
             if row["status"] != "completed" or (backdated_end is not None and row.get("end") != backdated_end):
                 raise ValueError("Completion could not be verified after sync.")
+            if fixed_plus_plan is not None and fixed_plus_plan[0] > 0:
+                row["skipped_prior_count"] = fixed_plus_plan[0]
+                row["previous_occurrence_due"] = before["due"]
+                if before.get("wait"):
+                    row["previous_occurrence_wait"] = before["wait"]
             if is_iterative:
                 if successor_modified:
                     successor = record(str(UUID(successor["uuid"])))

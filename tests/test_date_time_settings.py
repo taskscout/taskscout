@@ -103,6 +103,85 @@ class DateTimeSettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             task_reports.save_time_format("military")
 
+    def test_resolve_completion_date_with_time(self):
+        zone, target, end_ts = task_dates.resolve_completion_date("yesterday", "UTC", "09:30")
+        self.assertEqual(zone, ZoneInfo("UTC"))
+        self.assertTrue(end_ts.endswith("T093000Z"))
+        self.assertEqual(target.isoformat(), end_ts[:4] + "-" + end_ts[4:6] + "-" + end_ts[6:8])
+
+        with self.assertRaises(ValueError):
+            task_dates.resolve_completion_date("yesterday", "UTC", "25:00")
+        with self.assertRaises(ValueError):
+            task_dates.resolve_completion_date("yesterday", "UTC", "09:30+00:00")
+
+    def test_resolve_fixed_plus_slot(self):
+        due0 = datetime(2026, 12, 30, 19, 0, tzinfo=timezone.utc)
+        wait0 = datetime(2026, 12, 30, 15, 0, tzinfo=timezone.utc)
+
+        # On time (before due0) -> slot 0, next is Dec 31
+        skipped, cd, cw, nd, nw = task_dates.resolve_fixed_plus_slot(
+            due0, wait0, datetime(2026, 12, 30, 18, 0, tzinfo=timezone.utc), "P1D"
+        )
+        self.assertEqual(skipped, 0)
+        self.assertEqual(cd, due0)
+        self.assertEqual(cw, wait0)
+        self.assertEqual(nd, datetime(2026, 12, 31, 19, 0, tzinfo=timezone.utc))
+        self.assertEqual(nw, datetime(2026, 12, 31, 15, 0, tzinfo=timezone.utc))
+
+        # Late, before next wait (Dec 31 10:00 < Dec 31 15:00) -> still slot 0
+        skipped, cd, cw, nd, nw = task_dates.resolve_fixed_plus_slot(
+            due0, wait0, datetime(2026, 12, 31, 10, 0, tzinfo=timezone.utc), "P1D"
+        )
+        self.assertEqual(skipped, 0)
+        self.assertEqual(cd, due0)
+        self.assertEqual(nd, datetime(2026, 12, 31, 19, 0, tzinfo=timezone.utc))
+
+        # After wait1, before due1 (Dec 31 16:00) -> skip slot 0, complete slot 1
+        skipped, cd, cw, nd, nw = task_dates.resolve_fixed_plus_slot(
+            due0, wait0, datetime(2026, 12, 31, 16, 0, tzinfo=timezone.utc), "P1D"
+        )
+        self.assertEqual(skipped, 1)
+        self.assertEqual(cd, datetime(2026, 12, 31, 19, 0, tzinfo=timezone.utc))
+        self.assertEqual(cw, datetime(2026, 12, 31, 15, 0, tzinfo=timezone.utc))
+        self.assertEqual(nd, datetime(2027, 1, 1, 19, 0, tzinfo=timezone.utc))
+
+        # 3 days overdue (Jan 2 20:54) -> skip 3 prior, complete Jan 2, next is Jan 3
+        skipped, cd, cw, nd, nw = task_dates.resolve_fixed_plus_slot(
+            due0, wait0, datetime(2027, 1, 2, 20, 54, tzinfo=timezone.utc), "P1D"
+        )
+        self.assertEqual(skipped, 3)
+        self.assertEqual(cd, datetime(2027, 1, 2, 19, 0, tzinfo=timezone.utc))
+        self.assertEqual(nd, datetime(2027, 1, 3, 19, 0, tzinfo=timezone.utc))
+
+        # No wait set -> latest elapsed due <= t (Dec 31 01:00 < Dec 31 19:00) stays slot 0 (matches Taskwarrior fixed+)
+        skipped, cd, cw, nd, nw = task_dates.resolve_fixed_plus_slot(
+            due0, None, datetime(2026, 12, 31, 1, 0, tzinfo=timezone.utc), "P1D"
+        )
+        self.assertEqual(skipped, 0)
+        self.assertIsNone(cw)
+        self.assertIsNone(nw)
+        self.assertEqual(cd, due0)
+        self.assertEqual(nd, datetime(2026, 12, 31, 19, 0, tzinfo=timezone.utc))
+
+        # No wait set, past due1 (Dec 31 20:00) -> completes slot 1, next is Jan 1
+        skipped, cd, cw, nd, nw = task_dates.resolve_fixed_plus_slot(
+            due0, None, datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc), "P1D"
+        )
+        self.assertEqual(skipped, 1)
+        self.assertEqual(cd, datetime(2026, 12, 31, 19, 0, tzinfo=timezone.utc))
+        self.assertEqual(nd, datetime(2027, 1, 1, 19, 0, tzinfo=timezone.utc))
+
+        # Monthly stepping clamps day without cumulative drift (Jan 31 -> Feb 28 -> Mar 31)
+        jan31 = datetime(2027, 1, 31, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            task_dates.step_recurrence_due(jan31, "P1M", 1),
+            datetime(2027, 2, 28, 12, 0, tzinfo=timezone.utc),
+        )
+        self.assertEqual(
+            task_dates.step_recurrence_due(jan31, "P1M", 2),
+            datetime(2027, 3, 31, 12, 0, tzinfo=timezone.utc),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

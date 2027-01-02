@@ -4300,6 +4300,51 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
             )
             self.assertEqual(missing["status"], "error")
 
+    def test_fixed_plus_completion_time_and_skip_prior_end_to_end(self):
+        from datetime import datetime, timedelta, timezone
+
+        with patch.dict(os.environ, self.env):
+            now_utc = datetime.now(timezone.utc)
+            today_str = now_utc.date().isoformat()
+            d_minus_3 = (now_utc.date() - timedelta(days=3)).isoformat()
+            d_minus_2 = (now_utc.date() - timedelta(days=2)).isoformat()
+            d_plus_1 = (now_utc.date() + timedelta(days=1)).isoformat()
+
+            # completed_time requires completed=true.
+            self.assertEqual(
+                MCP.modify_task(uuid=UUID("00000000-0000-0000-0000-000000000001"), completed_time="09:00")["status"],
+                "error",
+            )
+
+            # Case 1: Completed 3 days ago before due -> keeps due_0, successor moves to d_minus_2 (not tomorrow).
+            self.run_command(
+                "task", "add", f"due:{d_minus_3}T18:00:00", f"wait:{d_minus_3}T08:00:00",
+                "iter:P1D", "iter_type:fixed+", "--", "Fixed on time",
+            )
+            u1 = [t["uuid"] for t in json.loads(self.run_command("task", "export")) if t["description"] == "Fixed on time"][0]
+            res1 = MCP.modify_task(
+                uuid=UUID(u1), expected_title="Fixed on time",
+                completed=True, completed_date=d_minus_3, completed_time="12:00",
+            )
+            self.assertEqual(res1["status"], "ok")
+            self.assertNotIn("skipped_prior_count", res1["task"])
+            self.assertTrue(res1["task"]["due"].startswith(d_minus_3))
+            self.assertTrue(res1["task"]["end"].startswith(f"{d_minus_3} at 12:00"))
+            self.assertTrue(res1["task"]["next_occurrence"]["due"].startswith(d_minus_2))
+
+            # Case 2: Overdue by 3 days, completed at wall-clock now -> skips 3 prior occurrences, updates completed due.
+            self.run_command(
+                "task", "add", f"due:{d_minus_3}T00:00:01",
+                "iter:P1D", "iter_type:fixed+", "--", "Fixed overdue",
+            )
+            u2 = [t["uuid"] for t in json.loads(self.run_command("task", "export")) if t["description"] == "Fixed overdue"][0]
+            res2 = MCP.modify_task(uuid=UUID(u2), expected_title="Fixed overdue", completed=True)
+            self.assertEqual(res2["status"], "ok")
+            self.assertEqual(res2["task"]["skipped_prior_count"], 3)
+            self.assertTrue(res2["task"]["due"].startswith(today_str))
+            self.assertTrue(res2["task"]["next_occurrence"]["due"].startswith(d_plus_1))
+            self.assertIn("(skipping 3 prior occurrences)", res2["reply_to_user"])
+
     def test_query_group_by_readiness_end_to_end(self):
         with patch.dict(os.environ, self.env):
             first = MCP.add_task(title="Buy paint", project="home", no_auto_labels=True)

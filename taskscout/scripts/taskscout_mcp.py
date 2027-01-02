@@ -1410,24 +1410,39 @@ def complete_task(
     uuid: UUID,
     completed_date: Annotated[
         str,
-        Field(description="Optional local date (today, yesterday, or YYYY-MM-DD; past dates stamp 23:59:59; future rejected)."),
+        Field(description="Optional local date (today, yesterday, or YYYY-MM-DD; past dates stamp 23:59:59 unless completed_time is set; future rejected)."),
+    ] = "",
+    completed_time: Annotated[
+        str,
+        Field(description="Optional local completion time in 24-hour HH:MM (defaults to today if completed_date is omitted; future rejected)."),
     ] = "",
 ) -> dict:
-    """Complete a verified open task after matching action/date; reports recurring next occurrence (or series end) and newly unblocked tasks."""
+    """Complete a verified open task after matching action/date; reports skipped prior fixed+ occurrences, next occurrence (or series end), and newly unblocked tasks."""
     args = ["done", str(uuid)]
-    if day := completed_date.strip():
+    day = completed_date.strip()
+    clock = completed_time.strip()
+    if day or clock:
         zone, error = _require_timezone(
             "TaskScout could not save the completion date because its local server time zone is not configured."
         )
         if error is not None:
             return error
         try:
-            resolve_completion_date(day, zone)
+            resolve_completion_date(day, zone, clock)
         except (ValueError, ZoneInfoNotFoundError) as error:
             return _error_response(str(error))
-        args.extend(["--date", day, "--timezone", zone])
+        if day:
+            args.extend(["--date", day])
+        if clock:
+            args.extend(["--time", clock])
+        args.extend(["--timezone", zone])
     response = run(WRITE, *args, key="task", expected=dict)
     if response["status"] == "ok" and (task := response.get("task")):
+        if (skipped := task.get("skipped_prior_count")) and skipped > 0:
+            phrase = " (skipping the prior occurrence)" if skipped == 1 else f" (skipping {skipped} prior occurrences)"
+            for key in ("reply_to_user", "reply_to_user_bullet"):
+                if isinstance(response.get(key), str) and response[key].endswith("."):
+                    response[key] = response[key][:-1] + phrase + "."
         suffix = ""
         if next_occ := task.get("next_occurrence"):
             if due := next_occ.get("due"):
@@ -1905,6 +1920,7 @@ def modify_task(
     recurrence_type: Literal["", "chained", "fixed", "fixed+"] = "",
     completed: bool = False,
     completed_date: str = "",
+    completed_time: str = "",
     reopen_from: Literal["", "completed", "deleted"] = "",
     targets: list[dict] | None = None,
 ) -> dict:
@@ -1913,8 +1929,8 @@ def modify_task(
         return _error_response("Provide either uuid or targets, not both.")
     if targets is None and uuid is None:
         return _error_response("Provide uuid and expected_title, or targets.")
-    if completed_date.strip() and not completed:
-        return _error_response("Set completed=true when providing completed_date.")
+    if (completed_date.strip() or completed_time.strip()) and not completed:
+        return _error_response("Set completed=true when providing completed_date or completed_time.")
     has_standard = bool(
         title.strip() or replace_text or with_text or project.strip() or priority
         or add_tags or remove_tags or clear_tags
@@ -1943,7 +1959,7 @@ def modify_task(
         )
     mode = active[0]
     if mode == "completed":
-        action = lambda u, _t: complete_task(uuid=u, completed_date=completed_date)
+        action = lambda u, _t: complete_task(uuid=u, completed_date=completed_date, completed_time=completed_time)
     elif mode == "reopen":
         action = lambda u, t: reopen_task(uuid=u, expected_title=t, from_status=reopen_from)
     elif mode == "add_prerequisite":
