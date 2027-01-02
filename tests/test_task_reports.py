@@ -987,7 +987,7 @@ class ReportTests(unittest.TestCase):
         )
         self.assertEqual(
             task_reports._timing_fields({"entry": "2026-12-01T05:00:00-07:00"}, (("entry", "added"), ("due", "due"))),
-            ["added: 2026-12-01 05:00"],
+            ["added: 2026-12-01 at 05:00"],
         )
 
     def test_scoped_projects_report_counts_cross_project_blockers(self):
@@ -1210,10 +1210,10 @@ class ReportTests(unittest.TestCase):
             inspected = task_reports.inspect_report("task", zone, title="Play chess", include_closed=True, include_records=True)
             rendered_inspect = task_reports.render_inspect(inspected)
 
-        self.assertIn("completed: 2026-12-25 11:47", rendered_query["reply_to_user"])
+        self.assertIn("completed: 2026-12-25 at 11:47", rendered_query["reply_to_user"])
         self.assertTrue(rendered_inspect["ambiguous"])
-        self.assertIn("completed: 2026-12-25 11:47", rendered_inspect["reply_to_user"])
-        self.assertIn("deleted: 2026-12-24 09:15", rendered_inspect["reply_to_user"])
+        self.assertIn("completed: 2026-12-25 at 11:47", rendered_inspect["reply_to_user"])
+        self.assertIn("deleted: 2026-12-24 at 09:15", rendered_inspect["reply_to_user"])
 
     def test_recent_report_supports_date_range_and_validation(self):
         from unittest import mock
@@ -2228,7 +2228,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("**Ready**\n\n- Buy primer — project: `home`\n- ... and 1 more", rendered["reply_to_user"])
         self.assertIn("**Blocked**\n\n- Paint trim — project: `home` · depends on: *Buy primer*", rendered["reply_to_user"])
         self.assertIn("**Waiting**\n\n- Inspect paint — status: waiting · project: `home` · wait: 2099-01-05", rendered["reply_to_user"])
-        self.assertIn("**Scheduled later**\n\n- Seal deck — project: `home` · scheduled: 2099-01-10 09:00", rendered["reply_to_user"])
+        self.assertIn("**Scheduled later**\n\n- Seal deck — project: `home` · scheduled: 2099-01-10 at 09:00", rendered["reply_to_user"])
 
         with mock.patch.object(task_reports, "export_rows", return_value=[]):
             empty = task_reports.render_query(

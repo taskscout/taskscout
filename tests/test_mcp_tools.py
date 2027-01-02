@@ -1345,7 +1345,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(displayed["first_observed"], "2026-12-21 at 08:00")
         self.assertIn("- `personal` — 1 open · next: *Buy AA batteries*", scoped["reply_to_user"])
         self.assertIn(
-            "  - Household errands and personal upkeep · perpetual · earliest task: 2026-12-10 09:00 · first observed: 2026-12-21 08:00 · 1 completed",
+            "  - Household errands and personal upkeep · perpetual · earliest task: 2026-12-10 at 09:00 · first observed: 2026-12-21 at 08:00 · 1 completed",
             scoped["reply_to_user"],
         )
 
@@ -1356,7 +1356,7 @@ class DisposableTimingAndMetadataTests(unittest.TestCase):
         self.assertEqual(done_proj["completed_count"], 1)
         self.assertEqual(done_proj["flags"], [])
         self.assertIn("- `finished` — 0 open", closed_only["reply_to_user"])
-        self.assertIn("finite (done when: All steps done) · earliest task: 2026-12-05 09:00 · 1 completed", closed_only["reply_to_user"])
+        self.assertIn("finite (done when: All steps done) · earliest task: 2026-12-05 at 09:00 · 1 completed", closed_only["reply_to_user"])
 
     def test_stop_clears_start_preserving_fields_and_is_idempotent(self):
         added = json.loads(self.run_command(

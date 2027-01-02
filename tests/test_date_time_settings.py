@@ -79,12 +79,12 @@ class DateTimeSettingsTests(unittest.TestCase):
             task_dates.display_iteration_rule("FREQ=DAILY;UNTIL=20261209"),
             "FREQ=DAILY;UNTIL=9 Dec 2026",
         )
-        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "9 Dec 2026 9:00am")
+        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "9 Dec 2026 at 9:00am")
         self.assertEqual(task_reports.display_date("2026-12-09T23:59:59+00:00", "due"), "9 Dec 2026")
-        self.assertEqual(task_reports.display_date("2026-12-09T13:05:30+00:00", "scheduled"), "9 Dec 2026 1:05:30pm")
+        self.assertEqual(task_reports.display_date("2026-12-09T13:05:30+00:00", "scheduled"), "9 Dec 2026 at 1:05:30pm")
 
         task_reports.save_date_format("american")
-        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "Dec 9, 2026 9:00am")
+        self.assertEqual(task_reports.display_date("2026-12-09T09:00:00+00:00", "wait"), "Dec 9, 2026 at 9:00am")
 
     def test_get_settings_and_invalid_values(self):
         os.environ["TASKSCOUT_TIMEZONE"] = "America/Denver"

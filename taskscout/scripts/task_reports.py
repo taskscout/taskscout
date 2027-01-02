@@ -1679,7 +1679,7 @@ def display_date(value, field):
     if (field == "due" and (local.hour, local.minute, local.second) == (23, 59, 59)
             or not (local.hour or local.minute or local.second)):
         return result
-    return f"{result} {format_time(local)}"
+    return f"{result} at {format_time(local)}"
 
 
 def _timing_fields(row, fields):
