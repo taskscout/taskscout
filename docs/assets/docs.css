@@ -338,3 +338,10 @@ button.example-zoom-trigger:not(:disabled) {
   justify-content: center;
   gap: 0.15rem 0.45rem;
 }
+
+@media (max-width: 575px) {
+  .site-footer-note {
+    flex-direction: column;
+    align-items: center;
+  }
+}
