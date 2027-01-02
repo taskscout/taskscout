@@ -331,3 +331,10 @@ button.example-zoom-trigger:not(:disabled) {
     border-radius: 0;
   }
 }
+
+.site-footer-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.15rem 0.45rem;
+}
