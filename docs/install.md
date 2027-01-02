@@ -46,7 +46,7 @@ Choose the access option that fits your setup:
   - **Local AI client (`--access local`, submenu default).** MCP clients start the local TaskScout server over `stdio`. This works with local MCP clients on the same machine (Codex, Claude Code, OpenCode, and Claude Desktop), not directly with standard web/mobile ChatGPT or claude.ai sessions.
   - **Remote AI client paired with this computer (`--access agent`).** Connect your phone or another computer to the agent already running on the Taskwarrior host. The installer identifies available AI clients and describes their remote connection options.
   - **Local HTTP listener (`--access local-http`).** Runs a private single-user Streamable HTTP server bound strictly to `127.0.0.1` (default port `8765`, endpoint `http://127.0.0.1:8765/mcp`). Never exposed publicly by TaskScout.
-- **TaskScout Cloud (multi-user, hosted, `--access cloud`).** Hosted Streamable HTTP + OAuth MCP service designed for multiple users, with each account securely isolated so every user's tasks, metadata, and sync credentials remain strictly private.
+- **TaskScout Cloud (multi-user, hosted, `--access cloud`).** Hosted multi-subscriber MCP service in Stockholm, isolated inside confidential, hardware-attested infrastructure so that tasks, metadata, and sync credentials remain strictly private — even from TaskScout LLC and other subscribers. While TaskScout itself is open source (AGPLv3), the TaskScout Cloud multi-tenant hosting infrastructure is proprietary; see [Open source and TaskScout Cloud](index.md#open-source-and-taskscout-cloud).
 
 ### Local HTTP listener (self-hosted, single user)
 

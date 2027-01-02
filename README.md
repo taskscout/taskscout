@@ -34,6 +34,8 @@ To preview, install `docs/requirements.txt` in a virtual environment, run `pytho
 
 Copyright (c) 2026, TaskScout LLC.
 
-TaskScout is licensed under the GNU Affero General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+TaskScout is open source and licensed under the GNU Affero General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+
+The **TaskScout Cloud** hosting infrastructure — the confidential-computing gateway, hardware-attested execution environment, and multi-tenant isolation layer that protect every subscriber’s data — is proprietary software operated by TaskScout LLC.
 
 Third-party assets retain their respective licenses, including the attribution and license in [you-silhouette.svg](docs/assets/you-silhouette.svg).

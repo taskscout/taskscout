@@ -93,3 +93,19 @@ TaskScout draws on Getting Things Done for next actions and the weekly review, a
 When you ask what to work on next, TaskScout uses [Taskwarrior’s urgency scoring](https://taskwarrior.org/docs/urgency/) to weigh factors such as approaching deadlines, priority, and whether finishing a task would unblock other work.
 
 TaskScout’s enhanced burndown chart follows [Mike Cohn’s release burndown method](https://www.stat.cmu.edu/~brian/nynke/726-2021/612%20materials/36-612_Agile%20Estimating%20and%20Planning%20by%20Mike%20Cohn.pdf#page=219), showing how much work was completed and how the scope changed.
+
+## Open source and TaskScout Cloud
+
+TaskScout itself is free and open source under the AGPLv3. You can install it on your own computer, inspect every line, and run it indefinitely without paying a cent.
+
+**TaskScout Cloud** is the proprietary infrastructure built to run TaskScout for multiple subscribers without requiring you to trust the operator, the host machine, or the network between them. It is designed to provide the strongest enforced privacy of any AI-assisted productivity service — against malicious co-tenants, external hackers, criminal and terrorist groups, and intelligence agencies alike — by ensuring that plaintext data stays outside everyone’s reach, including ours:
+
+- **Encrypted all the way inside.** Public entry points and host systems forward only opaque encrypted traffic. Transport encryption ends solely inside a hardware-isolated execution environment in Stockholm, so intermediaries never handle your credentials, requests, or tasks.
+- **Tamper-evident software, verified by hardware.** The running environment boots from an immutable, integrity-checked image with debugging disabled. Decryption keys are released only after hardware attestation proves that the exact expected code and environment are running — a policy check enforced below the operating system, not a promise in a privacy policy.
+- **Strict per-account isolation.** Each subscriber operates in an isolated process with ephemeral working memory and a separately encrypted state snapshot keyed to an opaque identifier. Routine server logs record only static diagnostic codes — never task titles, notes, or conversation text.
+- **Anonymous by default.** Sign-up asks for no email address, no name, and no profile. Inactive accounts are cleared automatically after thirty days.
+- **No silent backdoors.** Even with full administrative access to the underlying infrastructure, TaskScout LLC cannot unlock a subscriber’s stored state outside the attested environment. When you want help troubleshooting, the opt-in `diagnostics` tool generates a preview-only, secret-scrubbed bundle that you inspect before sharing — and it never transmits anything on its own.
+
+Hardware-enforced privacy has one clear boundary: TaskScout Cloud cannot control what happens to text once your own AI client sends it to an external model provider. To keep even that step on hardware you control, you can run TaskScout against a local model or self-host it at any time, and you can always export your Taskwarrior data with no lock-in.
+
+Operating confidential multi-tenant infrastructure takes dedicated attested hardware, continuous security engineering, and ongoing operations. Your subscription pays directly for that defense — not for ads, not for data brokering, and not for an artificial wall around open-source code.
