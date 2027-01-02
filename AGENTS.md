@@ -15,8 +15,8 @@ Maintain these practices for the MCP server. They reflect the MCP-first directio
 Target these budgets when evolving TaskScout and justify any deviations:
 
 - **Initial context:** 700 tokens
-- **Script code:** 7,000 lines
-- **Reports:** 7 general-purpose reports, flexible through optional parameters
+- **Script code:** 10,000 lines
+- **Reports:** 8 general-purpose reports, flexible through optional parameters (including `diagnostics`)
 - **Task operations:** 7 flexible, bulk-capable operations (`add`, `modify`, `start`, `stop`, `delete`, `annotate`, `denotate`)
 - **Total repo content:** 2,000 KiB
 

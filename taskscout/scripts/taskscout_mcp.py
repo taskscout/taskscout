@@ -1983,6 +1983,30 @@ def modify_task(
     return action(uuid, expected_title)
 
 
+@mcp.tool(name="diagnostics")
+def diagnostics_tool(
+    include_tasks: bool = False,
+    redact_titles: bool = True,
+    task_uuids: list[UUID] | None = None,
+    conversation_excerpt: str = "",
+    max_tasks: int = 20,
+    note: str = "",
+) -> dict:
+    """Generate a preview-only, privacy-respecting diagnostic bundle for the user to review before sharing (never sent automatically)."""
+    from diagnostics import build_diagnostics
+    try:
+        return build_diagnostics(
+            include_tasks=include_tasks,
+            redact_titles=redact_titles,
+            task_uuids=[str(u) for u in task_uuids] if task_uuids else None,
+            conversation_excerpt=conversation_excerpt,
+            max_tasks=max_tasks,
+            note=note,
+        )
+    except ValueError as err:
+        return _error_response(str(err))
+
+
 def _is_loopback_host(host: str) -> bool:
     """Return whether host binds strictly to a loopback interface."""
     normalized = host.strip().lower().strip("[]")
